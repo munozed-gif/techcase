@@ -1032,7 +1032,7 @@ function SpecHoursPanel({ content, opts, overrides, onApply, readOnly, L }) {
           {!readOnly && (
             <div className="flex justify-end gap-2">
               {Object.keys(draft).length > 0 && <button onClick={() => setDraft({})} className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50">{L('Reset to catalog', 'Volver al catálogo')}</button>}
-              <button disabled={!dirty} onClick={() => onApply(draft)} className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">{L('Recalculate specs', 'Recalcular specs')}</button>
+              <button onClick={() => onApply(draft)} title={dirty ? undefined : L('Rebuild the objects table and the estimate from the current objects (e.g. after removing a not-applicable row)', 'Reconstruye la tabla de objetos y la estimación con los objetos actuales (p. ej. tras quitar una fila que no aplica)')} className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">{L('Recalculate specs', 'Recalcular specs')}</button>
             </div>
           )}
         </div>
@@ -4273,7 +4273,7 @@ Use real standard SAP transaction codes and configuration objects for ${caseData
 This option formalizes EXACTLY what the customer proposed, without any AI alternatives or suggestions. Do NOT add any SAP standard alternatives or custom dev recommendations — this is a direct formalization of the customer's own technical proposal.
 
 CRITICAL CONSTRAINTS — STRICT AS-IS RULE:
-- EXCEPTION: the PROJECT MANDATORY RULES listed in the context are part of the customer's requirements. Apply them and add the objects they require (e.g. Fiori maintenance app, authorization objects), marked "(regla del proyecto)".
+- EXCEPTION: the PROJECT MANDATORY RULES listed in the context are part of the customer's requirements. Apply them and add the objects they require (e.g. Fiori maintenance app, authorization objects), marked "(regla del proyecto)". When a rule does NOT apply to this case (e.g. "a Z table needs a Fiori maintenance app" and no Z table is created), say so in one sentence in the text — never add it as a row of the technical objects table and never give it hours.
 - Include ONLY what the customer explicitly described. If the customer did not ask for it, do NOT include it — no exceptions.
 - Do NOT add objects, screens, transactions, reports, tables, enhancements, user-exits, workflows, notifications, logs, audit trails, or any other element that is not directly stated in the customer's proposal.
 - Do NOT suggest improvements, alternatives, or best practices — this document records what was asked, not what could be better.

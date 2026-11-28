@@ -31,7 +31,7 @@ export const activeRules = (settings, projectId) => projectRules(settings, proje
 /** Prompt block sent to every spec. */
 export function rulesPromptBlock(rules) {
   if (!rules?.length) return '';
-  return `\n\nPROJECT MANDATORY RULES — required by the project for every development, even when the customer's documents do not mention them (in Option C / As-Is they are an explicit EXCEPTION to the as-is rule). Apply every rule. When a rule requires an object (for example a Fiori maintenance app for a Z table, or authorization objects), add that object to the technical objects table and write "(regla del proyecto)" in its description:\n${rules.map(r => `- ${r.text}${r.check === 'naming' && r.pattern ? ` (pattern for Z/Y object names: ${r.pattern})` : ''}`).join('\n')}`;
+  return `\n\nPROJECT MANDATORY RULES — required by the project for every development, even when the customer's documents do not mention them (in Option C / As-Is they are an explicit EXCEPTION to the as-is rule). Apply every rule. When a rule requires an object (for example a Fiori maintenance app for a Z table, or authorization objects), add that object to the technical objects table and write "(regla del proyecto)" in its description. When a rule does not apply to this case (e.g. no Z table is created, so no Fiori maintenance app is needed), state that in one sentence of the text — never as a row of the technical objects table and never with hours:\n${rules.map(r => `- ${r.text}${r.check === 'naming' && r.pattern ? ` (pattern for Z/Y object names: ${r.pattern})` : ''}`).join('\n')}`;
 }
 
 /** Rule violations found in a generated spec: [{ id, text, detail }]. */

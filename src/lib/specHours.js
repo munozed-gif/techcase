@@ -88,6 +88,8 @@ export function readObjects(md) {
   const objects = rows
     .filter(r => r !== head && !r.every(c => /^:?-{2,}:?$|^$/.test(c)))
     .filter(r => !/subtotal|^total$/i.test(r.join(' ')) && (r[nameIx] ?? '').length > 1)
+    // A row the spec marks as not applicable (e.g. a project rule stating no Z table is needed) is not work.
+    .filter(r => !(typeIx >= 0 && /^\s*(no aplica|n\/a|not applicable|no se crea|no requerido)\b/i.test(r[typeIx] ?? '')))
     .map(r => {
       const name = r[nameIx], type = typeIx >= 0 ? r[typeIx] : '', description = descIx >= 0 ? r[descIx] : '';
       return { name, type, description, complexity: normalizeComplexity(cxIx >= 0 ? r[cxIx] : ''), statedHours: hoursIx >= 0 ? num(r[hoursIx]) : null, statedArena: arenaIx >= 0 ? num(r[arenaIx]) : null,
