@@ -6144,6 +6144,7 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
 
   // ── Review before writing ──
   const [reviewNoteDraft, setReviewNoteDraft] = useState('');
+  const [descOpenId, setDescOpenId] = useState(null);   // object whose full description is unfolded
   const [reviewShowAll, setReviewShowAll] = useState(false);
   function reviewPanel(o) {
     const isNew = o.reviewSource == null;
@@ -7555,7 +7556,22 @@ Output ONLY the ABAP source code, no explanations.`;
                 <div className="min-w-0">
                   <p className="font-mono font-bold text-gray-900">{selectedObj.name}</p>
                   <p className="flex items-center gap-1 text-xs text-gray-500 mt-0.5">{BP_TYPES[selectedObj.type]?.label ?? selectedObj.type} · {selectedObj.phase} · {selectedObj.aiCapable ? <><Sparkles size={10} /> AI-capable</> : <><Settings size={10} /> Manual</>}</p>
-                  {selectedObj.description && <p className="text-sm text-gray-600 mt-1">{selectedObj.description}</p>}
+                  {selectedObj.description && (() => {
+                    // The description carries the spec / compiled-context detail: folded to two lines by default.
+                    const long = selectedObj.description.length > 220;
+                    const open = descOpenId === selectedObj.id;
+                    return (
+                      <div className="mt-1">
+                        <p className={`text-sm text-gray-600 dark:text-white/60 whitespace-pre-line ${long && !open ? 'line-clamp-2' : ''}`}>{selectedObj.description}</p>
+                        {long && (
+                          <button type="button" onClick={() => setDescOpenId(open ? null : selectedObj.id)}
+                            className="mt-0.5 text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1">
+                            {open ? <><ChevronDown size={12} className="rotate-180" /> Show less</> : <><ChevronDown size={12} /> Show the full description (spec and compiled context)</>}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
                   {selectedObj.error && (
                     <p className="text-xs text-red-600 mt-1 flex items-center gap-1">
                       <AlertTriangle size={11} />{selectedObj.error}
