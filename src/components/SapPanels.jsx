@@ -7449,6 +7449,16 @@ const ImplSectionLabel = ({ children }) => (
 
 
 function SapImplementationTab({ caseData, auth, activities, updateActivity }) {
+  // Sub-components of this tab keep the same identity across renders (a component defined inside a
+  // render is re-created each time, which remounts it and can swallow clicks); each render uses the
+  // latest function, so they still see the current state.
+  const _stableComps = useRef({});
+  const stableComp = (name, fn) => {
+    const r = _stableComps.current;
+    if (!r[name]) { const C = props => r[name].fn(props); C.displayName = name; r[name] = { C, fn }; }
+    r[name].fn = fn;
+    return r[name].C;
+  };
   const { t } = useT();
   const implPerms = usePermissions(auth);
   const ssCtx = useSystemSettings();
@@ -8233,7 +8243,7 @@ FALLBACK:
     applying: 'bg-amber-50 dark:bg-amber-900/40 border-amber-500/50 text-amber-700 dark:text-amber-300', generating: 'bg-blue-50 dark:bg-blue-900/40 border-blue-500/50 text-blue-700 dark:text-blue-300',
     generated: 'bg-teal-50 dark:bg-teal-900/40 border-teal-500/50 text-teal-700 dark:text-teal-300', manual: 'bg-amber-50 dark:bg-amber-900/50 border-amber-500/50 text-amber-700 dark:text-amber-300',
   };
-  const BpObjectRow = ({ o, showTime = false }) => {
+  const BpObjectRow = stableComp('BpObjectRow', ({ o, showTime = false }) => {
     const st = o.status ?? 'planned';
     return (
       <div className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${
@@ -8251,7 +8261,7 @@ FALLBACK:
         </span>
       </div>
     );
-  };
+  });
 
   const autoCount = bpSorted.length > 0
     ? bpSorted.filter(o => (o.aiCapable ?? BP_TYPES[o.type]?.ai ?? true)).length
@@ -8267,7 +8277,7 @@ FALLBACK:
     { label: 'Logs',     icon: <FileText size={13} /> },
   ];
 
-  const PipelineStepper = () => (
+  const PipelineStepper = stableComp('PipelineStepper', () => (
     <div className="bg-gray-100 dark:bg-gray-900/60 rounded-2xl border border-gray-200 dark:border-white/10 shadow-sm px-4 py-3">
       <div className="flex items-start overflow-x-auto gap-0 pb-0.5">
         {PIPELINE_STEPS.map((s, i) => {
@@ -8295,10 +8305,10 @@ FALLBACK:
         })}
       </div>
     </div>
-  );
+  ));
 
   // ── Toggle row helper ───────────────────────────────────
-  const ToggleRow = ({ label, desc, value, onChange }) => (
+  const ToggleRow = stableComp('ToggleRow', ({ label, desc, value, onChange }) => (
     <div className="flex items-center justify-between p-3 bg-gray-50 dark:bg-white/5 rounded-xl border border-gray-200 dark:border-white/10 cursor-pointer"
       onClick={() => onChange(!value)}>
       <div>
@@ -8309,10 +8319,10 @@ FALLBACK:
         <div className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow-sm transition-all ${value ? 'left-[18px]' : 'left-0.5'}`} />
       </div>
     </div>
-  );
+  ));
 
   // ── Activity card (used in both Sequence and Run steps) ──
-  const ActivityCard = ({ act, seqNum, showControls = false }) => {
+  const ActivityCard = stableComp('ActivityCard', ({ act, seqNum, showControls = false }) => {
     const obj = objectMap[act.id] ?? {};
     const as  = actState[act.id] ?? {};
     const isApplied  = as.applied || implLog.some(l => l.activityId === act.id);
@@ -8447,7 +8457,7 @@ FALLBACK:
         )}
       </div>
     );
-  };
+  });
 
   // ── No config guard ─────────────────────────────────────
   if (!sapConfig?.host) {
@@ -8465,7 +8475,7 @@ FALLBACK:
   // keystroke, which remounts the panel and makes text inputs lose the cursor.
   const Panel = ImplPanel;
 
-  const StepNav = ({ prev, next, prevLabel = '← Back', nextLabel = 'Continue →' }) => (
+  const StepNav = stableComp('StepNav', ({ prev, next, prevLabel = '← Back', nextLabel = 'Continue →' }) => (
     <div className="flex gap-2 pt-2">
       {prev && <button onClick={() => setImplStep(prev)} className="px-4 py-2 text-xs font-semibold border border-gray-300 dark:border-white/15 rounded-lg hover:bg-gray-50 dark:hover:bg-white/5 text-gray-600 dark:text-white/60 transition-colors">{prevLabel}</button>}
       {next && <button onClick={async () => {
@@ -8473,7 +8483,7 @@ FALLBACK:
         setImplStep(next);
       }} className="px-4 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors">{nextLabel}</button>}
     </div>
-  );
+  ));
 
   const SectionLabel = ImplSectionLabel;
 
