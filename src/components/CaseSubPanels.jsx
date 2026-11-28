@@ -1156,14 +1156,35 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   const { spec, loading: specLoading, saveSpec, refetch } = useCaseSpecification(caseData.id, auth.user?.id);
   // Save some AI-analysis results into the spec notes without losing what is already there
   // (request summary, SAP coverage, proposal check, generated specs…).
-  async function saveAiNotesPatch(patch) {
-    // A manual / wizard spec is never turned into an AI one by an analysis step.
-    if (spec?.id && spec.mode && spec.mode !== 'ai') return;
-    // Merge into the LATEST notes (notesRef), not the ones loaded with the screen: several steps can
-    // save one after another (e.g. "Run all analysis") before the spec is reloaded.
+  // Notes saved by this screen are merged onto the notes stored NOW, not onto the copy loaded with the
+  // screen: only the keys this session changed are taken from memory, so a change made elsewhere (another
+  // user, another tab, a correction in the database) to other keys is kept. Saves run one at a time.
+  const localNoteKeys = useRef(new Set());
+  const notesSaveChain = useRef(Promise.resolve());
+  async function notesBase(extraKeys = []) {
+    extraKeys.forEach(k => localNoteKeys.current.add(k));
     let cur = notesRef.current;
     if (!cur && spec?.mode === 'ai' && spec?.notes) { try { cur = JSON.parse(spec.notes) ?? {}; } catch { cur = {}; } }
     cur = cur ?? {};
+    if (!spec?.id) return cur;
+    try {
+      const { data } = await supabase.from('case_specifications').select('notes').eq('id', spec.id).maybeSingle();
+      const db = data?.notes ? (typeof data.notes === 'string' ? JSON.parse(data.notes) : data.notes) : null;
+      if (!db || typeof db !== 'object') return cur;
+      const mine = {};
+      localNoteKeys.current.forEach(k => { if (k in cur) mine[k] = cur[k]; });
+      return { ...db, ...mine };
+    } catch { return cur; }
+  }
+  function saveAiNotesPatch(patch) {
+    const run = notesSaveChain.current.then(() => saveAiNotesPatchNow(patch));
+    notesSaveChain.current = run.catch(() => {});
+    return run;
+  }
+  async function saveAiNotesPatchNow(patch) {
+    // A manual / wizard spec is never turned into an AI one by an analysis step.
+    if (spec?.id && spec.mode && spec.mode !== 'ai') return;
+    const cur = await notesBase(Object.keys(patch ?? {}));
     notesRef.current = { ...cur, ...patch };
     // An existing spec only gets its notes: never resend status / title from the state loaded with the
     // screen, or a patch saved right after Approve / Reject would put the old status back.
@@ -4893,7 +4914,7 @@ OUTPUT: Return ONLY the complete HTML document starting with <!DOCTYPE html>. No
       };
       const updatedLog = [...genLog, newLogEntry];
       try {
-        await saveSpec({ mode: 'ai', status: saveStatus, content: specA || firstSuccess, objects: [], notes: JSON.stringify({ ...(notesRef.current ?? {}), specGeneratedAt: new Date().toISOString(), sapCheck, proposalCheck, specA, specB, specC, specD, selectedSpec: firstKey, prevMode, analysisCustomerContent: customerContent, requestSummary, activeProfile: genProfile, regenDiff: newDiff , hoursOverrides, scenarioCount: docScenariosRef.current }), title: caseData.title + t("spec.doc_title_suffix"), generation_log: updatedLog });
+        await saveSpec({ mode: 'ai', status: saveStatus, content: specA || firstSuccess, objects: [], notes: JSON.stringify({ ...(await notesBase(['specGeneratedAt','sapCheck','proposalCheck','specA','specB','specC','specD','selectedSpec','prevMode','analysisCustomerContent','requestSummary','activeProfile','regenDiff','hoursOverrides','scenarioCount'])), specGeneratedAt: new Date().toISOString(), sapCheck, proposalCheck, specA, specB, specC, specD, selectedSpec: firstKey, prevMode, analysisCustomerContent: customerContent, requestSummary, activeProfile: genProfile, regenDiff: newDiff , hoursOverrides, scenarioCount: docScenariosRef.current }), title: caseData.title + t("spec.doc_title_suffix"), generation_log: updatedLog });
         setGenLog(updatedLog);
         // In sequence: coverage of the new spec first, then the rest (prototype), then the review.
         if (pol.auto_steps.coverage_after_generation && (specC || specA) && inScope(requirements).length) { genCoverageP = handleCheckCoverage(specC ? 'c' : 'a', specC || specA); try { await genCoverageP; } catch (_) {} }
@@ -5043,7 +5064,7 @@ OUTPUT: Return ONLY the complete HTML document starting with <!DOCTYPE html>. No
       } catch (saveErr) { console.warn('Spec D doc save failed:', saveErr?.message); }
       // Persist in spec notes
       try {
-        await saveSpec({ mode: 'ai', status: spec?.status ?? 'draft', content: aiSpecA || specD, objects: [], notes: JSON.stringify({ ...(notesRef.current ?? {}), specGeneratedAt: new Date().toISOString(), sapCheck, proposalCheck, specA: aiSpecA, specB: aiSpecB, specC: aiSpecC, specD, selectedSpec: selectedSpec || 'd', prevMode, analysisCustomerContent, requestSummary, activeProfile, regenDiff: nextDiff , hoursOverrides, scenarioCount: docScenariosRef.current }), title: caseData.title + t("spec.doc_title_suffix") });
+        await saveSpec({ mode: 'ai', status: spec?.status ?? 'draft', content: aiSpecA || specD, objects: [], notes: JSON.stringify({ ...(await notesBase(['specGeneratedAt','sapCheck','proposalCheck','specA','specB','specC','specD','selectedSpec','prevMode','analysisCustomerContent','requestSummary','activeProfile','regenDiff','hoursOverrides','scenarioCount'])), specGeneratedAt: new Date().toISOString(), sapCheck, proposalCheck, specA: aiSpecA, specB: aiSpecB, specC: aiSpecC, specD, selectedSpec: selectedSpec || 'd', prevMode, analysisCustomerContent, requestSummary, activeProfile, regenDiff: nextDiff , hoursOverrides, scenarioCount: docScenariosRef.current }), title: caseData.title + t("spec.doc_title_suffix") });
       } catch (_) {}
     } catch (e) {
       console.error('Spec D generation error:', e?.message);
@@ -5189,7 +5210,7 @@ OUTPUT: Return ONLY the complete HTML document starting with <!DOCTYPE html>. No
           mode: 'ai', status: spec?.status ?? 'draft',
           content: newSpecs.a || newSpecs.b || newSpecs.c || newSpecs.d,
           objects: [],
-          notes: JSON.stringify({ ...(notesRef.current ?? {}), specGeneratedAt: new Date().toISOString(), sapCheck, proposalCheck, specA: newSpecs.a, specB: newSpecs.b, specC: newSpecs.c, specD: newSpecs.d, selectedSpec: firstKey, prevMode, analysisCustomerContent, requestSummary, activeProfile: profile, regenDiff , hoursOverrides, scenarioCount: docScenariosRef.current }),
+          notes: JSON.stringify({ ...(await notesBase(['specGeneratedAt','sapCheck','proposalCheck','specA','specB','specC','specD','selectedSpec','prevMode','analysisCustomerContent','requestSummary','activeProfile','regenDiff','hoursOverrides','scenarioCount'])), specGeneratedAt: new Date().toISOString(), sapCheck, proposalCheck, specA: newSpecs.a, specB: newSpecs.b, specC: newSpecs.c, specD: newSpecs.d, selectedSpec: firstKey, prevMode, analysisCustomerContent, requestSummary, activeProfile: profile, regenDiff , hoursOverrides, scenarioCount: docScenariosRef.current }),
           title: caseData.title + t("spec.doc_title_suffix"),
         });
       } catch (_) {}
@@ -5261,7 +5282,7 @@ OUTPUT: Return ONLY the complete HTML document starting with <!DOCTYPE html>. No
         status: 'submitted',
         content: specContent ?? null,
         objects: specObjects ?? [],
-        notes: specMode === 'manual' ? manualNotes : (specMode === 'ai' ? JSON.stringify({ ...(notesRef.current ?? {}), sapCheck, proposalCheck, specA: aiSpecA, specB: aiSpecB, specC: aiSpecC, specD: aiSpecD, selectedSpec, prevMode, analysisCustomerContent, requestSummary, activeProfile, regenDiff , hoursOverrides, scenarioCount: docScenariosRef.current }) : null),
+        notes: specMode === 'manual' ? manualNotes : (specMode === 'ai' ? JSON.stringify({ ...(await notesBase(['specGeneratedAt','sapCheck','proposalCheck','specA','specB','specC','specD','selectedSpec','prevMode','analysisCustomerContent','requestSummary','activeProfile','regenDiff','hoursOverrides','scenarioCount'])), sapCheck, proposalCheck, specA: aiSpecA, specB: aiSpecB, specC: aiSpecC, specD: aiSpecD, selectedSpec, prevMode, analysisCustomerContent, requestSummary, activeProfile, regenDiff , hoursOverrides, scenarioCount: docScenariosRef.current }) : null),
         document_ids: specMode === 'manual' ? manualDocIds : [],
         title: caseData.title + t("spec.doc_title_suffix"),
       });
@@ -8091,7 +8112,7 @@ ${sapObjResult}`;
                         {!specApproved && (
                           <button onClick={async () => {
                             const content = selectedSpec === 'b' ? aiSpecB : selectedSpec === 'c' ? aiSpecC : selectedSpec === 'd' ? aiSpecD : aiSpecA;
-                            try { await saveSpec({ mode: 'ai', status: 'draft', content, objects: [], notes: JSON.stringify({ ...(notesRef.current ?? {}), sapCheck, proposalCheck, specA: aiSpecA, specB: aiSpecB, specC: aiSpecC, specD: aiSpecD, selectedSpec, prevMode, analysisCustomerContent, requestSummary, activeProfile, regenDiff , hoursOverrides, scenarioCount: docScenariosRef.current }), title: caseData.title + t("spec.doc_title_suffix") }); await refetch(); } catch (e) { alert(e.message); }
+                            try { await saveSpec({ mode: 'ai', status: 'draft', content, objects: [], notes: JSON.stringify({ ...(await notesBase(['specGeneratedAt','sapCheck','proposalCheck','specA','specB','specC','specD','selectedSpec','prevMode','analysisCustomerContent','requestSummary','activeProfile','regenDiff','hoursOverrides','scenarioCount'])), sapCheck, proposalCheck, specA: aiSpecA, specB: aiSpecB, specC: aiSpecC, specD: aiSpecD, selectedSpec, prevMode, analysisCustomerContent, requestSummary, activeProfile, regenDiff , hoursOverrides, scenarioCount: docScenariosRef.current }), title: caseData.title + t("spec.doc_title_suffix") }); await refetch(); } catch (e) { alert(e.message); }
                           }} disabled={!selectedSpec} className="px-3 py-1.5 text-xs border border-gray-200 text-gray-600 rounded-lg hover:bg-gray-50 disabled:opacity-40">
                             {t("spec.save_draft")}
                           </button>
