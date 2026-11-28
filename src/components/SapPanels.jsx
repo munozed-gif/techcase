@@ -7046,8 +7046,9 @@ Output ONLY the ABAP source code, no explanations.`;
           {/* Object detail panel */}
           {selectedObj && (
             <div className="border-t border-gray-100 p-4 bg-gray-50">
-              <div className="flex items-start justify-between gap-3 mb-3">
-                <div>
+              {/* Actions on their own row, details below at full width */}
+              <div className="flex flex-col gap-3 mb-3">
+                <div className="min-w-0">
                   <p className="font-mono font-bold text-gray-900">{selectedObj.name}</p>
                   <p className="flex items-center gap-1 text-xs text-gray-500 mt-0.5">{BP_TYPES[selectedObj.type]?.label ?? selectedObj.type} · {selectedObj.phase} · {selectedObj.aiCapable ? <><Sparkles size={10} /> AI-capable</> : <><Settings size={10} /> Manual</>}</p>
                   {selectedObj.description && <p className="text-sm text-gray-600 mt-1">{selectedObj.description}</p>}
@@ -7119,7 +7120,7 @@ Output ONLY the ABAP source code, no explanations.`;
                     </div>
                   )}
                 </div>
-                <div className="flex items-center gap-2 flex-shrink-0 flex-wrap">
+                <div className="order-first flex items-center justify-end gap-2 flex-wrap">
                   <button onClick={() => { setEditTarget(selectedObj); setShowModal(true); }}
                     className="px-2.5 py-1 text-xs font-medium border border-gray-200 rounded-lg hover:bg-white transition-colors">Edit</button>
                   {(selectedObj.status === 'error' || ((selectedObj.status === 'inactive' || selectedObj.status === 'unverified') && !selectedObj.generatedCode)) && (
