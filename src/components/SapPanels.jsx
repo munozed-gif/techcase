@@ -248,6 +248,7 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   manual_verify_unverifiable: 'continue', // 'continue' | 'fail' — when the read-only tools cannot read the object (e.g. some customizing)
   manual_verify_model:        '',         // '' = implementation model
   manual_verify_max_tokens:   4000,
+  autoconfig_keyuser_fields:  'block',    // 'block' | 'allow' — SPRO / BCset / Auto Config on key-user custom fields (ZZ1_ / YY1_)
 };
 
 function implPolicy(settings) {
@@ -274,6 +275,18 @@ function manualVerifyPolicy(settings) {
     maxTokens:    implNum(p, 'manual_verify_max_tokens', 512),
   };
 }
+// Config objects the customizing tools (SPRO guide, BCset, Auto Config script) cannot create.
+// Key-user custom fields (ZZ1_ / YY1_) are created and transported only with the key-user apps
+// (Custom Fields, Register Extensions for Transport): there is no released ABAP API to create them,
+// so a generated script could only read, never create the field.
+function configToolRule(obj, settings) {
+  if (implPolicy(settings).autoconfig_keyuser_fields === 'allow') return null;
+  if (/^(ZZ1_|YY1_)/i.test(String(obj?.name ?? '').trim())) {
+    return { kind: 'keyuser_field', note: 'Key-user custom field: it is created and kept in the Custom Fields app and transported with the key-user transport apps. SPRO, BCset and Auto Config do not apply (there is no ABAP API to create it). Follow the app guide, then use "Verify in SAP".' };
+  }
+  return null;
+}
+
 // Whether a manual object counts as in place for the objects that depend on it.
 function manualVerifyPasses(o, mv) {
   if (!o) return false;
@@ -7300,17 +7313,18 @@ Output ONLY the ABAP source code, no explanations.`;
                         onGenerateSpro, onGenerateBcset, onGenerateConfigScript,
                         onApplyConfigScript, onRunConfigScript } = configOps;
                 const specState = manualSpecs[selectedObj.id] ?? {};
-                const cfgTab = specState._cfgTab ?? 'spro';
+                const toolRule = configToolRule(selectedObj, settings);
+                const cfgTab = toolRule ? 'spro' : (specState._cfgTab ?? 'spro');
                 const setTab = (v) => setManualSpecs(p => ({ ...p, [selectedObj.id]: { ...(p[selectedObj.id] ?? {}), _cfgTab: v } }));
                 return (
                   <div className="mt-3 pt-3 border-t border-gray-100">
                     {/* Tab row */}
                     <div className="flex gap-0 border-b border-gray-200 dark:border-white/10 mb-3">
-                      {[
+                      {(toolRule ? [['spro', 'Custom Fields app guide']] : [
                         ['spro',       'SPRO Guide'],
                         ['bcset',      'BCset'],
                         ...(sapConfig?.host ? [['autoconfig', 'Auto Config']] : []),
-                      ].map(([k, lbl]) => (
+                      ]).map(([k, lbl]) => (
                         <button key={k} onClick={() => setTab(k)}
                           className={`px-3 py-1.5 text-xs font-semibold border-b-2 -mb-px transition-colors
                             ${cfgTab === k ? 'border-amber-400 text-amber-700 dark:text-amber-300' : 'border-transparent text-gray-500 dark:text-white/30 hover:text-gray-700 dark:hover:text-white/60'}`}>
@@ -7323,19 +7337,19 @@ Output ONLY the ABAP source code, no explanations.`;
                     {cfgTab === 'spro' && (
                       <div className="space-y-2">
                         <div className="p-2 rounded-lg bg-blue-500/10 border border-blue-500/20 text-xs text-blue-700 dark:text-blue-300">
-                          Customizing done manually in DEV via SPRO/IMG. SAP creates the transport automatically.
+                          {toolRule ? toolRule.note : 'Customizing done manually in DEV via SPRO/IMG. SAP creates the transport automatically.'}
                         </div>
                         <div className="flex items-center justify-between">
-                          <span className="text-xs text-gray-500 dark:text-white/40">IMG path · direct t-code · field values</span>
+                          <span className="text-xs text-gray-500 dark:text-white/40">{toolRule ? 'Custom Fields app · transport · checks' : 'IMG path · direct t-code · field values'}</span>
                           <button onClick={() => onGenerateSpro(selectedObj)} disabled={specState.generating}
                             className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/30 disabled:opacity-50 transition-colors">
-                            <Sparkles size={11} />{specState.generating ? 'Generating…' : specState.spec ? 'Regenerate' : 'Generate SPRO Path'}
+                            <Sparkles size={11} />{specState.generating ? 'Generating…' : specState.spec ? 'Regenerate' : toolRule ? 'Generate app guide' : 'Generate SPRO Path'}
                           </button>
                         </div>
                         {specState.error && <p className="text-xs text-red-600 dark:text-red-400">Error: {specState.error}</p>}
                         {specState.spec
                           ? <pre className="text-xs text-gray-800 dark:text-white/80 font-mono leading-relaxed whitespace-pre-wrap bg-gray-100 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-lg p-3 max-h-[28rem] overflow-y-auto">{specState.spec}</pre>
-                          : !specState.generating && <p className="text-xs text-gray-500 dark:text-white/30">Click "Generate SPRO Path" for the exact IMG route, direct t-code, and field values.</p>}
+                          : !specState.generating && <p className="text-xs text-gray-500 dark:text-white/30">{toolRule ? 'Click "Generate app guide" for the Custom Fields app steps, the transport and the checks.' : 'Click "Generate SPRO Path" for the exact IMG route, direct t-code, and field values.'}</p>}
                       </div>
                     )}
 
@@ -7856,6 +7870,8 @@ function SapImplementationTab({ caseData, auth, activities, updateActivity }) {
   function setNotifyOnComplete(v){ setNotifyRaw(v);         _saveSetup({ notifyOnComplete: v }); }
 
   async function handleGenerateConfigScript(obj) {
+    const _rule = configToolRule(obj, settings);
+    if (_rule) { setManualSpecs(p => ({ ...p, [obj.id]: { ...(p[obj.id] ?? {}), scriptError: _rule.note } })); return; }
     const isCloud = bcsetSysType === 's4_cloud';
     setManualSpecs(p => ({ ...p, [obj.id]: { ...(p[obj.id] ?? {}), generatingScript: true, scriptError: null } }));
     try {
@@ -8182,10 +8198,38 @@ Output ONLY the ABAP source code, no explanations. Follow the coding standards a
   async function handleGenerateManualSpec(obj) {
     const typeMeta = BP_TYPES[obj.type] ?? {};
     const transaction = OBJ_TRANSACTION[obj.type] ?? 'SE80';
-    const isConfig = obj.type === 'config';
-    setManualSpecs(p => ({ ...p, [obj.id]: { generating: true } }));
+    const keyUserField = !!configToolRule(obj, settings);
+    const isConfig = obj.type === 'config' && !keyUserField;
+    setManualSpecs(p => ({ ...p, [obj.id]: { ...(p[obj.id] ?? {}), generating: true } }));
     try {
-      const prompt = isConfig
+      const prompt = keyUserField
+        ? `You are an SAP S/4HANA key-user extensibility consultant. Give the exact steps to put the following key-user custom field in place. It is created and maintained ONLY with the key-user apps (Custom Fields, Register Extensions for Transport / Configure Software Packages), never with SPRO, SE11, ADT or an ABAP report.
+
+Custom field: ${obj.name}
+Description: ${obj.description ?? 'No description provided'}
+Target package: ${packageReq || '(not set in the pipeline)'}
+SAP Module: ${caseData.area_sap ?? 'general'}
+Case: ${caseData.title}
+
+Write in the language of the description. Plain text, no markdown, this structure:
+
+APP: [Custom Fields app (F1481) and, for the transport, the key-user transport app of this release]
+
+STEPS IN THE CUSTOM FIELDS APP:
+[Numbered: business context, label, identifier, type and length, then Publish. If the description says the field already exists, only the steps to change what the description asks (e.g. assign it to the transportable package) — do not recreate it.]
+
+UI AND BUSINESS SCENARIOS:
+[Which UIs / reports / business scenarios to enable, only if the description needs them]
+
+TRANSPORT:
+[How to move the field from a local package to the transportable package and assign it to the transport request, with the key-user transport app]
+
+VERIFICATION:
+[What to check afterwards; the platform's "Verify in SAP" reads the field (DD03L), its data element and its package with read-only tools]
+
+RISKS:
+[Only the ones in the description]`
+        : isConfig
         ? `You are an SAP functional consultant. Provide the exact SPRO/IMG customizing instructions for the following configuration object.
 
 Configuration Parameter: ${obj.name}
@@ -8284,6 +8328,8 @@ Output ONLY the ABAP source (CLASS DEFINITION ... CLASS IMPLEMENTATION ... ENDCL
   }
 
   async function handleGenerateBcsetInfo(obj) {
+    const _rule = configToolRule(obj, settings);
+    if (_rule) { setManualSpecs(p => ({ ...p, [obj.id]: { ...(p[obj.id] ?? {}), bcsetError: _rule.note } })); return; }
     setManualSpecs(p => ({ ...p, [obj.id]: { ...(p[obj.id] ?? {}), generatingBcset: true } }));
     const sysLabel = bcsetSysType === 'ecc' ? 'SAP ECC 6.0'
       : bcsetSysType === 's4_onprem'        ? 'SAP S/4HANA On-Premise / Private Cloud Edition'
@@ -9657,6 +9703,8 @@ function SapMcpPolicyPanel({ auth }) {
       { key: 'manual_verify_model', kind: 'select', label: 'Verification model', desc: 'Model that reads SAP to verify manual objects.',
         opts: [['', 'Same as the implementation model'], ['claude-haiku-4-5-20251001', 'Claude Haiku 4.5'], ['claude-haiku-5-5', 'Claude Haiku 5.5'], ['claude-sonnet-4-6', 'Claude Sonnet 4.6'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5']] },
       { key: 'manual_verify_max_tokens', kind: 'number', min: 512, label: 'Verification max tokens', desc: 'Maximum output tokens of one manual-object verification.' },
+      { key: 'autoconfig_keyuser_fields', kind: 'select', label: 'Customizing tools on key-user custom fields', desc: 'Key-user custom fields (ZZ1_ / YY1_) are created only in the Custom Fields app. Block = their config object shows a Custom Fields app guide instead of SPRO / BCset / Auto Config (an ABAP script cannot create them). Allow = show all the tools, as before.',
+        opts: [['block', 'Block (app guide only)'], ['allow', 'Allow']] },
     ]},
   ];
 
