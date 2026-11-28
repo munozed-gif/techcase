@@ -8182,7 +8182,8 @@ function SapImplementationTab({ caseData, auth, activities, updateActivity }) {
     r[name].fn = fn;
     return r[name].C;
   };
-  const { t } = useT();
+  const { t, lang: uiLang } = useT();
+  const L = (en, es) => (uiLang === 'es' ? es : en);
   const implPerms = usePermissions(auth);
   const ssCtx = useSystemSettings();
   const { settings } = ssCtx;
@@ -9306,9 +9307,9 @@ FALLBACK:
 
       {/* ── STEP 1: Setup ─────────────────────────────── */}
       {implStep === 1 && (
-        <Panel icon={<Settings size={15} />} title="Setup & Parameters" sub="Connection, environment and execution options">
+        <Panel icon={<Settings size={15} />} title={L('Setup & Parameters', 'Configuración y parámetros')} sub={L('Connection, environment and execution options', 'Conexión, ambiente y opciones de ejecución')}>
 
-          <SectionLabel>SAP Connection</SectionLabel>
+          <SectionLabel>{L('SAP Connection', 'Conexión SAP')}</SectionLabel>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {sapEnvironments.length > 0 && (
               <div>
@@ -9332,13 +9333,30 @@ FALLBACK:
               </div>
             )}
             <div>
+              <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mb-1">{L('SAP Package', 'Paquete SAP')}</label>
+              <input value={packageReq}
+                onChange={e => setPackageReq(e.target.value)}
+                onBlur={() => savePackage(packageReq)}
+                placeholder={L('e.g. ZDEV or $TMP', 'p. ej. ZDEV o $TMP')}
+                className="w-full border border-gray-200 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400 font-mono" />
+              {packageFromSpec && packageReq === packageFromSpec && (
+                <p className="text-[11px] text-gray-400 dark:text-white/35 mt-1">{t('sap.pkg_from_spec')}</p>
+              )}
+            </div>
+          </div>
+
+          {/* Transport request and its description on one row: a narrow request field, a wide description */}
+          <div className="grid grid-cols-1 sm:grid-cols-[12rem_1fr] gap-3 mt-3">
+            <div>
               <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mb-1">{t('sap.transport_req')}</label>
               <input value={transportReq}
                 onChange={e => setTransportReq(e.target.value)}
                 onBlur={() => saveTransport(transportReq)}
                 placeholder={t('sap.ph_transport_req')}
-                className="w-full border border-gray-200 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm font-mono bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400" />
-              <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mt-2 mb-1">{t('sap.tr_desc_label')}</label>
+                className="w-full border border-gray-200 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400 font-mono" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mb-1">{t('sap.tr_desc_label')}</label>
               <input value={trDesc} maxLength={60}
                 onChange={e => setTrDesc(e.target.value)}
                 onBlur={() => { const cur = (typeof (settings['sap_impl_tr_desc'] ?? {})[caseData.id] === 'string' ? (settings['sap_impl_tr_desc'] ?? {})[caseData.id] : (settings['sap_impl_tr_desc'] ?? {})[caseData.id]?.text) ?? ''; if (trDesc.trim() !== cur) saveTrDesc(trDesc); }}
@@ -9349,30 +9367,19 @@ FALLBACK:
                 {' '}({trDesc.length || templateTransportDescription(caseData, settings).length}/60)
               </p>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mb-1">SAP Package</label>
-              <input value={packageReq}
-                onChange={e => setPackageReq(e.target.value)}
-                onBlur={() => savePackage(packageReq)}
-                placeholder="e.g. ZDEV or $TMP"
-                className="w-full border border-gray-200 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm font-mono bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400" />
-              {packageFromSpec && packageReq === packageFromSpec && (
-                <p className="text-[11px] text-gray-400 dark:text-white/35 mt-1">{t('sap.pkg_from_spec')}</p>
-              )}
-            </div>
           </div>
 
           {implPolicy(settings).existing_detect !== 'off' && (<>
-            <SectionLabel>Existing objects in SAP</SectionLabel>
+            <SectionLabel>{L('Existing objects in SAP', 'Objetos existentes en SAP')}</SectionLabel>
             <div ref={setExistingSlot} />
           </>)}
 
-          <SectionLabel>Notifications</SectionLabel>
+          <SectionLabel>{L('Notifications', 'Notificaciones')}</SectionLabel>
           <div className="space-y-2">
             <ToggleRow label="Notify Reviewer on Complete" desc="Email the case's blueprint reviewer (and notify the managers) with the result when an implementation run finishes" value={notifyOnComplete} onChange={setNotifyOnComplete} />
           </div>
 
-          <SectionLabel>ABAP Standards</SectionLabel>
+          <SectionLabel>{L('ABAP Standards', 'Estándares ABAP')}</SectionLabel>
           <AbapStandardsPanel level="case" entityId={caseData.id} clientId={caseData.client_id} projectId={caseData.project_id} auth={auth} />
 
           <StepNav next={2} nextLabel="Save & Continue →" />
