@@ -6180,10 +6180,11 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
 OBJECT: ${o.name} (${BP_TYPES[o.type]?.label ?? o.type})
 WHAT THIS OBJECT MUST DO (blueprint description, from the approved spec and the compiled context):
 ${o.description ?? ''}
-${o.reviewNotesAll ? `\nREVIEWER NOTES (decisions taken in the review — they prevail over the description where they differ):\n${o.reviewNotesAll}\n` : ''}
+${o.reviewNotesAll ? `\nREVIEWER NOTES (decisions taken in the review — they prevail over the description and the requirements where they differ: a point the notes decided differently is "covered" when the code follows the notes):\n${o.reviewNotesAll}\n` : ''}
 OTHER OBJECTS OF THE SOLUTION (requirements that belong to them are "other_object", not gaps of this code):
 ${others || '(none)'}
 ${reqs.length ? `\nCASE REQUIREMENTS (in scope):\n${reqs.map(r => `${r.id}: ${String(r.text ?? '').replace(/\s+/g, ' ').slice(0, 400)}`).join('\n')}\n` : ''}
+${o.interfaceContext ? `\nINTERFACE AND TYPE DEFINITIONS READ FROM SAP (authoritative: a component, type or table key that appears here exists — do not report it as a compile risk):\n${o.interfaceContext}\n` : ''}
 GENERATED CODE:
 ${String(o.generatedCode).slice(0, 30000)}
 
@@ -7138,6 +7139,7 @@ Output ONLY the ABAP source code, no explanations.`;
             addLog(`${obj.name}: already in SAP — revising its current version (${_cur.length} characters) instead of writing a new one.`, 'generating');
             existingBlock = `\n\nCURRENT VERSION IN SAP OF ${obj.name} — this object already exists (developed earlier for this case). Revise it so it meets the description: keep its structure, names, signatures and everything that already complies; change only what is missing or wrong; do not remove methods other objects may use. Output the complete revised source.\n${_cur}`;
             existingBlock += interfaceBlock;
+            if (interfaceBlock) updateObj(obj.id, { interfaceContext: interfaceBlock.slice(0, 30000) });
           } else if (obj.existingInSap) {
             addLog(`${obj.name}: ⚠ the spec marks it as an existing object to modify, but it was not found in SAP — it will be created new. Check the name.`, 'warn');
           }
