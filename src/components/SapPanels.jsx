@@ -7004,7 +7004,7 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
                 _ddicProps = null;
               }
             }
-            updateObj(obj.id, { status: 'applying', stage: 'creating', error: null });
+            updateObj(obj.id, { status: 'applying', stage: 'creating', applyingAt: new Date().toISOString(), error: null });
             addLog(`${obj.name}: creating ADT ${_ddicProps ? 'object with its definition' : 'skeleton'} (policy: adt-create-only)...`, 'applying');
             const _applyVia   = freshMcpUrl ? `${freshMcpUrl}/sap-proxy` : null;
             const _applyCfg   = _applyVia ? { ...sapConfig, proxyUrl: _applyVia } : sapConfig;
@@ -7201,7 +7201,7 @@ Output ONLY the ABAP source code, no explanations.`;
         }
 
         if (autoImplEnabled && sapConfig?.host) {
-          updateObj(obj.id, { status: 'applying', stage: sapIsCreateOnly(obj.type) ? 'creating' : 'updating', error: null });
+          updateObj(obj.id, { status: 'applying', stage: sapIsCreateOnly(obj.type) ? 'creating' : 'updating', applyingAt: new Date().toISOString(), error: null });
           // In ADT mode: route through ADT bridge (same chain as infrastructure check).
           // In custom mode: route through custom server proxy (freshMcpUrl).
           const isAdtApply = sapConfig.mcp_type === 'abap-adt' || sapConfig.mcp_type === 'abap-adt-readonly' || sapConfig.mcp_type === 'abap-adt-both';
@@ -7354,7 +7354,7 @@ Output ONLY the ABAP source code, no explanations.`;
       setWriteConfirm({ objects: [obj], onConfirm: () => handleApplyOne(obj, { confirmed: true }) });
       return;
     }
-    updateObj(obj.id, { status: 'applying', stage: sapIsCreateOnly(obj.type) ? 'creating' : 'updating', error: null });
+    updateObj(obj.id, { status: 'applying', stage: sapIsCreateOnly(obj.type) ? 'creating' : 'updating', applyingAt: new Date().toISOString(), error: null });
     // In ADT mode: always route through ADT bridge (same chain as infrastructure check)
     // In custom mode: use vm_tunnel_registry (custom server proxy)
     let applyVia = null;
@@ -7927,9 +7927,22 @@ Output ONLY the ABAP source code, no explanations.`;
                       {L('Apply to SAP', 'Aplicar en SAP')}
                     </button>
                   )}
-                  {selectedObj.status === 'applying' && (
-                    <span className="px-2.5 py-1 text-xs text-amber-700 font-medium">{L('Applying…', 'Aplicando…')}</span>
-                  )}
+                  {selectedObj.status === 'applying' && (() => {
+                    const limitS = implNum(implPolicy(settings), 'write_timeout_s', 1) + 60;
+                    const since = selectedObj.applyingAt ? (Date.now() - new Date(selectedObj.applyingAt).getTime()) / 1000 : Infinity;
+                    const stuck = !running && since > limitS;
+                    return stuck ? (
+                      <button type="button"
+                        onClick={() => {
+                          if (!window.confirm(L('The write did not answer in time (the page may have lost the answer). The object goes back to review WITHOUT writing again. Check in ADT (revision history) whether SAP changed before writing again. Continue?', 'La escritura no respondió a tiempo (la pantalla pudo perder la respuesta). El objeto vuelve a revisión SIN escribir de nuevo. Revisa en ADT (historial de versiones) si SAP cambió antes de volver a escribir. ¿Continuar?'))) return;
+                          updateObj(selectedObj.id, { status: selectedObj.reviewSource != null ? 'review' : 'generated', stage: null, applyingAt: null,
+                            error: L('The write did not answer in time — check in ADT whether the class changed before writing again.', 'La escritura no respondió a tiempo — revisa en ADT si la clase cambió antes de volver a escribir.') });
+                        }}
+                        className="px-2.5 py-1 text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200 rounded-lg hover:bg-amber-100">
+                        {L('Write not answering — release', 'La escritura no responde — liberar')}
+                      </button>
+                    ) : <span className="px-2.5 py-1 text-xs text-amber-700 font-medium flex items-center gap-1"><Loader2 size={11} className="animate-spin" />{L('Applying…', 'Aplicando…')}</span>;
+                  })()}
                   {canDevelop && (
                     <button onClick={() => handleDelete(selectedObj.id)}
                       className="px-2.5 py-1 text-xs font-medium bg-red-50 text-red-600 border border-red-200 rounded-lg hover:bg-red-100 transition-colors">{L('Delete', 'Eliminar')}</button>
