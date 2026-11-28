@@ -1385,6 +1385,9 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   // Reading order of the case documents (notes.docOrder = document ids). When set, later documents
   // prevail over earlier ones (e.g. a meeting or an e-mail after the functional spec updates it).
   const [docOrder, setDocOrderState] = useState(null);
+  // When the customer answers were last applied to the checklist (notes.answersAppliedAt): only answers
+  // given or changed after it are pending, so the "Apply answers" button is off when nothing is new.
+  const [answersAppliedAt, setAnswersAppliedAt] = useState(null);
   const docOrderRef = useRef(null);
   const [specFeedback, setSpecFeedback]     = useState(''); // cumulative per-cycle feedback text
   const [genLog, setGenLog]                 = useState([]); // mirrors spec.generation_log
@@ -1900,9 +1903,23 @@ Respond with ONLY a JSON array (empty if nothing changes), no markdown fences:
       setAnswerProposals(all
         .filter(p => p && ids.has(String(p.id)) && !seen.has(String(p.id)) && seen.add(String(p.id)) && ['out_of_scope', 'update'].includes(p.action) && (p.action === 'out_of_scope' || String(p.text ?? '').trim()))
         .map(p => ({ id: String(p.id), action: p.action, text: String(p.text ?? '').trim(), reason: String(p.reason ?? '').trim(), questions: Array.isArray(p.questions) ? p.questions.map(String) : [] })));
+      // Nothing to change and every part was read: the answers are applied.
+      if (!failed && !all.some(p => p && ids.has(String(p.id)) && ['out_of_scope', 'update'].includes(p.action))) await markAnswersApplied();
     } catch (e) { setReqError(e.message); }
     setApplyingAnswers(false);
   }
+  async function markAnswersApplied() {
+    const at = new Date().toISOString();
+    setAnswersAppliedAt(at);
+    try { await saveAiNotesPatch({ answersAppliedAt: at }); } catch (_) {}
+  }
+  // Answered questions given or changed after the last "Apply answers" (or extraction, which reads them).
+  const pendingAnswerCount = (() => {
+    const answered = questions.filter(q => q.status === 'answered' && q.answer?.trim());
+    if (!answersAppliedAt) return answered.length;
+    return answered.filter(q => { const t = q.at || q.answeredAt; return t && t > answersAppliedAt; }).length;
+  })();
+
   async function confirmAnswerProposals(selected) {
     const at = new Date().toISOString();
     const by = auth.user?.id ?? null;
@@ -1917,6 +1934,7 @@ Respond with ONLY a JSON array (empty if nothing changes), no markdown fences:
     });
     setAnswerProposals(null);
     await saveRequirements(next);
+    await markAnswersApplied();
     // The coverage was checked against the old texts: check it again on the current spec.
     const key = gateSpecKey();
     if (pol.auto_steps.coverage_after_answers && key && specText(key)) await handleCheckCoverage(key, undefined, next);
@@ -1963,6 +1981,7 @@ Respond with ONLY a JSON array, no markdown fences:
       next = [...next, ...manual.map((r, i) => ({ ...r, id: `REQ-${String(next.length + i + 1).padStart(2, '0')}` }))];
       setRequirements(next);
       await markAnalysisStep('requirements', { requirements: next });
+      await markAnswersApplied();   // the extraction already reads the customer answers
       result = next;
     } catch (e) { setReqError(e.message); }
     setReqLoading(null);
@@ -3387,6 +3406,7 @@ ${mdToHtml(markdownContent)}
           setSignoff(nd.signoff ?? null);
           if (nd.docLang) docLangRef.current = nd.docLang;
           if (Array.isArray(nd.docOrder)) { docOrderRef.current = nd.docOrder; setDocOrderState(nd.docOrder); }
+          setAnswersAppliedAt(nd.answersAppliedAt ?? null);
           setHoursOverrides(nd.hoursOverrides ?? {});
           if (nd.scenarioCount !== undefined) { setScenarioCount(nd.scenarioCount); docScenariosRef.current = nd.scenarioCount; }
           if (nd.activeProfile) setActiveProfile(nd.activeProfile);
@@ -7397,7 +7417,7 @@ ${sapObjResult}`;
                     onExtract={() => handleExtractRequirements()} loading={reqLoading === 'extract'} error={reqError}
                     warning={truncMsg('requirements', 'apply_answers')} kinds={pol.requirement_kinds}
                     canEdit={canEditReqs()} state={analysisState('requirements')} L={L} lang={lang} who={auth.user?.id ?? null}
-                    answeredCount={questions.filter(q => q.status === 'answered').length} onApplyAnswers={handleApplyAnswers} applying={applyingAnswers}
+                    answeredCount={pendingAnswerCount} answersAppliedAt={answersAppliedAt} onApplyAnswers={handleApplyAnswers} applying={applyingAnswers}
                     proposals={answerProposals} onConfirmProposals={confirmAnswerProposals} onDiscardProposals={() => setAnswerProposals(null)} />
                   {/* Questions for the customer (also its own node) */}
                   <QuestionsPanel questions={questions} onChange={saveQuestions} onExtract={() => handleExtractQuestions()}

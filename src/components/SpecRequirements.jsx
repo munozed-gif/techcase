@@ -54,7 +54,7 @@ function AnswersProposals({ proposals, requirements, onConfirm, onDiscard, L }) 
 }
 
 export function RequirementsChecklist({ requirements, onChange, onExtract, loading, error, warning, kinds, canEdit, state, L, lang, who,
-  answeredCount = 0, onApplyAnswers, applying = false, proposals = null, onConfirmProposals, onDiscardProposals }) {
+  answeredCount = 0, answersAppliedAt = null, onApplyAnswers, applying = false, proposals = null, onConfirmProposals, onDiscardProposals }) {
   const [open, setOpen] = usePersistedOpen('genctx2_reqs_open', false);
   // Kinds from Settings → Spec quality (spec_analysis_policy.requirement_kinds); defaults when not given.
   const kindName = (k, lg) => reqKindName(k, lg, kinds);
@@ -90,11 +90,14 @@ export function RequirementsChecklist({ requirements, onChange, onExtract, loadi
         ]} />
       {error && <p className="text-xs text-red-500">{error}</p>}
       {warning && <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1">{warning}</p>}
-      {canEdit && list.length > 0 && answeredCount > 0 && onApplyAnswers && !proposals && (
-        <button onClick={onApplyAnswers} disabled={applying}
+      {canEdit && list.length > 0 && onApplyAnswers && !proposals && (answeredCount > 0 || answersAppliedAt) && (
+        <button onClick={onApplyAnswers} disabled={applying || answeredCount === 0}
+          title={answeredCount === 0 ? L('No new or changed answers since they were last applied', 'No hay respuestas nuevas o cambiadas desde la última aplicación') : undefined}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-violet-200 bg-violet-50 text-violet-700 text-xs font-semibold hover:bg-violet-100 disabled:opacity-50">
           <MessageSquareReply size={13} className={applying ? 'animate-pulse' : ''} />
-          {applying ? L('Applying the answers…', 'Aplicando las respuestas…') : L(`Apply customer answers to the checklist (${answeredCount})`, `Aplicar respuestas del cliente al checklist (${answeredCount})`)}
+          {applying ? L('Applying the answers…', 'Aplicando las respuestas…')
+            : answeredCount === 0 ? L('Customer answers applied to the checklist', 'Respuestas del cliente aplicadas al checklist')
+            : L(`Apply customer answers to the checklist (${answeredCount} new)`, `Aplicar respuestas del cliente al checklist (${answeredCount} nuevas)`)}
         </button>
       )}
       {applying && <p className="text-xs text-violet-700">{L('Comparing the customer answers with the requirements…', 'Comparando las respuestas del cliente con los requerimientos…')}</p>}
