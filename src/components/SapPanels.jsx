@@ -228,6 +228,8 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   implementation_model:       '',         // model for ABAP / DDL / DDIC generation ('' = settings.ai_model)
   code_max_tokens:            8000,       // max_tokens of ABAP / DDL source generation
   previous_code_chars:        12000,      // characters of the previous version sent when regenerating
+  revise_existing:            'on',       // 'on' | 'off' — an object that already exists in SAP is revised from its current source, not rewritten from scratch
+  existing_object_chars:      40000,      // largest current source sent for revision; a larger object is not rewritten (it would be truncated)
   ddic_definition_max_tokens: 1500,       // max_tokens of the domain / data element definition (JSON)
   activity_code_max_tokens:   4000,       // max_tokens of "Generate" on an implementation activity
   existing_source_chars:      3000,       // characters of the existing SAP source sent when modifying an activity's object
@@ -6444,7 +6446,29 @@ Output ONLY the ABAP source code, no explanations.`;
         // Feedback written in the pipeline's Results step ("What do you want to change or add
         // to the next run?"), plus the previous version when the object is being regenerated.
         const runFeedback = (runFeedbackRef.current ?? (settings['sap_impl_feedback'] ?? {})[caseId] ?? '').trim();
-        const prompt = basePrompt + stagePromptExtras(settings, 'implement')
+        // The object may already exist in SAP (e.g. developed by a previous consultant in the case's
+        // transport): revise its current version instead of overwriting it with a new one.
+        let existingBlock = '';
+        if (implPol.revise_existing !== 'off' && !ddicPrompt && !obj.previousCode && sapConfig?.host) {
+          let _cur = null;
+          try {
+            const _via = freshMcpUrl ? `${freshMcpUrl}/sap-proxy` : null;
+            _cur = await sapFetchSource(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, obj.type, obj.name);
+          } catch { _cur = null; }
+          if (_cur && _cur.trim()) {
+            const _max = implNum(implPol, 'existing_object_chars', 1000);
+            if (_cur.length > _max) {
+              updateObj(obj.id, { status: 'error', existingInSap: true, error: `Already in SAP with ${_cur.length} characters, more than the ${_max} that can be revised automatically (Settings → SAP MCP ADT Policy → Implementation). Change it by hand or raise the limit.` });
+              addLog(`${obj.name}: ✗ already in SAP and too large to revise automatically (${_cur.length} > ${_max} characters) — not rewritten.`, 'error');
+              if (stopOnError) { addLog('Stopped on error.', 'error'); break; }
+              continue;
+            }
+            updateObj(obj.id, { existingInSap: true });
+            addLog(`${obj.name}: already in SAP — revising its current version (${_cur.length} characters) instead of writing a new one.`, 'generating');
+            existingBlock = `\n\nCURRENT VERSION IN SAP OF ${obj.name} — this object already exists (developed earlier for this case). Revise it so it meets the description: keep its structure, names, signatures and everything that already complies; change only what is missing or wrong; do not remove methods other objects may use. Output the complete revised source.\n${_cur}`;
+          }
+        }
+        const prompt = basePrompt + existingBlock + stagePromptExtras(settings, 'implement')
           + (runFeedback ? `\n\nFEEDBACK FROM PREVIOUS RUNS — apply it to this object where relevant:\n${runFeedback}` : '')
           + (obj.previousCode ? `\n\nPREVIOUS VERSION OF ${obj.name} (revise it per the feedback; keep what still applies):\n${String(obj.previousCode).slice(0, implNum(implPol, 'previous_code_chars', 0))}` : '');
         if (runFeedback) addLog(`${obj.name}: applying run feedback${obj.previousCode ? ' to the previous version' : ''}.`, 'generating');
@@ -9719,6 +9743,9 @@ function SapMcpPolicyPanel({ auth }) {
         opts: [['', 'Same as the generation model'], ['claude-haiku-4-5-20251001', 'Claude Haiku 4.5'], ['claude-haiku-5-5', 'Claude Haiku 5.5'], ['claude-sonnet-4-6', 'Claude Sonnet 4.6'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5']] },
       { key: 'code_max_tokens',            kind: 'number', min: 256, label: 'Code max tokens', desc: 'Maximum output tokens of an ABAP / DDL source generation (pipeline run, ADT code, config scripts).' },
       { key: 'previous_code_chars',        kind: 'number', min: 0,   label: 'Previous version characters', desc: 'Characters of the previous version sent when an object is regenerated with feedback.' },
+      { key: 'revise_existing', kind: 'select', label: 'Objects that already exist in SAP', desc: 'Revise = before generating, the run reads the object\'s current source in SAP (e.g. written by a previous consultant) and the model revises it to meet the spec, keeping what already complies. Rewrite = generate it from scratch and overwrite it, as before.',
+        opts: [['on', 'Revise the current version'], ['off', 'Rewrite from scratch']] },
+      { key: 'existing_object_chars', kind: 'number', min: 1000, label: 'Existing object max characters', desc: 'Largest current source sent for revision. A larger object is not rewritten (the model would only see part of it): it stops with an error so it is changed by hand.' },
       { key: 'ddic_definition_max_tokens', kind: 'number', min: 256, label: 'DDIC definition max tokens', desc: 'Maximum output tokens of a domain / data element definition.' },
       { key: 'activity_code_max_tokens',   kind: 'number', min: 256, label: 'Activity code max tokens', desc: 'Maximum output tokens of "Generate" on an implementation activity.' },
       { key: 'existing_source_chars',      kind: 'number', min: 0,   label: 'Existing source characters', desc: 'Characters of the existing SAP source sent when an activity modifies an object.' },
