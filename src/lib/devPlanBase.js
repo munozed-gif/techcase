@@ -102,8 +102,10 @@ export function alignWithObjects(activities, objects, lang = 'es') {
     if (used.has(i) || (!isCustomObject(o) && !stated)) return;
     const verb = isCustomObject(o) ? (es ? 'Desarrollar' : 'Build')
       : /config|auth|fiori/.test(o.kind ?? '') ? (es ? 'Configurar' : 'Configure') : (es ? 'Implementar' : 'Implement');
+    // Names that already start with an action noun ("Configuración del Cockpit…") keep their own wording.
+    const named = /^(configuraci|implementaci|desarroll|creaci|configuration|implementation|development|creation)/i.test(String(o.name).trim());
     out.push({
-      title: `${verb} ${o.name}`.slice(0, 200),
+      title: (named ? o.name : `${verb} ${o.name}`).slice(0, 200),
       description: o.description || `${o.type}`, acceptance_criteria: es ? 'Objeto según la especificación aprobada; Code Inspector sin errores.' : 'Object as in the approved specification; Code Inspector without errors.',
       est_hours: o.std, phase: 'development', sap_object_type: KIND_TO_SAP_TYPE[o.kind] ?? 'none', _specObject: o.name, _specArena: o.arena,
       _selected: true, _type: activities[0]?._type ?? 'activity',
