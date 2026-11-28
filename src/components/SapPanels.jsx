@@ -5779,7 +5779,9 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
     setShowTemplates(false);
   }
 
+  const bpSaveSeq = useRef(0);
   async function saveBlueprint(newObjects, newStopOnError) {
+    const seq = ++bpSaveSeq.current;
     const all = ssCtx.settings[bpKey] ?? settings[bpKey] ?? {};
     const value = { ...(all[caseId] ?? {}), objects: newObjects, stopOnError: newStopOnError ?? stopOnError };
     try {
@@ -5789,6 +5791,7 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
         catch (err) {
           const network = /load failed|failed to fetch|networkerror|network request failed|fetch/i.test(String(err?.message ?? err));
           if (!network || attempt >= 3) throw err;
+          if (seq !== bpSaveSeq.current) return;   // a newer save carries the latest objects: never resend an older copy
           await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
         }
       }
