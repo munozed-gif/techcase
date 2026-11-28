@@ -6,7 +6,7 @@ import mcpScript from '../../sap-mcp-server/index.js?raw';
 import {
   Activity, AlertTriangle, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight,
   Clock, Code2, Copy, Eye, FileCode2, FileText, FolderOpen, History, LayoutGrid, Loader2,
-  Link2, Mail, MessageSquare, RefreshCw, RotateCcw,
+  Link2, Mail, MessageSquare, RefreshCw, RotateCcw, Circle, ListChecks,
   Laptop, Lock, Monitor, Play, Plus, Save, Settings, Sparkles, Terminal, ThumbsDown, ThumbsUp, Upload, User, X, XCircle, Zap,
 } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
@@ -230,7 +230,10 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   previous_code_chars:        12000,      // characters of the previous version sent when regenerating
   revise_existing:            'on',       // 'on' | 'off' — an object that already exists in SAP is revised from its current source, not rewritten from scratch
   existing_object_chars:      40000,
-  review_before_write:        'existing', // 'existing' | 'all' | 'off' — stop after generating and show the changes; write only when the consultant approves      // largest current source sent for revision; a larger object is not rewritten (it would be truncated)
+  review_before_write:        'existing',
+  coverage_check:             'auto',     // 'auto' (after generating) | 'manual' (button) | 'off' — AI check of the code against the requirement before writing
+  coverage_gate:              'confirm',  // 'confirm' | 'block' | 'off' — Write to SAP without a current coverage check, or with gaps
+  coverage_max_tokens:        4000, // 'existing' | 'all' | 'off' — stop after generating and show the changes; write only when the consultant approves      // largest current source sent for revision; a larger object is not rewritten (it would be truncated)
   ddic_definition_max_tokens: 1500,       // max_tokens of the domain / data element definition (JSON)
   activity_code_max_tokens:   4000,       // max_tokens of "Generate" on an implementation activity
   existing_source_chars:      3000,       // characters of the existing SAP source sent when modifying an activity's object
@@ -5245,6 +5248,14 @@ const BP_PHASES = [
   { id: 'ui',          label: 'UI / Output',     desc: 'Reports, forms, Fiori',       headerCls: 'bg-pink-50 dark:bg-pink-900/30 border-b-2 border-pink-200 dark:border-pink-800',     bodyCls: 'bg-pink-50/40 dark:bg-pink-900/20',     textCls: 'text-pink-700 dark:text-pink-300'     },
 ];
 
+// Short hash of a source, to know whether a coverage check belongs to the current code.
+function codeHash(text) {
+  let h = 5381;
+  const t = String(text ?? '');
+  for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0;
+  return `${t.length}:${(h >>> 0).toString(36)}`;
+}
+
 // Line diff (LCS) between the version in SAP and the proposal, for the review before writing.
 // Returns [{ t: ' ' | '-' | '+', l }]; null when the sources are too large to compare here.
 function lineDiff(oldText, newText) {
@@ -6145,6 +6156,181 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
     }
   }
 
+  // ── Coverage check: generated code against what was requested ──
+  const [coverageRunning, setCoverageRunning] = useState(() => new Set());
+  async function runCoverageCheck(objIn) {
+    const o = liveObj(objectsRef.current.find(x => x.id === objIn.id) ?? objIn);
+    if (!o?.generatedCode) return null;
+    const pol = implPolicy(settings);
+    setCoverageRunning(p => new Set(p).add(o.id));
+    addLog(L(`${o.name}: checking the coverage of the generated code…`, `${o.name}: verificando la cobertura del código generado…`), 'generating');
+    try {
+      // In-scope requirements of the case (spec checklist), so the check is against what the customer asked.
+      let reqs = [];
+      try {
+        const { data } = await supabase.from('case_specifications').select('notes').eq('case_id', caseData.id)
+          .order('created_at', { ascending: false }).limit(1).maybeSingle();
+        const notes = data?.notes ? (typeof data.notes === 'string' ? JSON.parse(data.notes) : data.notes) : {};
+        reqs = (Array.isArray(notes?.requirements) ? notes.requirements : []).filter(r => !r.outOfScope).slice(0, 60);
+      } catch { /* no checklist */ }
+      const others = objectsRef.current.map(liveObj).filter(x => x.id !== o.id && x.status !== 'skipped')
+        .map(x => `- ${x.name} (${BP_TYPES[x.type]?.label ?? x.type})`).join('\n');
+      const prompt = `Check whether the GENERATED ABAP CODE of one object covers what was requested for it, BEFORE it is written to SAP. Be strict and concrete; do not rewrite the code.
+
+OBJECT: ${o.name} (${BP_TYPES[o.type]?.label ?? o.type})
+WHAT THIS OBJECT MUST DO (blueprint description, from the approved spec and the compiled context):
+${o.description ?? ''}
+${o.reviewNotesAll ? `\nREVIEWER NOTES (decisions taken in the review — they prevail over the description where they differ):\n${o.reviewNotesAll}\n` : ''}
+OTHER OBJECTS OF THE SOLUTION (requirements that belong to them are "other_object", not gaps of this code):
+${others || '(none)'}
+${reqs.length ? `\nCASE REQUIREMENTS (in scope):\n${reqs.map(r => `${r.id}: ${String(r.text ?? '').replace(/\s+/g, ' ').slice(0, 400)}`).join('\n')}\n` : ''}
+GENERATED CODE:
+${String(o.generatedCode).slice(0, 30000)}
+
+List each point this object is responsible for — the points of its description and reviewer notes, and the case requirements that apply to it — with its status:
+covered (the code does it; cite the method or statement), partial (say what is missing), missing, other_object (another object of the solution does it; name it), pending_decision (depends on an open customer decision).
+Also list RISKS in the code: compile risks (names or fields that may not exist), behaviour different from the description, data truncation, performance (reads inside loops without cache).
+Answer ONLY with this JSON (texts in the language of the description):
+{"verdict":"ok"|"gaps","summary":"one or two sentences","items":[{"ref":"REQ-xx or D1, D2… for description points or N1… for notes","point":"what is required","status":"covered"|"partial"|"missing"|"other_object"|"pending_decision","evidence":"where / what is missing"}],"risks":["…"]}
+verdict = ok only when no item is partial or missing.`;
+      const resp = await callClaude({
+        feature: 'sap_implementation', model: pol.implementation_model || genModel,
+        system: 'You are a senior SAP ABAP reviewer. You check generated code against its requirements before it is written to SAP. Answer only with JSON.',
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+        max_tokens: implNum(pol, 'coverage_max_tokens', 1000),
+      });
+      const text = typeof resp === 'string' ? resp : (resp?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+      const m = text.match(/\{[\s\S]*"items"[\s\S]*\}/);
+      let out = null;
+      try { out = m ? JSON.parse(m[0]) : null; } catch { out = null; }
+      if (!out) throw new Error(L('the answer could not be read', 'no se pudo leer la respuesta'));
+      const ST = ['covered', 'partial', 'missing', 'other_object', 'pending_decision'];
+      const items = (Array.isArray(out.items) ? out.items : []).slice(0, 40).map(x => ({
+        ref: String(x.ref ?? '').slice(0, 20), point: String(x.point ?? '').slice(0, 300),
+        status: ST.includes(x.status) ? x.status : 'partial', evidence: String(x.evidence ?? '').slice(0, 400) }));
+      const gaps = items.filter(x => x.status === 'partial' || x.status === 'missing').length;
+      const coverage = { at: new Date().toISOString(), codeHash: codeHash(o.generatedCode), verdict: gaps ? 'gaps' : 'ok',
+        summary: String(out.summary ?? '').slice(0, 500), items, risks: (Array.isArray(out.risks) ? out.risks : []).slice(0, 10).map(r => String(r).slice(0, 300)) };
+      updateObj(o.id, { coverage });
+      addLog(gaps
+        ? L(`${o.name}: ⚠ coverage — ${gaps} point(s) partial or missing. Review them before writing.`, `${o.name}: ⚠ cobertura — ${gaps} punto(s) parciales o faltantes. Revísalos antes de escribir.`)
+        : L(`${o.name}: ✓ coverage — every point of the object is covered.`, `${o.name}: ✓ cobertura — todos los puntos del objeto están cubiertos.`), gaps ? 'warn' : 'done');
+      return coverage;
+    } catch (e) {
+      const coverage = { at: new Date().toISOString(), codeHash: codeHash(o.generatedCode), verdict: 'error', summary: String(e?.message ?? e).slice(0, 300), items: [], risks: [] };
+      updateObj(o.id, { coverage });
+      addLog(L(`${o.name}: coverage check failed — ${coverage.summary}`, `${o.name}: la verificación de cobertura falló — ${coverage.summary}`), 'warn');
+      return coverage;
+    } finally {
+      setCoverageRunning(p => { const n = new Set(p); n.delete(o.id); return n; });
+    }
+  }
+  // Write after the coverage gate (Settings → SAP MCP ADT Policy → Implementation → Writing without full coverage).
+  function writeReviewed(o) {
+    const pol = implPolicy(settings);
+    const gate = ['confirm', 'block', 'off'].includes(pol.coverage_gate) ? pol.coverage_gate : 'confirm';
+    const cov = o.coverage && o.coverage.codeHash === codeHash(o.generatedCode) ? o.coverage : null;
+    if (gate !== 'off' && (!cov || cov.verdict !== 'ok')) {
+      const why = !cov ? L('the code has no coverage check', 'el código no tiene verificación de cobertura')
+        : cov.verdict === 'error' ? L('the coverage check failed', 'la verificación de cobertura falló')
+        : L(`${cov.items.filter(x => x.status === 'partial' || x.status === 'missing').length} point(s) are partial or missing`, `${cov.items.filter(x => x.status === 'partial' || x.status === 'missing').length} punto(s) están parciales o faltan`);
+      if (gate === 'block') { alert(L(`Not written: ${why}. Check the coverage or regenerate with notes.`, `No se escribe: ${why}. Verifica la cobertura o regenera con notas.`)); return; }
+      if (!window.confirm(L(`${why}. Write to SAP anyway?`, `${why}. ¿Escribir en SAP de todas formas?`))) return;
+    }
+    handleApplyOne(o);
+  }
+
+  // ── Implementation checklist of an object (review card) ──
+  function implChecklist(o) {
+    const mvp = manualVerifyPolicy(settings);
+    const chk = existingCheckRef.current;
+    const match = (chk?.matches ?? []).find(x => x.blueprintId === o.id);
+    const deps = (o.dependsOn ?? []).map(id => liveObj(objects.find(x => x.id === id))).filter(Boolean);
+    const depsPending = deps.filter(d => !manualVerifyPasses(d, mvp) && !(d.status === 'done' || d.status === 'skipped'));
+    const depsVerifying = deps.some(d => verifyingIds.has(d.id));
+    const cov = o.coverage && o.coverage.codeHash === codeHash(o.generatedCode) ? o.coverage : null;
+    const covStale = o.coverage && !cov;
+    const covGaps = cov ? cov.items.filter(x => x.status === 'partial' || x.status === 'missing').length : 0;
+    const covPol = implPolicy(settings).coverage_check;
+    // state: done | warn | run | todo | error
+    const steps = [
+      { k: 'existing', label: L('Existing objects in SAP', 'Verificación de objetos existentes en SAP'),
+        state: detecting ? 'run' : match && (match.state === 'pending' || match.state === 'duplicate') ? 'warn' : chk?.at ? 'done' : 'todo',
+        note: match ? `${match.sapName} · ${match.state}` : o.existingInSap ? L('exists in SAP — revised from its current version', 'existe en SAP — se revisa su versión actual') : chk?.at ? L('not in SAP — new object', 'no está en SAP — objeto nuevo') : L('not detected yet', 'aún no detectado') },
+      { k: 'desc', label: L('Requirement description', 'Descripción del requerimiento'),
+        state: String(o.description ?? '').trim().length > 30 ? 'done' : 'warn',
+        note: o.reviewRounds ? L(`spec + ${o.reviewRounds} round(s) of review notes`, `spec + ${o.reviewRounds} ronda(s) de notas de revisión`) : L('from the approved spec and the compiled context', 'de la spec aprobada y el contexto compilado') },
+      { k: 'pkgtr', label: L('Package and transport request', 'Determinación de paquete y orden de transporte'),
+        state: packageReq && transportReq ? 'done' : 'warn',
+        note: `${packageReq || L('no package', 'sin paquete')} · ${transportReq || L('a new request will be created', 'se creará una orden nueva')}` },
+      { k: 'deps', label: L('Predecessors', 'Chequeo de predecesores'),
+        state: depsVerifying ? 'run' : !deps.length ? 'done' : depsPending.length ? 'warn' : 'done',
+        note: !deps.length ? L('none', 'ninguno') : depsPending.length ? L(`not in place: ${depsPending.map(d => d.name).join(', ')}`, `no listos: ${depsPending.map(d => d.name).join(', ')}`) : deps.map(d => d.name).join(', ') },
+      { k: 'gen', label: L('Code generation', 'Generación del código'),
+        state: o.status === 'generating' ? 'run' : o.generatedCode ? 'done' : 'todo',
+        note: o.generatedCode ? `${String(o.generatedCode).split('\n').length} ${L('lines', 'líneas')}${o.reviewSource != null ? L(' · revision of the version in SAP', ' · revisión de la versión en SAP') : ''}` : '' },
+      { k: 'cov', label: L('Coverage check', 'Verificación de cobertura'),
+        state: coverageRunning.has(o.id) ? 'run' : !cov ? 'todo' : cov.verdict === 'ok' ? 'done' : cov.verdict === 'error' ? 'error' : 'warn',
+        note: coverageRunning.has(o.id) ? L('the AI is comparing the code with the requirements…', 'la IA está comparando el código con los requerimientos…')
+          : cov ? (cov.verdict === 'ok' ? L(`${cov.items.length} point(s) covered`, `${cov.items.length} punto(s) cubiertos`) : cov.verdict === 'error' ? cov.summary : L(`${covGaps} point(s) partial or missing`, `${covGaps} punto(s) parciales o faltantes`))
+          : covStale ? L('out of date — the code changed', 'desactualizada — el código cambió') : covPol === 'off' ? L('off in the settings', 'desactivada en la configuración') : L('not run yet', 'aún no ejecutada') },
+      { k: 'write', label: L('Writing in SAP', 'Escritura en SAP'),
+        state: o.status === 'applying' ? 'run' : o.status === 'done' ? 'done' : o.status === 'error' ? 'error' : 'todo',
+        note: o.status === 'done' ? (o.appliedTransport || '') : o.status === 'review' ? L('waiting for your approval', 'esperando tu aprobación') : '' },
+    ];
+    const icon = st => st === 'done' ? <CheckCircle2 size={14} className="text-green-600 dark:text-green-400" />
+      : st === 'run' ? <Loader2 size={14} className="animate-spin text-blue-600 dark:text-blue-400" />
+      : st === 'warn' ? <AlertTriangle size={14} className="text-amber-500" />
+      : st === 'error' ? <XCircle size={14} className="text-red-500" />
+      : <Circle size={14} className="text-gray-300 dark:text-white/25" />;
+    const ST_LABEL = uiLang === 'es'
+      ? { covered: 'cubierto', partial: 'parcial', missing: 'falta', other_object: 'otro objeto', pending_decision: 'decisión pendiente' }
+      : { covered: 'covered', partial: 'partial', missing: 'missing', other_object: 'other object', pending_decision: 'pending decision' };
+    const ST_CLS = { covered: 'text-green-700 dark:text-green-400', partial: 'text-amber-600', missing: 'text-red-600 dark:text-red-400', other_object: 'text-gray-500', pending_decision: 'text-violet-600 dark:text-violet-300' };
+    return (
+      <div className="px-3 py-2 border-b border-violet-200 dark:border-violet-800 bg-white dark:bg-gray-900">
+        <p className="text-[11px] font-semibold text-gray-600 dark:text-white/60 flex items-center gap-1.5 mb-1"><ListChecks size={12} /> {L('Implementation checklist', 'Checklist de implementación')}</p>
+        <ol className="space-y-1">
+          {steps.map((st, i) => (
+            <li key={st.k} className="flex items-start gap-2 text-xs">
+              <span className="mt-0.5 flex-shrink-0">{icon(st.state)}</span>
+              <span className="text-gray-400 w-4 flex-shrink-0">{i + 1}.</span>
+              <span className="flex-1 min-w-0">
+                <span className="font-medium text-gray-800 dark:text-white/85">{st.label}</span>
+                {st.note && <span className="text-gray-500 dark:text-white/45"> — {st.note}</span>}
+                {st.k === 'cov' && canDevelop && covPol !== 'off' && o.generatedCode && !coverageRunning.has(o.id) && (
+                  <button type="button" onClick={() => runCoverageCheck(o)} className="ml-2 text-[11px] text-violet-700 dark:text-violet-300 underline">
+                    {cov || covStale ? L('Check again', 'Verificar de nuevo') : L('Check coverage', 'Verificar cobertura')}
+                  </button>
+                )}
+              </span>
+            </li>
+          ))}
+        </ol>
+        {cov && (cov.items.length > 0 || cov.risks.length > 0) && (
+          <details className="mt-2 text-xs" open={cov.verdict !== 'ok'}>
+            <summary className="cursor-pointer text-gray-600 dark:text-white/60">{cov.summary || L('Coverage detail', 'Detalle de la cobertura')}</summary>
+            <ul className="mt-1 space-y-0.5">
+              {cov.items.map((x, i) => (
+                <li key={i} className="flex gap-2">
+                  <span className="font-mono text-[10px] text-gray-400 w-14 flex-shrink-0">{x.ref}</span>
+                  <span className={`w-24 flex-shrink-0 font-medium ${ST_CLS[x.status] ?? ''}`}>{ST_LABEL[x.status] ?? x.status}</span>
+                  <span className="flex-1 text-gray-700 dark:text-white/70">{x.point}{x.evidence ? <span className="text-gray-500 dark:text-white/45"> — {x.evidence}</span> : null}</span>
+                </li>
+              ))}
+            </ul>
+            {cov.risks.length > 0 && (
+              <div className="mt-1.5">
+                <p className="font-semibold text-amber-700 dark:text-amber-300">{L('Risks', 'Riesgos')}</p>
+                <ul className="list-disc pl-5 text-gray-700 dark:text-white/70">{cov.risks.map((r, i) => <li key={i}>{r}</li>)}</ul>
+              </div>
+            )}
+          </details>
+        )}
+      </div>
+    );
+  }
+
   // ── Review before writing ──
   const [reviewNoteDraft, setReviewNoteDraft] = useState('');
   const [descOpenId, setDescOpenId] = useState(null);
@@ -6191,6 +6377,7 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
           </button>
           {diff && !reviewFolded && <button type="button" onClick={() => setReviewShowAll(v => !v)} className="text-[11px] text-violet-700 dark:text-violet-300 underline">{reviewShowAll ? L('Fold unchanged lines', 'Plegar líneas sin cambios') : L('Show the whole source', 'Ver el código completo')}</button>}
         </div>
+        {implChecklist(o)}
         <div className={`max-h-[32rem] overflow-auto text-[11px] font-mono leading-relaxed ${reviewFolded ? 'hidden' : ''}`}>
           {diff ? rows.map((r, i) => (
             <div key={i} className={`px-3 whitespace-pre ${r.t === '+' ? 'bg-green-50 text-green-900 dark:bg-green-900/25 dark:text-green-200' : r.t === '-' ? 'bg-red-50 text-red-900 dark:bg-red-900/25 dark:text-red-200' : r.t === '…' ? 'text-gray-400 italic bg-gray-50 dark:bg-white/5' : 'text-gray-700 dark:text-white/70'}`}>
@@ -6203,7 +6390,7 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
         {canDevelop && (
           <div className="px-3 py-2 border-t border-violet-200 dark:border-violet-800 space-y-2">
             <div className="flex items-center gap-2 flex-wrap">
-              <button type="button" onClick={() => handleApplyOne(o)} disabled={!autoImplEnabled}
+              <button type="button" onClick={() => writeReviewed(o)} disabled={!autoImplEnabled || coverageRunning.has(o.id)}
                 className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 hover:bg-amber-600 text-white disabled:opacity-50">{L('Write to SAP', 'Escribir en SAP')}</button>
               <button type="button" onClick={() => updateObj(o.id, { status: 'planned', generatedCode: null, reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, error: null })}
                 className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/15 text-gray-600 dark:text-white/60 hover:bg-gray-50 dark:hover:bg-white/5">{L('Discard', 'Descartar')}</button>
@@ -6969,6 +7156,9 @@ Output ONLY the ABAP source code, no explanations.`;
         const _rbw = ['existing', 'all', 'off'].includes(implPol.review_before_write) ? implPol.review_before_write : 'existing';
         if (autoImplEnabled && sapConfig?.host && (_rbw === 'all' || (_rbw === 'existing' && existingSource != null))) {
           updateObj(obj.id, { status: 'review', reviewSource: existingSource, reviewNote: null, reviewAt: new Date().toISOString(), error: null });
+          if (implPol.coverage_check === 'auto' || implPol.coverage_check == null) {
+            await runCoverageCheck({ ...liveObj(obj), generatedCode: code });
+          }
           addLog(L(`${obj.name}: ⏸ waiting for your review — open the object to see the changes against SAP and press "Write to SAP" (nothing was written).`, `${obj.name}: ⏸ esperando tu revisión — abre el objeto para ver los cambios frente a SAP y pulsa "Escribir en SAP" (no se escribió nada).`), 'manual');
           continue;
         }
@@ -7688,8 +7878,8 @@ Output ONLY the ABAP source code, no explanations.`;
                     <button onClick={() => updateObj(selectedObj.id, { status: 'planned', appliedAt: null, error: null, appliedTransport: null, appliedPackage: null, appliedActivateError: null, appliedNote: null, manualDone: false, sapVerify: null })}
                       className="px-2.5 py-1 text-xs font-medium bg-gray-50 text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-100 transition-colors">{L('Reset', 'Reiniciar')}</button>
                   )}
-                  {autoImplEnabled && selectedObj.generatedCode && selectedObj.status !== 'done' && selectedObj.status !== 'applying' && (
-                    <button onClick={() => handleApplyOne(selectedObj)}
+                  {autoImplEnabled && selectedObj.generatedCode && selectedObj.status !== 'done' && selectedObj.status !== 'applying' && selectedObj.status !== 'review' && (
+                    <button onClick={() => writeReviewed(selectedObj)}
                       className="px-2.5 py-1 text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-white rounded-lg transition-colors">
                       {L('Apply to SAP', 'Aplicar en SAP')}
                     </button>
@@ -10253,6 +10443,11 @@ function SapMcpPolicyPanel({ auth }) {
         opts: [['on', 'Revise the current version'], ['off', 'Rewrite from scratch']] },
       { key: 'review_before_write', kind: 'select', label: 'Review before writing to SAP', desc: 'The run generates the code, stops on that object and shows the changes against the version in SAP (line by line). Nothing is written until you press "Write to SAP"; you can also discard it or regenerate it with notes. Objects that already exist = only objects already in SAP (e.g. a previous consultant\'s class); new objects are written directly.',
         opts: [['existing', 'Objects that already exist in SAP'], ['all', 'Every object'], ['off', 'Never (write right after generating)']] },
+      { key: 'coverage_check', kind: 'select', label: 'Coverage check before writing', desc: 'The AI compares the generated code with the object description, the review notes and the in-scope requirements of the case (REQ-xx) and lists each point as covered, partial or missing. Automatic = right after generating; Manual = with the "Check coverage" button of the review card.',
+        opts: [['auto', 'Automatic after generating'], ['manual', 'Manual (button)'], ['off', 'Off']] },
+      { key: 'coverage_gate', kind: 'select', label: 'Writing without full coverage', desc: 'What "Write to SAP" does when the code has no coverage check, or the check found gaps. Confirm = asks before writing; Block = not allowed until the check passes (regenerate with notes); Off = writes directly.',
+        opts: [['confirm', 'Ask for confirmation'], ['block', 'Block'], ['off', 'Off']] },
+      { key: 'coverage_max_tokens', kind: 'number', min: 1000, label: 'Coverage check max tokens', desc: 'Maximum output tokens of one coverage check.' },
       { key: 'existing_object_chars', kind: 'number', min: 1000, label: 'Existing object max characters', desc: 'Largest current source sent for revision. A larger object is not rewritten (the model would only see part of it): it stops with an error so it is changed by hand.' },
       { key: 'ddic_definition_max_tokens', kind: 'number', min: 256, label: 'DDIC definition max tokens', desc: 'Maximum output tokens of a domain / data element definition.' },
       { key: 'activity_code_max_tokens',   kind: 'number', min: 256, label: 'Activity code max tokens', desc: 'Maximum output tokens of "Generate" on an implementation activity.' },
