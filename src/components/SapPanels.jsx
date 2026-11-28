@@ -6288,60 +6288,80 @@ verdict = ok only when no item is partial or missing.`;
         note: o.status === 'done' ? (o.appliedTransport || '') : o.status === 'review' ? L('waiting for your approval', 'esperando tu aprobación') : '' },
       ]),
     ];
-    const icon = st => st === 'done' ? <CheckCircle2 size={14} className="text-green-600 dark:text-green-400" />
-      : st === 'run' ? <Loader2 size={14} className="animate-spin text-blue-600 dark:text-blue-400" />
-      : st === 'warn' ? <AlertTriangle size={14} className="text-amber-500" />
-      : st === 'error' ? <XCircle size={14} className="text-red-500" />
-      : <Circle size={14} className="text-gray-300 dark:text-white/25" />;
+    const icon = st => st === 'run' ? <Loader2 size={14} className="animate-spin text-blue-600 dark:text-blue-400" />
+      : st === 'done' ? <CheckCircle2 size={14} className="text-green-500" />
+      : st === 'warn' ? <AlertTriangle size={14} className="text-amber-600 dark:text-amber-400" />
+      : st === 'error' ? <XCircle size={14} className="text-red-600 dark:text-red-400" />
+      : <span className="inline-block w-3.5 h-3.5 rounded-full border-2 border-gray-200 dark:border-gray-600" />;
+    const pillCls = 'text-[10px] font-semibold px-1.5 py-0.5 rounded-full leading-none';
+    const pill = st => st === 'run' ? <span className={`${pillCls} bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-300`}>{L('Running…', 'Ejecutando…')}</span>
+      : st === 'done' ? <span className={`${pillCls} bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-300`}>{L('Done', 'Listo')}</span>
+      : st === 'warn' ? <span className={`${pillCls} bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-300`}>{L('Warning', 'Aviso')}</span>
+      : st === 'error' ? <span className={`${pillCls} bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-300`}>{L('Error', 'Error')}</span>
+      : <span className={`${pillCls} bg-gray-50 dark:bg-gray-700 text-gray-400 dark:text-gray-500`}>{L('Pending', 'Pendiente')}</span>;
+    const bg = st => st === 'done' ? 'border-green-100 dark:border-green-900/40 bg-green-50/40 dark:bg-green-900/10'
+      : st === 'error' ? 'border-red-100 dark:border-red-900/40 bg-red-50/30 dark:bg-red-900/10'
+      : st === 'warn' ? 'border-amber-100 dark:border-amber-900/40 bg-amber-50/20 dark:bg-amber-900/10'
+      : st === 'run' ? 'border-blue-100 dark:border-blue-800/40 bg-blue-50/20 dark:bg-blue-900/10'
+      : 'border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-800/20';
     const ST_LABEL = uiLang === 'es'
       ? { covered: 'cubierto', partial: 'parcial', missing: 'falta', other_object: 'otro objeto', pending_decision: 'decisión pendiente' }
       : { covered: 'covered', partial: 'partial', missing: 'missing', other_object: 'other object', pending_decision: 'pending decision' };
     const ST_CLS = { covered: 'text-green-700 dark:text-green-400', partial: 'text-amber-600', missing: 'text-red-600 dark:text-red-400', other_object: 'text-gray-500', pending_decision: 'text-violet-600 dark:text-violet-300' };
+    const allDone = steps.every(x => x.state === 'done');
     return (
-      <div className={standalone ? 'px-3 py-2 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900' : 'px-3 py-2 border-b border-violet-200 dark:border-violet-800 bg-white dark:bg-gray-900'}>
-        <p className="text-[11px] font-semibold text-gray-600 dark:text-white/60 flex items-center gap-1.5 mb-1"><ListChecks size={12} /> {L('Implementation checklist', 'Checklist de implementación')} <span className="font-normal text-gray-400">· {o.name}</span></p>
-        <ol className="space-y-1">
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-gray-500 uppercase tracking-wide flex-1">{L('Implementation checklist', 'Checklist de implementación')}{standalone ? '' : ` · ${o.name}`}</span>
+          {allDone && <span className="text-[10px] font-medium text-green-600 dark:text-green-400 flex items-center gap-1"><CheckCircle2 size={10} />{L('Implemented', 'Implementado')}</span>}
+        </div>
+        <div className="space-y-1">
           {steps.map((st, i) => (
-            <li key={st.k} className="flex items-start gap-2 text-xs">
-              <span className="mt-0.5 flex-shrink-0">{icon(st.state)}</span>
-              <span className="text-gray-400 w-4 flex-shrink-0">{i + 1}.</span>
-              <span className="flex-1 min-w-0">
-                <span className="font-medium text-gray-800 dark:text-white/85">{st.label}</span>
-                {st.note && <span className="text-gray-500 dark:text-white/45"> — {st.note}</span>}
-                {st.k === 'verify' && canDevelop && mvp.on && !verifyingIds.has(o.id) && o.status !== 'skipped' && !running && (
-                  <button type="button" onClick={() => verifyManualInSap(o)} className="ml-2 text-[11px] text-blue-700 dark:text-blue-300 underline">
-                    {o.sapVerify ? L('Verify again', 'Verificar de nuevo') : L('Verify in SAP', 'Verificar en SAP')}
-                  </button>
-                )}
-                {st.k === 'cov' && canDevelop && covPol !== 'off' && o.generatedCode && !coverageRunning.has(o.id) && (
-                  <button type="button" onClick={() => runCoverageCheck(o)} className="ml-2 text-[11px] text-violet-700 dark:text-violet-300 underline">
-                    {cov || covStale ? L('Check again', 'Verificar de nuevo') : L('Check coverage', 'Verificar cobertura')}
-                  </button>
-                )}
-              </span>
-            </li>
-          ))}
-        </ol>
-        {cov && (cov.items.length > 0 || cov.risks.length > 0) && (
-          <details className="mt-2 text-xs" open={cov.verdict !== 'ok'}>
-            <summary className="cursor-pointer text-gray-600 dark:text-white/60">{cov.summary || L('Coverage detail', 'Detalle de la cobertura')}</summary>
-            <ul className="mt-1 space-y-0.5">
-              {cov.items.map((x, i) => (
-                <li key={i} className="flex gap-2">
-                  <span className="font-mono text-[10px] text-gray-400 w-14 flex-shrink-0">{x.ref}</span>
-                  <span className={`w-24 flex-shrink-0 font-medium ${ST_CLS[x.status] ?? ''}`}>{ST_LABEL[x.status] ?? x.status}</span>
-                  <span className="flex-1 text-gray-700 dark:text-white/70">{x.point}{x.evidence ? <span className="text-gray-500 dark:text-white/45"> — {x.evidence}</span> : null}</span>
-                </li>
-              ))}
-            </ul>
-            {cov.risks.length > 0 && (
-              <div className="mt-1.5">
-                <p className="font-semibold text-amber-700 dark:text-amber-300">{L('Risks', 'Riesgos')}</p>
-                <ul className="list-disc pl-5 text-gray-700 dark:text-white/70">{cov.risks.map((r, i) => <li key={i}>{r}</li>)}</ul>
+            <div key={st.k} className={`rounded-lg border transition-colors ${bg(st.state)}`}>
+              <div className="flex items-start gap-2.5 px-3 py-2">
+                <div className="shrink-0 mt-0.5">{icon(st.state)}</div>
+                <span className="shrink-0 mt-0.5 w-4 h-4 rounded-full bg-gray-100 dark:bg-gray-700 text-[9px] font-bold text-gray-500 dark:text-gray-400 flex items-center justify-center leading-none">{i + 1}</span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-semibold text-gray-700 dark:text-gray-200">{st.label}</span>
+                    {pill(st.state)}
+                    {st.k === 'verify' && canDevelop && mvp.on && !verifyingIds.has(o.id) && o.status !== 'skipped' && !running && (
+                      <button type="button" onClick={() => verifyManualInSap(o)} className="text-[11px] text-blue-700 dark:text-blue-300 underline">
+                        {o.sapVerify ? L('Verify again', 'Verificar de nuevo') : L('Verify in SAP', 'Verificar en SAP')}
+                      </button>
+                    )}
+                    {st.k === 'cov' && canDevelop && covPol !== 'off' && o.generatedCode && !coverageRunning.has(o.id) && (
+                      <button type="button" onClick={() => runCoverageCheck(o)} className="text-[11px] text-violet-700 dark:text-violet-300 underline">
+                        {cov || covStale ? L('Check again', 'Verificar de nuevo') : L('Check coverage', 'Verificar cobertura')}
+                      </button>
+                    )}
+                  </div>
+                  {st.note && <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 leading-snug break-words">{st.note}</p>}
+                  {st.k === 'cov' && cov && (cov.items.length > 0 || cov.risks.length > 0) && (
+                    <details className="mt-1.5 text-xs" open={cov.verdict !== 'ok'}>
+                      <summary className="cursor-pointer text-gray-600 dark:text-white/60">{cov.summary || L('Coverage detail', 'Detalle de la cobertura')}</summary>
+                      <ul className="mt-1 space-y-0.5">
+                        {cov.items.map((x, n) => (
+                          <li key={n} className="flex gap-2">
+                            <span className="font-mono text-[10px] text-gray-400 w-14 flex-shrink-0">{x.ref}</span>
+                            <span className={`w-24 flex-shrink-0 font-medium ${ST_CLS[x.status] ?? ''}`}>{ST_LABEL[x.status] ?? x.status}</span>
+                            <span className="flex-1 text-gray-700 dark:text-white/70">{x.point}{x.evidence ? <span className="text-gray-500 dark:text-white/45"> — {x.evidence}</span> : null}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      {cov.risks.length > 0 && (
+                        <div className="mt-1.5">
+                          <p className="font-semibold text-amber-700 dark:text-amber-300">{L('Risks', 'Riesgos')}</p>
+                          <ul className="list-disc pl-5 text-gray-700 dark:text-white/70">{cov.risks.map((r, n) => <li key={n}>{r}</li>)}</ul>
+                        </div>
+                      )}
+                    </details>
+                  )}
+                </div>
               </div>
-            )}
-          </details>
-        )}
+            </div>
+          ))}
+        </div>
       </div>
     );
   }
@@ -6392,7 +6412,6 @@ verdict = ok only when no item is partial or missing.`;
           </button>
           {diff && !reviewFolded && <button type="button" onClick={() => setReviewShowAll(v => !v)} className="text-[11px] text-violet-700 dark:text-violet-300 underline">{reviewShowAll ? L('Fold unchanged lines', 'Plegar líneas sin cambios') : L('Show the whole source', 'Ver el código completo')}</button>}
         </div>
-        {implChecklist(o)}
         <div className={`max-h-[32rem] overflow-auto text-[11px] font-mono leading-relaxed ${reviewFolded ? 'hidden' : ''}`}>
           {diff ? rows.map((r, i) => (
             <div key={i} className={`px-3 whitespace-pre ${r.t === '+' ? 'bg-green-50 text-green-900 dark:bg-green-900/25 dark:text-green-200' : r.t === '-' ? 'bg-red-50 text-red-900 dark:bg-red-900/25 dark:text-red-200' : r.t === '…' ? 'text-gray-400 italic bg-gray-50 dark:bg-white/5' : 'text-gray-700 dark:text-white/70'}`}>
@@ -7785,6 +7804,7 @@ Output ONLY the ABAP source code, no explanations.`;
                 <div className="min-w-0">
                   <p className="font-mono font-bold text-gray-900">{selectedObj.name}</p>
                   <p className="flex items-center gap-1 text-xs text-gray-500 mt-0.5">{BP_TYPES[selectedObj.type]?.label ?? selectedObj.type} · {selectedObj.phase} · {selectedObj.aiCapable ? <><Sparkles size={10} /> AI-capable</> : <><Settings size={10} /> Manual</>}</p>
+                  <div className="mt-3">{implChecklist(liveObj(selectedObj), { standalone: true })}</div>
                   {selectedObj.description && (() => {
                     // Card: the description carries the spec / compiled-context detail. Folded: two-line preview.
                     const open = descOpenId === selectedObj.id;
@@ -8046,9 +8066,6 @@ Output ONLY the ABAP source code, no explanations.`;
                 );
               })()}
 
-              {!(selectedObj.status === 'review' && selectedObj.generatedCode) && (
-                <div className="mt-3">{implChecklist(liveObj(selectedObj), { standalone: true })}</div>
-              )}
               {selectedObj.status === 'review' && selectedObj.generatedCode && reviewPanel(selectedObj)}
 
               {/* Config object tools — SPRO Guide, BCset, Auto Config */}
