@@ -1060,6 +1060,34 @@ function StepRunning({ button, message }) {
   );
 }
 
+// Node of the Spec tab pipeline (outside SpecificationTab: a component defined inside a render is
+// re-created on every render, which can swallow clicks).
+const NodeBtn = ({ id, icon: Icon, title, sub, status, isActive, canClick, onClick, children }) => {
+  const sc = {
+    complete: { ring: 'border-green-400',  bg: 'bg-green-50',   circ: 'bg-green-500',  txt: 'text-green-700',  sub: 'text-green-600' },
+    running:  { ring: 'border-blue-400',   bg: 'bg-blue-50',    circ: 'bg-blue-500',   txt: 'text-blue-700',   sub: 'text-blue-500'  },
+    pending:  { ring: 'border-gray-300',   bg: 'bg-white',      circ: 'bg-gray-200',   txt: 'text-gray-700',   sub: 'text-gray-400'  },
+    skipped:  { ring: 'border-amber-200',  bg: 'bg-amber-50',   circ: 'bg-amber-300',  txt: 'text-amber-700',  sub: 'text-amber-500' },
+    locked:   { ring: 'border-gray-200',   bg: 'bg-gray-50',    circ: 'bg-gray-100',   txt: 'text-gray-400',   sub: 'text-gray-300'  },
+  }[status] ?? { ring:'border-gray-200', bg:'bg-white', circ:'bg-gray-200', txt:'text-gray-700', sub:'text-gray-400' };
+  return (
+    <div>
+      <button onClick={onClick} disabled={!canClick}
+        className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl border-2 text-left transition-all ${sc.bg} ${isActive ? 'border-blue-500 shadow-md' : sc.ring} ${canClick ? 'cursor-pointer hover:shadow-sm' : 'cursor-not-allowed'}`}>
+        <div className={`w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center ${sc.circ}`}>
+          {status === 'running' ? <MiniSpin light />
+           : <Icon size={14} className={status === 'complete' ? 'text-white' : status === 'locked' ? 'text-gray-300' : 'text-gray-500'} />}
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className={`text-sm font-semibold leading-tight truncate ${sc.txt}`}>{title}</p>
+          <p className={`text-xs truncate mt-0.5 ${sc.sub}`}>{sub}</p>
+        </div>
+      </button>
+      {children}
+    </div>
+  );
+};
+
 function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocument, refetchDocuments, onUpdate }) {
   const { t, lang } = useT();
   const ssCtx = useSystemSettings();
@@ -5559,20 +5587,37 @@ Respond with ONLY a valid JSON object, no markdown fences:
       if (error) throw error;
       setShareToken(data);
       const url = `${window.location.origin}/review/${data.token}`;
-      await navigator.clipboard.writeText(url);
-      setShareCopied(true);
-      setTimeout(() => setShareCopied(false), 3000);
+      if (await copyText(url)) {
+        setShareCopied(true);
+        setTimeout(() => setShareCopied(false), 3000);
+      }
     } catch (e) { alert(e.message); }
     setShareCreating(false);
   }
 
+  // Copy to the clipboard; if the browser refuses (permissions, focus), fall back to a hidden textarea,
+  // and if that fails too show the link so it can be copied by hand.
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (_) { /* fallback below */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (ok) return true;
+    } catch (_) { /* show it */ }
+    window.prompt(L('Copy the link:', 'Copie el enlace:'), text);
+    return false;
+  }
   async function copyShareLink() {
     if (!shareToken?.token) return;
     if (!sendGateOk()) return;
     const url = `${window.location.origin}/review/${shareToken.token}`;
-    await navigator.clipboard.writeText(url);
-    setShareCopied(true);
-    setTimeout(() => setShareCopied(false), 3000);
+    if (await copyText(url)) {
+      setShareCopied(true);
+      setTimeout(() => setShareCopied(false), 3000);
+    }
   }
 
   // ── Loading state ────────────────────────────────────────────
@@ -6081,31 +6126,6 @@ Respond with ONLY a valid JSON object, no markdown fences:
       (!SUB.find(s => s.key === key)?.content && anySpecExists && !generatingSpecs);
     // Any analysis step running (one step or "Run all"): the Compiled Context node shows it.
     const analysisBusy = runningAll || stepLoading || requestSummaryLoading || reqLoading === 'extract' || qLoading || reviewLoading;
-    const NodeBtn = ({ id, icon: Icon, title, sub, status, isActive, canClick, onClick, children }) => {
-      const sc = {
-        complete: { ring: 'border-green-400',  bg: 'bg-green-50',   circ: 'bg-green-500',  txt: 'text-green-700',  sub: 'text-green-600' },
-        running:  { ring: 'border-blue-400',   bg: 'bg-blue-50',    circ: 'bg-blue-500',   txt: 'text-blue-700',   sub: 'text-blue-500'  },
-        pending:  { ring: 'border-gray-300',   bg: 'bg-white',      circ: 'bg-gray-200',   txt: 'text-gray-700',   sub: 'text-gray-400'  },
-        skipped:  { ring: 'border-amber-200',  bg: 'bg-amber-50',   circ: 'bg-amber-300',  txt: 'text-amber-700',  sub: 'text-amber-500' },
-        locked:   { ring: 'border-gray-200',   bg: 'bg-gray-50',    circ: 'bg-gray-100',   txt: 'text-gray-400',   sub: 'text-gray-300'  },
-      }[status] ?? { ring:'border-gray-200', bg:'bg-white', circ:'bg-gray-200', txt:'text-gray-700', sub:'text-gray-400' };
-      return (
-        <div>
-          <button onClick={onClick} disabled={!canClick}
-            className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl border-2 text-left transition-all ${sc.bg} ${isActive ? 'border-blue-500 shadow-md' : sc.ring} ${canClick ? 'cursor-pointer hover:shadow-sm' : 'cursor-not-allowed'}`}>
-            <div className={`w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center ${sc.circ}`}>
-              {status === 'running' ? <MiniSpin light />
-               : <Icon size={14} className={status === 'complete' ? 'text-white' : status === 'locked' ? 'text-gray-300' : 'text-gray-500'} />}
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className={`text-sm font-semibold leading-tight truncate ${sc.txt}`}>{title}</p>
-              <p className={`text-xs truncate mt-0.5 ${sc.sub}`}>{sub}</p>
-            </div>
-          </button>
-          {children}
-        </div>
-      );
-    };
 
     return (
       <div className="space-y-4">
@@ -6807,7 +6827,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
                         </div>
                       )}
 
-                      <ShareSection />
+                      {ShareSection()}
 
                       {/* Approve / reject for managers */}
                       {spec.status === 'submitted' && canApprove && (
@@ -6896,7 +6916,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
                           )}
                         </div>
                       </div>
-                      <ShareSection />
+                      {ShareSection()}
                       {spec.content && (
                         <details className="group">
                           <summary className="cursor-pointer text-xs text-gray-500 hover:text-gray-700 flex items-center gap-1">
