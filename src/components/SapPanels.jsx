@@ -6146,6 +6146,7 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
   const [reviewNoteDraft, setReviewNoteDraft] = useState('');
   const [descOpenId, setDescOpenId] = useState(null);   // object whose full description is unfolded
   const [reviewShowAll, setReviewShowAll] = useState(false);
+  const [reviewFolded, setReviewFolded] = useState(false);   // diff of the review card folded (the actions stay visible)
   function reviewPanel(o) {
     const isNew = o.reviewSource == null;
     const diff = isNew ? null : lineDiff(o.reviewSource, o.generatedCode);
@@ -6178,14 +6179,15 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
     return (
       <div className="mt-3 rounded-xl border border-violet-300 dark:border-violet-700 bg-white dark:bg-gray-900 overflow-hidden">
         <div className="px-3 py-2 bg-violet-50 dark:bg-violet-900/30 border-b border-violet-200 dark:border-violet-800 flex items-center justify-between gap-2 flex-wrap">
-          <p className="text-xs font-semibold text-violet-800 dark:text-violet-200 flex items-center gap-1.5">
+          <button type="button" onClick={() => setReviewFolded(v => !v)} className="text-xs font-semibold text-violet-800 dark:text-violet-200 flex items-center gap-1.5 text-left">
+            <ChevronDown size={13} className={`transition-transform ${reviewFolded ? '-rotate-90' : ''}`} />
             <Eye size={12} /> Review before writing — nothing has been written to SAP yet
             {diff && <span className="font-normal">· <span className="text-green-700 dark:text-green-400">+{added}</span> <span className="text-red-600 dark:text-red-400">-{removed}</span> lines vs. the version in SAP</span>}
             {isNew && <span className="font-normal">· new object (not in SAP yet)</span>}
-          </p>
-          {diff && <button type="button" onClick={() => setReviewShowAll(v => !v)} className="text-[11px] text-violet-700 dark:text-violet-300 underline">{reviewShowAll ? 'Fold unchanged lines' : 'Show the whole source'}</button>}
+          </button>
+          {diff && !reviewFolded && <button type="button" onClick={() => setReviewShowAll(v => !v)} className="text-[11px] text-violet-700 dark:text-violet-300 underline">{reviewShowAll ? 'Fold unchanged lines' : 'Show the whole source'}</button>}
         </div>
-        <div className="max-h-[32rem] overflow-auto text-[11px] font-mono leading-relaxed">
+        <div className={`max-h-[32rem] overflow-auto text-[11px] font-mono leading-relaxed ${reviewFolded ? 'hidden' : ''}`}>
           {diff ? rows.map((r, i) => (
             <div key={i} className={`px-3 whitespace-pre ${r.t === '+' ? 'bg-green-50 text-green-900 dark:bg-green-900/25 dark:text-green-200' : r.t === '-' ? 'bg-red-50 text-red-900 dark:bg-red-900/25 dark:text-red-200' : r.t === '…' ? 'text-gray-400 italic bg-gray-50 dark:bg-white/5' : 'text-gray-700 dark:text-white/70'}`}>
               <span className="select-none inline-block w-4 opacity-60">{r.t === '…' ? '' : r.t}</span>{r.l}
@@ -7723,7 +7725,7 @@ Output ONLY the ABAP source code, no explanations.`;
                 )}
               </div>
 
-              {selectedObj.generatedCode && (
+              {selectedObj.generatedCode && selectedObj.status !== 'review' && (
                 <details className="mt-3 pt-3 border-t border-gray-200 dark:border-white/10">
                   <summary className="text-xs font-semibold text-gray-500 dark:text-white/40 uppercase tracking-wide cursor-pointer select-none mb-1">
                     Auto-generated ABAP Code
