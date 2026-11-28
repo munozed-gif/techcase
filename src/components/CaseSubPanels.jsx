@@ -8072,7 +8072,24 @@ ${sapObjResult}`;
                               const shown = selectedSpec === 'a' ? calc.a : calc.c;
                               if (shown) setAiContent(shown);
                               setSavedSpecUrls(prev => ({ ...prev, a: null, c: null, d: null }));
-                              try { await saveAiNotesPatch({ specA: calc.a ?? aiSpecA, specC: calc.c ?? aiSpecC, specD: calc.d ?? aiSpecD, hoursOverrides: next }); } catch (_) {}
+                              // Only the hours tables changed: a coverage check or generation review that was
+                              // current stays current (they are about the requirements, not the hours).
+                              const oldT = { a: aiSpecA, c: aiSpecC, d: aiSpecD }, newT = { a: calc.a ?? aiSpecA, c: calc.c ?? aiSpecC, d: calc.d ?? aiSpecD };
+                              const covNext = { ...reqCoverage };
+                              let covChanged = false;
+                              for (const k of ['a', 'c']) {
+                                const cv = covNext[k];
+                                if (cv?.specHash && oldT[k] && cv.specHash === textHash(oldT[k]) && newT[k] !== oldT[k]) { covNext[k] = { ...cv, specHash: textHash(newT[k]) }; covChanged = true; }
+                              }
+                              let grNext = null;
+                              if (genReview?.specHash && genReview.key && oldT[genReview.key] && genReview.specHash === textHash(oldT[genReview.key]) && newT[genReview.key] !== oldT[genReview.key]) {
+                                grNext = { ...genReview, specHash: textHash(newT[genReview.key]) };
+                              }
+                              if (covChanged) setReqCoverage(covNext);
+                              if (grNext) setGenReview(grNext);
+                              try { await saveAiNotesPatch({ specA: newT.a, specC: newT.c, specD: newT.d, hoursOverrides: next, ...(covChanged ? { reqCoverage: covNext } : {}), ...(grNext ? { generationReview: grNext } : {}) }); } catch (_) {}
+                              // The documents attached to the case follow the recalculated specs.
+                              await saveAllSpecsAsDocuments(newT.a, aiSpecB, newT.c, newT.d, sapCheck, proposalCheck, { keepPrototype: true }).catch(() => {});
                             }} />
                         )}
                         {selectedSpec && specHasFailed(selectedSpec) ? (
