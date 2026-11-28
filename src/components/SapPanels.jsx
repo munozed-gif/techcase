@@ -5780,9 +5780,18 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
   }
 
   async function saveBlueprint(newObjects, newStopOnError) {
-    const all = settings[bpKey] ?? {};
+    const all = ssCtx.settings[bpKey] ?? settings[bpKey] ?? {};
+    const value = { ...(all[caseId] ?? {}), objects: newObjects, stopOnError: newStopOnError ?? stopOnError };
     try {
-      await ssCtx.setSettingEntry(bpKey, caseId, { ...(all[caseId] ?? {}), objects: newObjects, stopOnError: newStopOnError ?? stopOnError });
+      // A dropped connection ("Load failed" / "Failed to fetch") is retried; a refusal from the database is not.
+      for (let attempt = 0; ; attempt++) {
+        try { await ssCtx.setSettingEntry(bpKey, caseId, value); break; }
+        catch (err) {
+          const network = /load failed|failed to fetch|networkerror|network request failed|fetch/i.test(String(err?.message ?? err));
+          if (!network || attempt >= 3) throw err;
+          await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
+        }
+      }
     } catch (e) {
       // Refused by the database guard (e.g. approving without being a reviewer).
       alert(`The blueprint was not saved: ${e?.message ?? e}`);
