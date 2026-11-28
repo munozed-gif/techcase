@@ -6234,6 +6234,7 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
   const existingCheckRef = useRef(existingCheck);
   existingCheckRef.current = existingCheck;
   const [detecting, setDetecting] = useState(false);
+  const [existingFolded, setExistingFolded] = useState(null);   // null = folded when everything is confirmed
   const bpSig = objs => (objs ?? []).map(o => `${o.id}:${String(o.name ?? '').toUpperCase()}:${o.status === 'skipped' ? 'x' : ''}`).sort().join('|');
   function saveExistingCheck(chk) {
     existingCheckRef.current = chk;
@@ -6261,7 +6262,7 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
       if (!mcp?.length) throw new Error('No SAP MCP connection is available for this environment.');
       const objs = objectsRef.current.map(liveObj).filter(o => o.status !== 'skipped');
       const caseRefTxt = String(caseData.case_ref || (String(caseData.title ?? '').match(/^\s*([A-Z][A-Z0-9]{0,9}-\d{1,6})\b/) ?? [])[1] || '').trim();
-      const prompt = `Find in the live SAP system the objects ALREADY BUILT for this case (for example by a previous consultant) and match them to the planned blueprint objects, so nothing is built twice. Use READ-ONLY tools only (runQuery / tableContents / searchObject / objectStructure / getObjectSource; at most 15 calls). Never create, change, lock or release anything.
+      const prompt = `Find in the live SAP system the objects ALREADY BUILT for this case (for example by a previous consultant) and match them to the planned blueprint objects, so nothing is built twice. Use READ-ONLY tools only (runQuery / tableContents / searchObject / objectStructure / getObjectSource). At most 8 tool calls in total — the whole answer must be ready within 4 minutes: prefer one query that returns many rows over many small ones. Never create, change, lock or release anything.
 
 Case reference: ${caseRefTxt || '(none — use the title keywords)'}
 Case title: ${caseData.title ?? ''}
@@ -6312,7 +6313,7 @@ Answer ONLY with this JSON (texts in the language of the descriptions):
         const owner = matches.find(y => y !== x && y.sapName === x.sapName && (y.state === 'aligned' || y.state === 'applied'));
         if (owner) { x.state = 'duplicate'; x.mergeInto = owner.blueprintId; x.mergeIntoName = owner.blueprintName; }
       });
-      const chk = { at: new Date().toISOString(), env: sapConfig?.name ?? null, by: auth?.profile?.full_name ?? null, sig: bpSig(objectsRef.current.map(liveObj)),
+      const chk = { at: new Date().toISOString(), error: null, errorAt: null, env: sapConfig?.name ?? null, by: auth?.profile?.full_name ?? null, sig: bpSig(objectsRef.current.map(liveObj)),
         summary: String(out.summary ?? '').slice(0, 500), matches,
         found: (Array.isArray(out.found) ? out.found : []).slice(0, 40).map(f => ({ name: String(f.name ?? '').toUpperCase(), type: String(f.type ?? ''), package: String(f.package ?? ''), transport: String(f.transport ?? ''), owner: String(f.owner ?? ''), description: String(f.description ?? '').slice(0, 200), what: String(f.what ?? '').slice(0, 300) })) };
       // Objects that are already aligned are known to exist: the run revises them.
@@ -6359,6 +6360,7 @@ Answer ONLY with this JSON (texts in the language of the descriptions):
   }
   function existingPanel() {
     const chk = existingCheck;
+    const folded = existingFolded ?? !!(chk?.at && !pendingMatches(chk).length);
     const pend = pendingMatches(chk);
     const matchedSap = new Set((chk?.matches ?? []).map(x => x.sapName));
     const others = (chk?.found ?? []).filter(f => !matchedSap.has(f.name));
@@ -6367,7 +6369,11 @@ Answer ONLY with this JSON (texts in the language of the descriptions):
       <div className="rounded-xl border border-gray-200 dark:border-white/10 p-3 space-y-2">
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-gray-800 dark:text-white/85">{L('Existing objects in SAP', 'Objetos existentes en SAP')}</p>
+            <button type="button" onClick={() => setExistingFolded(!folded)} className="text-sm font-semibold text-gray-800 dark:text-white/85 flex items-center gap-1.5 text-left">
+              <ChevronDown size={14} className={`transition-transform ${folded ? '-rotate-90' : ''}`} />
+              {L('Existing objects in SAP', 'Objetos existentes en SAP')}
+              {chk?.at && <span className="text-xs font-normal text-gray-500 dark:text-white/45">· {(chk.matches ?? []).length} {L('matched', 'emparejados')}{pendingMatches(chk).length ? ` · ${pendingMatches(chk).length} ${L('to confirm', 'por confirmar')}` : ''}</span>}
+            </button>
             <p className="text-xs text-gray-500 dark:text-white/45">{L('Objects of this case already in SAP (case transports, package, texts) matched to the blueprint. Accepting renames the blueprint object to its SAP name: the run then revises it instead of creating a duplicate.', 'Objetos de este caso que ya están en SAP (órdenes del caso, paquete, textos), emparejados con el blueprint. Al aceptar, el objeto del blueprint toma su nombre de SAP: la corrida lo revisa en lugar de crear un duplicado.')}</p>
           </div>
           <button type="button" onClick={() => detectExistingObjects()} disabled={detecting || running || !canDevelop}
@@ -6375,7 +6381,8 @@ Answer ONLY with this JSON (texts in the language of the descriptions):
             {detecting ? <><Loader2 size={12} className="animate-spin" /> {L('Reading SAP…', 'Leyendo SAP…')}</> : <><Eye size={12} /> {chk?.at ? L('Detect again', 'Detectar de nuevo') : L('Detect existing objects', 'Detectar objetos existentes')}</>}
           </button>
         </div>
-        {chk?.error && <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1"><AlertTriangle size={11} /> {L('Detection failed', 'La detección falló')}: {chk.error}</p>}
+        {chk?.error && (!chk.at || chk.errorAt > chk.at) && <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1"><AlertTriangle size={11} /> {L('Detection failed', 'La detección falló')}: {chk.error}</p>}
+        {!folded && (<>
         {chk?.at && (
           <p className="text-[11px] text-gray-400 dark:text-white/35">{L('Last detection', 'Última detección')} {new Date(chk.at).toLocaleString()}{chk.env ? ` · ${chk.env}` : ''}{chk.by ? ` · ${chk.by}` : ''}{chk.sig && chk.sig !== bpSig(objects) ? L(' · the blueprint changed since — detect again', ' · el blueprint cambió desde entonces — detecta de nuevo') : ''}</p>
         )}
@@ -6425,7 +6432,8 @@ Answer ONLY with this JSON (texts in the language of the descriptions):
             <p className="text-[11px] text-gray-400 dark:text-white/35 mt-0.5">{L('The run does not touch them. Add one to the blueprint (Edit / Add object) if the solution must change it.', 'La corrida no los toca. Agrega uno al blueprint (Editar / Agregar objeto) si la solución debe cambiarlo.')}</p>
           </div>
         )}
-        {chk?.at && !chk.error && !(chk.matches ?? []).length && !others.length && <p className="text-xs text-gray-500">{L('Nothing of this case was found in SAP: every blueprint object will be created.', 'No se encontró nada de este caso en SAP: se crearán todos los objetos del blueprint.')}</p>}
+        {chk?.at && !(chk.matches ?? []).length && !others.length && <p className="text-xs text-gray-500">{L('Nothing of this case was found in SAP: every blueprint object will be created.', 'No se encontró nada de este caso en SAP: se crearán todos los objetos del blueprint.')}</p>}
+        </>)}
         {pend.length > 0 && <p className="text-xs text-amber-700 dark:text-amber-300 flex items-center gap-1"><AlertTriangle size={11} /> {L(`${pend.length} match(es) to confirm before running.`, `${pend.length} emparejamiento(s) por confirmar antes de correr.`)}</p>}
       </div>
     );
