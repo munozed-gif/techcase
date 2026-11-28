@@ -10,7 +10,7 @@ import {
   Laptop, Lock, Monitor, Play, Plus, Save, Settings, Sparkles, Terminal, ThumbsDown, ThumbsUp, Upload, User, X, XCircle, Zap,
 } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
-import { specPackage, pickPlanSpec } from "../lib/devPlanBase.js";
+import { specPackage, specTransportDescription, pickPlanSpec } from "../lib/devPlanBase.js";
 import { PIPELINE_OBJECT_TYPE_DEFAULTS, TRANSPORT_ENV_DEFAULTS } from "../lib/sapPipelineDefaults.js";
 import { bridgeAuthHeaders, appAccessToken, resolveVmUrl } from "../lib/bridgeAuth.js";
 import { sapHasPassword, sapMcpAuthToken, storeSapEnvPasswords } from "../lib/sapCreds.js";
@@ -182,6 +182,7 @@ function resolveObjectTypeConfig(objectType, objectName, globalObjectMap, envObj
 const SAP_ADT_WRITE_POLICY_DEFAULTS = {
   requirePackage:          false, // Block write if no package configured (objects would go to $TMP)
   packageFromSpec:         true,  // App only: fill an empty package from the approved spec (SAP Implementation tab)
+  transportDescFromSpec:   true,  // App only: transport description of the case from the approved spec (SAP Implementation tab)
   syntaxCheckBeforeWrite:  false, // Run syntaxCheckCode before setObjectSource
   stopOnSyntaxError:       true,  // Abort write if syntax check returns errors
   activateAfterWrite:      true,  // Call activateByName after setObjectSource
@@ -663,8 +664,18 @@ define structure ${name} {
 
 // Description for the one transport a case's objects go into when the bridge has to
 // create it (SAP allows 60 characters). Template and length: Settings → SAP MCP ADT Policy → Implementation.
+// Default template text for a case (without the case's own description).
+function templateTransportDescription(caseData, settings) {
+  return caseTransportDescription(caseData, { ...settings, sap_impl_tr_desc: {} });
+}
+
+// Transport description of a case's requests: the one set for the case (SAP Implementation setup, or
+// taken from the approved spec), else the template of Settings → SAP MCP Policy → Implementation.
 function caseTransportDescription(caseData, settings) {
   const pol = implPolicy(settings);
+  const own = (settings?.['sap_impl_tr_desc'] ?? {})[caseData?.id];
+  const ownText = typeof own === 'string' ? own : own?.text;
+  if (String(ownText ?? '').trim()) return sapShortText(String(ownText).trim(), 60);
   const tpl = typeof pol.transport_description_template === 'string' && pol.transport_description_template.trim()
     ? pol.transport_description_template : SAP_IMPL_POLICY_DEFAULTS.transport_description_template;
   const vals = { case_ref: caseData?.case_ref ?? '', title: caseData?.title ?? '', case_id: caseData?.id ?? '', date: new Date().toISOString().slice(0, 10) };
@@ -7506,6 +7517,11 @@ function SapImplementationTab({ caseData, auth, activities, updateActivity }) {
   const [packageReq, setPackageReq] = useState(settings['sap_impl_package']?.[caseData.id] ?? '');
   const [savingPackage, setSavingPackage] = useState(false);
   const [packageFromSpec, setPackageFromSpec] = useState(null); // package filled in from the approved spec
+  // Transport description of the case: { text, source: 'case' | 'spec' } saved in sap_impl_tr_desc;
+  // empty = the default template (Settings → SAP MCP Policy → Implementation).
+  const _ownTr = (settings['sap_impl_tr_desc'] ?? {})[caseData.id];
+  const [trDesc, setTrDesc] = useState(() => (typeof _ownTr === 'string' ? _ownTr : _ownTr?.text) ?? '');
+  const [trDescSource, setTrDescSource] = useState(() => (_ownTr ? (typeof _ownTr === 'string' ? 'case' : _ownTr.source ?? 'case') : null));
   const genModel = settings["ai_model"] ?? 'claude-haiku-5-5';
   // Settings → SAP MCP ADT Policy → Implementation: model and limits for ABAP / DDL generation
   const implPol = implPolicy(settings);
@@ -7597,6 +7613,35 @@ function SapImplementationTab({ caseData, auth, activities, updateActivity }) {
     })();
     return () => { off = true; };
   }, [settingsLoading, caseData.id]);
+
+  // No description of its own: take the one the approved spec requires (system setting, on by default).
+  useEffect(() => {
+    if (settingsLoading) return;
+    const own = (settings['sap_impl_tr_desc'] ?? {})[caseData.id];
+    if (own) { setTrDesc((typeof own === 'string' ? own : own.text) ?? ''); setTrDescSource(typeof own === 'string' ? 'case' : own.source ?? 'case'); return; }
+    if ({ ...SAP_ADT_WRITE_POLICY_DEFAULTS, ...(settings['sap_adt_write_policy'] ?? {}) }.transportDescFromSpec === false) return;
+    let off = false;
+    (async () => {
+      try {
+        const { data } = await supabase.from('case_specifications').select('status, notes').eq('case_id', caseData.id).maybeSingle();
+        if (off || !data || data.status !== 'approved') return;
+        let n = {}; try { n = typeof data.notes === 'string' ? JSON.parse(data.notes) : (data.notes ?? {}); } catch { n = {}; }
+        const key = n.approvedSpec || n.signoff?.specKey || 'c';
+        const desc = specTransportDescription(n[`spec${key.toUpperCase()}`]) ?? specTransportDescription(n.specA);
+        if (!desc || off) return;
+        setTrDesc(desc); setTrDescSource('spec');
+        await ssCtx.setSettingEntry('sap_impl_tr_desc', caseData.id, { text: desc, source: 'spec' });
+      } catch { /* best effort */ }
+    })();
+    return () => { off = true; };
+  }, [settingsLoading, caseData.id]);
+  async function saveTrDesc(val) {
+    const v = String(val ?? '').trim().slice(0, 60);
+    try {
+      await ssCtx.setSettingEntry('sap_impl_tr_desc', caseData.id, v ? { text: v, source: 'case' } : null);
+      setTrDescSource(v ? 'case' : null); setTrDesc(v);
+    } catch (e) { alert(e.message); }
+  }
 
   async function savePackage(val) {
     setSavingPackage(true);
@@ -8492,6 +8537,16 @@ FALLBACK:
                 onBlur={() => saveTransport(transportReq)}
                 placeholder={t('sap.ph_transport_req')}
                 className="w-full border border-gray-200 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm font-mono bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400" />
+              <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mt-2 mb-1">{t('sap.tr_desc_label')}</label>
+              <input value={trDesc} maxLength={60}
+                onChange={e => setTrDesc(e.target.value)}
+                onBlur={() => { const cur = (typeof (settings['sap_impl_tr_desc'] ?? {})[caseData.id] === 'string' ? (settings['sap_impl_tr_desc'] ?? {})[caseData.id] : (settings['sap_impl_tr_desc'] ?? {})[caseData.id]?.text) ?? ''; if (trDesc.trim() !== cur) saveTrDesc(trDesc); }}
+                placeholder={templateTransportDescription(caseData, settings)}
+                className="w-full border border-gray-200 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400" />
+              <p className="text-[11px] text-gray-400 dark:text-white/35 mt-1">
+                {trDescSource === 'spec' ? t('sap.tr_desc_from_spec') : trDescSource === 'case' ? t('sap.tr_desc_from_case') : t('sap.tr_desc_default')}
+                {' '}({trDesc.length || templateTransportDescription(caseData, settings).length}/60)
+              </p>
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mb-1">SAP Package</label>
@@ -9515,6 +9570,7 @@ function SapMcpPolicyPanel({ auth }) {
                 </div>
               );
             })()}
+            <Toggle value={policy.transportDescFromSpec}  onChange={v => setPolicy(p => ({ ...p, transportDescFromSpec: v }))}  disabled={!canEdit} label="Transport description from approved spec" desc="When a case has no transport description of its own, use the one the approved spec requires (a quoted order name, e.g. PYSHIFT TM-015: ... V01) instead of the default template. The consultant can still change it per case in the SAP Implementation setup." />
             <Toggle value={policy.packageFromSpec}        onChange={v => setPolicy(p => ({ ...p, packageFromSpec: v }))}        disabled={!canEdit} label="Package from approved spec" desc="When a case's SAP package is empty, fill it in with the development package the approved spec names (e.g. a Z package in its technical objects). The consultant can still change it." />
             <Toggle value={policy.autoCreateTransport}    onChange={v => setPolicy(p => ({ ...p, autoCreateTransport: v }))}    disabled={!canEdit} label="Auto-create Transport"     desc="Automatically create a Workbench transport request when package ≠ $TMP and no TR is provided." />
             <Toggle value={policy.syntaxCheckBeforeWrite} onChange={v => setPolicy(p => ({ ...p, syntaxCheckBeforeWrite: v }))} disabled={!canEdit} label="Syntax Check Before Write" desc="Run syntaxCheckCode via R+W MCP before saving. Requires the syntaxCheckCode tool." />

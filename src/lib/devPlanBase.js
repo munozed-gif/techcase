@@ -227,3 +227,20 @@ export function specPackage(text) {
   const m = src.match(/\b(?:paquete|package)(?:\s+de\s+desarrollo|\s+transportable)?\s+[`*]*((?:Z|Y)[A-Z0-9_]{2,29})\b/i);
   return m && isPkg(m[1]) ? m[1].toUpperCase() : null;
 }
+
+/**
+ * Transport request description the spec requires (e.g. 'Orden V01 "PYSHIFT TM-015: Zona transporte
+ * destino cockpit V01"'), or null. Takes the first quoted text after "orden de transporte" / "transport
+ * request" / "orden V01"; copy orders (texts starting with "TC -") are skipped.
+ */
+export function specTransportDescription(text) {
+  const src = String(text ?? '');
+  const re = /(?:\bordene?s?\b|transport request)[^"“'`\n]{0,60}?["“'`]([^"”'`\n]{6,60})["”'`]/gi;
+  let m;
+  while ((m = re.exec(src))) {
+    const t = m[1].trim();
+    if (/^TC\s*-/i.test(t) || /<[^>]+>/.test(t)) continue;
+    return t;
+  }
+  return null;
+}
