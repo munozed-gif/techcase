@@ -7580,7 +7580,7 @@ Output ONLY the ABAP source code, no explanations.`;
                           <ChevronDown size={13} className={`transition-transform ${open ? '' : '-rotate-90'}`} />
                           <FileText size={12} /> {L('Description (spec and compiled context)', 'Descripción (spec y contexto compilado)')}
                         </button>
-                        <p className={`px-3 pb-2.5 text-sm text-gray-600 dark:text-white/60 whitespace-pre-line ${open ? '' : 'line-clamp-2'}`}>{selectedObj.description}</p>
+                        {open && <p className="px-3 pb-2.5 text-sm text-gray-600 dark:text-white/60 whitespace-pre-line">{selectedObj.description}</p>}
                       </div>
                     );
                   })()}
