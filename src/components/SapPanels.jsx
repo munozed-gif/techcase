@@ -448,6 +448,30 @@ function stagePromptExtras(settings, stage) {
     + (st.include_capabilities ? `\n\n${sapCapabilitiesNote(settings)}` : '');
 }
 
+// Blueprint objects the pipeline must not create by ADT, decided when the blueprint is generated:
+//  - key-user custom fields (ZZ1_ / YY1_): created in the Custom Fields app → manual;
+//  - BAdI implementations (type badi, an enhancement implementation): created in ADT with the wizard,
+//    the pipeline generates the implementing class → manual;
+//  - SAP standard objects that are only read (CDS views, tables, BAPIs, /SAPNAMESPACE/ objects) → excluded.
+// Returns { aiCapable?, status?, prefix } to apply, or null.
+function blueprintObjectRule(name, type, customNamespace = '') {
+  const n = String(name ?? '').trim().toUpperCase();
+  const ns = String(customNamespace ?? '').trim().toUpperCase().replace(/^\/|\/$/g, '');
+  const custom = /^(Z|Y)/.test(n) || (ns && n.startsWith(`/${ns}/`));
+  if (/^(ZZ1_|YY1_)/.test(n)) return { aiCapable: false, prefix: '[Manual] Campo personalizado de clave de usuario: se crea o mantiene en la app Campos personalizados, no por ADT. ' };
+  if (type === 'badi') return { aiCapable: false, prefix: '[Manual en ADT] Implementación de BAdI (ampliación): crear con el asistente de ADT y asignar la clase implementadora que genera el pipeline. ' };
+  if (type !== 'config' && n && !custom) return { aiCapable: false, status: 'skipped', prefix: '[Excluido] Objeto estándar de SAP: solo se lee, no se crea ni se modifica. ' };
+  return null;
+}
+
+/** Rules for the blueprint prompt so the AI proposes only what is built. */
+const BLUEPRINT_SCOPE_RULES = `
+Rules for the list:
+- Include ONLY the chosen solution. When the specification lists alternatives, options 2/3, fallbacks or contingencies, leave them out.
+- Do NOT include SAP standard objects that are only read or called (CDS views, standard tables, BAPIs, standard classes): mention them in the description of the object that uses them.
+- Key-user custom fields (ZZ1_*, YY1_*) are created in the Custom Fields app: include them with type "config".
+- For a BAdI, add TWO objects: the BAdI implementation (type "badi", named as in the spec) AND its implementing class (type "class"), whose description states the BAdI, its enhancement spot, the interface, the method to implement and the logic (filters, what it reads and which fields it sets).`;
+
 async function buildSapMcpConfig(sapConfig, mcpServerUrl) {
   if (!sapConfig?.host) return undefined;
 
@@ -5842,7 +5866,7 @@ Return ONLY a valid JSON array (no markdown, no explanation). Each object must h
 - aiCapable: boolean (always false for type "config")
 - dependsOn: array of names of other objects in this list this depends on
 
-Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'blueprint_max_objects', 1)} objects covering the full scope.${stagePromptExtras(settings, 'blueprint')}`;
+Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'blueprint_max_objects', 1)} objects covering the full scope.${BLUEPRINT_SCOPE_RULES}${stagePromptExtras(settings, 'blueprint')}`;
 
       const _bpStage = pipelineStage(settings, 'blueprint');
       const _bpIsAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConfig?.mcp_type);
@@ -5864,16 +5888,17 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
         nameToId[item.name] = id;
         const _resolvedType = BP_TYPES[item.type] ? item.type : 'program';
         const _objMode = _bpObjTypes[_resolvedType] ?? (item.aiCapable ? 'ai-generate' : 'manual');
+        const _rule = blueprintObjectRule(item.name, _resolvedType, resolveAbapStandards(settings, caseData.client_id, caseData.project_id, caseData.id)?.namespacePrefix);
         return {
           id,
           name: item.name,
           type: _resolvedType,
           phase: (item.phase && BP_PHASES.some(p => p.id === item.phase)) ? item.phase : (BP_TYPES[_resolvedType]?.phase ?? 'development'),
-          description: item.description ?? '',
-          aiCapable: _objMode !== 'manual',
+          description: (_rule?.prefix ?? '') + (item.description ?? ''),
+          aiCapable: _rule ? _rule.aiCapable : _objMode !== 'manual',
           dependsOn: [],
           order: i + 1,
-          status: 'planned',
+          status: _rule?.status ?? 'planned',
           error: null,
           transport: transportReq ?? '',
           generatedCode: null,
@@ -5915,7 +5940,7 @@ Return ONLY a valid JSON array (no markdown, no explanation). Each object must h
 - aiCapable: boolean (always false for type "config")
 - dependsOn: array of names of other objects in this list this depends on
 
-Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'blueprint_max_objects', 1)} objects covering the full scope of the described solution.${stagePromptExtras(settings, 'blueprint')}`;
+Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'blueprint_max_objects', 1)} objects covering the full scope of the described solution.${BLUEPRINT_SCOPE_RULES}${stagePromptExtras(settings, 'blueprint')}`;
     try {
       const _nlStage = pipelineStage(settings, 'blueprint');
       const _nlIsAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConfig?.mcp_type);
@@ -5937,16 +5962,17 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
         nameToId[item.name] = id;
         const _resolvedType = BP_TYPES[item.type] ? item.type : 'program';
         const _objMode = _nlObjTypes[_resolvedType] ?? (item.aiCapable ? 'ai-generate' : 'manual');
+        const _rule = blueprintObjectRule(item.name, _resolvedType, resolveAbapStandards(settings, caseData.client_id, caseData.project_id, caseData.id)?.namespacePrefix);
         return {
           id,
           name: item.name,
           type: _resolvedType,
           phase: (item.phase && BP_PHASES.some(p => p.id === item.phase)) ? item.phase : (BP_TYPES[_resolvedType]?.phase ?? 'development'),
-          description: item.description ?? '',
-          aiCapable: _objMode !== 'manual',
+          description: (_rule?.prefix ?? '') + (item.description ?? ''),
+          aiCapable: _rule ? _rule.aiCapable : _objMode !== 'manual',
           dependsOn: [],
           order: i + 1,
-          status: 'planned',
+          status: _rule?.status ?? 'planned',
           error: null,
           transport: transportReq ?? '',
           generatedCode: null,
