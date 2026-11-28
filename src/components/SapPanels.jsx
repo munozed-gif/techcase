@@ -5533,7 +5533,7 @@ function SapWriteConfirmDialog({ request, sapConfig, packageName, transport, onC
   );
 }
 
-function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEnabled, genModel, transportReq, packageReq, ssCtx, configOps, onTransportCreated, runSignal, existingSlot }) {
+function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEnabled, genModel, transportReq, packageReq, ssCtx, configOps, onTransportCreated, runSignal, existingSlot, checklistSlots }) {
   const { settings } = ssCtx;
   const caseId = caseData.id;
   const bpKey = 'sap_blueprint';
@@ -6241,8 +6241,10 @@ verdict = ok only when no item is partial or missing.`;
   }
 
   // ── Implementation checklist of an object (review card) ──
-  function implChecklist(o) {
+  function implChecklist(o, { standalone = false } = {}) {
+    if (!o) return null;
     const mvp = manualVerifyPolicy(settings);
+    const isManual = o.aiCapable === false || !(o.aiCapable ?? BP_TYPES[o.type]?.ai ?? true);
     const chk = existingCheckRef.current;
     const match = (chk?.matches ?? []).find(x => x.blueprintId === o.id);
     const deps = (o.dependsOn ?? []).map(id => liveObj(objects.find(x => x.id === id))).filter(Boolean);
@@ -6266,6 +6268,13 @@ verdict = ok only when no item is partial or missing.`;
       { k: 'deps', label: L('Predecessors', 'Chequeo de predecesores'),
         state: depsVerifying ? 'run' : !deps.length ? 'done' : depsPending.length ? 'warn' : 'done',
         note: !deps.length ? L('none', 'ninguno') : depsPending.length ? L(`not in place: ${depsPending.map(d => d.name).join(', ')}`, `no listos: ${depsPending.map(d => d.name).join(', ')}`) : deps.map(d => d.name).join(', ') },
+      ...(isManual ? [
+      { k: 'verify', label: L('Verification in SAP', 'Verificación en SAP'),
+        state: verifyingIds.has(o.id) ? 'run' : o.status === 'skipped' ? 'done' : o.sapVerify?.result === 'ok' ? 'done' : o.sapVerify ? (o.sapVerify.result === 'unverifiable' ? 'warn' : 'error') : o.status === 'done' ? 'warn' : 'todo',
+        note: verifyingIds.has(o.id) ? L('reading SAP…', 'leyendo SAP…')
+          : o.sapVerify ? `${(uiLang === 'es' ? { ok: 'correcto', missing: 'no encontrado', mismatch: 'encontrado con diferencias', unverifiable: 'no se pudo leer' } : { ok: 'in place', missing: 'not found', mismatch: 'found with differences', unverifiable: 'could not be read' })[o.sapVerify.result] ?? o.sapVerify.result}${o.sapVerify.at ? ` · ${new Date(o.sapVerify.at).toLocaleString()}` : ''}`
+          : o.status === 'done' ? L('marked done by hand, not verified in SAP', 'marcado como hecho a mano, sin verificar en SAP') : L('created by hand in SAP, then verified', 'se crea a mano en SAP y luego se verifica') },
+      ] : [
       { k: 'gen', label: L('Code generation', 'Generación del código'),
         state: o.status === 'generating' ? 'run' : o.generatedCode ? 'done' : 'todo',
         note: o.generatedCode ? `${String(o.generatedCode).split('\n').length} ${L('lines', 'líneas')}${o.reviewSource != null ? L(' · revision of the version in SAP', ' · revisión de la versión en SAP') : ''}` : '' },
@@ -6277,6 +6286,7 @@ verdict = ok only when no item is partial or missing.`;
       { k: 'write', label: L('Writing in SAP', 'Escritura en SAP'),
         state: o.status === 'applying' ? 'run' : o.status === 'done' ? 'done' : o.status === 'error' ? 'error' : 'todo',
         note: o.status === 'done' ? (o.appliedTransport || '') : o.status === 'review' ? L('waiting for your approval', 'esperando tu aprobación') : '' },
+      ]),
     ];
     const icon = st => st === 'done' ? <CheckCircle2 size={14} className="text-green-600 dark:text-green-400" />
       : st === 'run' ? <Loader2 size={14} className="animate-spin text-blue-600 dark:text-blue-400" />
@@ -6288,8 +6298,8 @@ verdict = ok only when no item is partial or missing.`;
       : { covered: 'covered', partial: 'partial', missing: 'missing', other_object: 'other object', pending_decision: 'pending decision' };
     const ST_CLS = { covered: 'text-green-700 dark:text-green-400', partial: 'text-amber-600', missing: 'text-red-600 dark:text-red-400', other_object: 'text-gray-500', pending_decision: 'text-violet-600 dark:text-violet-300' };
     return (
-      <div className="px-3 py-2 border-b border-violet-200 dark:border-violet-800 bg-white dark:bg-gray-900">
-        <p className="text-[11px] font-semibold text-gray-600 dark:text-white/60 flex items-center gap-1.5 mb-1"><ListChecks size={12} /> {L('Implementation checklist', 'Checklist de implementación')}</p>
+      <div className={standalone ? 'px-3 py-2 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900' : 'px-3 py-2 border-b border-violet-200 dark:border-violet-800 bg-white dark:bg-gray-900'}>
+        <p className="text-[11px] font-semibold text-gray-600 dark:text-white/60 flex items-center gap-1.5 mb-1"><ListChecks size={12} /> {L('Implementation checklist', 'Checklist de implementación')} <span className="font-normal text-gray-400">· {o.name}</span></p>
         <ol className="space-y-1">
           {steps.map((st, i) => (
             <li key={st.k} className="flex items-start gap-2 text-xs">
@@ -6298,6 +6308,11 @@ verdict = ok only when no item is partial or missing.`;
               <span className="flex-1 min-w-0">
                 <span className="font-medium text-gray-800 dark:text-white/85">{st.label}</span>
                 {st.note && <span className="text-gray-500 dark:text-white/45"> — {st.note}</span>}
+                {st.k === 'verify' && canDevelop && mvp.on && !verifyingIds.has(o.id) && o.status !== 'skipped' && !running && (
+                  <button type="button" onClick={() => verifyManualInSap(o)} className="ml-2 text-[11px] text-blue-700 dark:text-blue-300 underline">
+                    {o.sapVerify ? L('Verify again', 'Verificar de nuevo') : L('Verify in SAP', 'Verificar en SAP')}
+                  </button>
+                )}
                 {st.k === 'cov' && canDevelop && covPol !== 'off' && o.generatedCode && !coverageRunning.has(o.id) && (
                   <button type="button" onClick={() => runCoverageCheck(o)} className="ml-2 text-[11px] text-violet-700 dark:text-violet-300 underline">
                     {cov || covStale ? L('Check again', 'Verificar de nuevo') : L('Check coverage', 'Verificar cobertura')}
@@ -7456,6 +7471,12 @@ Output ONLY the ABAP source code, no explanations.`;
     <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
       {/* "Existing objects in SAP" is shown in the pipeline Setup (its slot), but lives here with the blueprint state */}
       {existingSlot && implPolicy(settings).existing_detect !== 'off' && createPortal(existingPanel(), existingSlot)}
+      {/* Run step: the checklist of each unfolded object row (its slot), from this canvas' live state */}
+      {Object.entries(checklistSlots ?? {}).map(([id, el]) => {
+        if (!el) return null;
+        const ob = objects.find(x => x.id === id);
+        return ob ? createPortal(implChecklist(liveObj(ob), { standalone: true }), el, `cl-${id}`) : null;
+      })}
       <SapWriteConfirmDialog request={writeConfirm} sapConfig={sapConfig}
         packageName={packageReq} transport={transportReq} onClose={() => setWriteConfirm(null)} />
       {/* Canvas header */}
@@ -8025,6 +8046,9 @@ Output ONLY the ABAP source code, no explanations.`;
                 );
               })()}
 
+              {!(selectedObj.status === 'review' && selectedObj.generatedCode) && (
+                <div className="mt-3">{implChecklist(liveObj(selectedObj), { standalone: true })}</div>
+              )}
               {selectedObj.status === 'review' && selectedObj.generatedCode && reviewPanel(selectedObj)}
 
               {/* Config object tools — SPRO Guide, BCset, Auto Config */}
@@ -8490,7 +8514,13 @@ function SapImplementationTab({ caseData, auth, activities, updateActivity }) {
 
   // ── Pipeline step state ─────────────────────────────────
   const [implStep, setImplStep] = useState(1);
-  const [existingSlot, setExistingSlot] = useState(null);   // Setup's DOM slot for the blueprint canvas' "Existing objects in SAP" panel
+  const [existingSlot, setExistingSlot] = useState(null);
+  // Run step: unfolded object rows and their DOM slots, where the canvas renders each object's checklist.
+  const [runOpenIds, setRunOpenIds] = useState(() => new Set());
+  const [checklistSlots, setChecklistSlots] = useState({});
+  const slotSetters = useRef({});
+  const checklistSlotRef = id => (slotSetters.current[id] ??= (el => setChecklistSlots(p => (p[id] === el ? p : { ...p, [id]: el }))));
+  const toggleRunRow = id => setRunOpenIds(p => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });   // Setup's DOM slot for the blueprint canvas' "Existing objects in SAP" panel
   const [stopOnError,      setStopOnError]      = useState(true);
   const _savedSetup = settings['sap_impl_setup']?.[caseData.id] ?? {};
   const [implMode,         setImplModeRaw]      = useState(_savedSetup.implMode         ?? 'all');
@@ -9483,6 +9513,7 @@ FALLBACK:
         onTransportCreated={tr => { if (tr && !transportReq) setTransportReq(tr); }}
         runSignal={bpRunSignal}
         existingSlot={existingSlot}
+        checklistSlots={checklistSlots}
         configOps={{
           manualSpecs, setManualSpecs, saveSpecs,
           bcsetSysType, setBcsetSysType,
@@ -9834,7 +9865,16 @@ FALLBACK:
             </div>
           )}
           <div className="space-y-1.5">
-            {bpSorted.map(o => <BpObjectRow key={o.id} o={o} />)}
+            {bpSorted.map(o => (
+              <div key={o.id}>
+                <button type="button" onClick={() => toggleRunRow(o.id)} className="w-full text-left flex items-center gap-1.5"
+                  title={L('Show the checklist of this object', 'Ver el checklist de este objeto')}>
+                  <ChevronDown size={14} className={`flex-shrink-0 text-gray-400 transition-transform ${runOpenIds.has(o.id) ? '' : '-rotate-90'}`} />
+                  <div className="flex-1 min-w-0"><BpObjectRow o={o} /></div>
+                </button>
+                {runOpenIds.has(o.id) && <div ref={checklistSlotRef(o.id)} className="mt-1.5 ml-5" />}
+              </div>
+            ))}
           </div>
           <StepNav prev={3} next={5} nextLabel="See Results →" />
         </Panel>
