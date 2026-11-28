@@ -64,6 +64,12 @@ function HoursCatalog({ ssCtx }) {
           <label className="flex items-center gap-2">Por escenario de la matriz de pruebas: <input type="number" min="0" step="0.05" value={draft.uat_per_scenario} onChange={e => setNum('uat_per_scenario', e.target.value)} className={inp} /> h</label>
           <p className="text-gray-500">Los escenarios se cuentan en las hojas "Matriz de escenarios" de las planillas del caso.</p>
         </div>
+        <div className="p-3 bg-gray-50 rounded-xl border border-gray-100 text-xs text-gray-700 space-y-2 sm:col-span-2">
+          <div className="font-semibold text-sm text-gray-800">Objetos que ya existen en SAP</div>
+          <label className="flex items-center gap-2">Modificar un objeto existente: <input type="number" min="0" max="100" value={draft.modify_pct} onChange={e => setNum('modify_pct', e.target.value)} className={inp} /> % de las horas del catálogo</label>
+          <label className="flex items-center gap-2">Reutilizar sin cambios (solo verificar): <input type="number" min="0" max="100" value={draft.reuse_pct} onChange={e => setNum('reuse_pct', e.target.value)} className={inp} /> % de las horas del catálogo</label>
+          <p className="text-gray-500">La columna "Acción" de la tabla de objetos de la spec (Nuevo / Modificar / Reutilizar) sale del análisis del contexto compilado, que busca en SAP el desarrollo existente del caso.</p>
+        </div>
       </div>
       <div className="flex items-center justify-end gap-2">
         <button onClick={() => setDraft(JSON.parse(JSON.stringify(DEFAULT_SPEC_HOURS)))} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50">Valores iniciales</button>
@@ -267,6 +273,7 @@ function AnalysisPolicySettings({ ssCtx }) {
           {Num({ sec: 'max_tokens', k: 'validation', label: 'Validación de la propuesta', hint: 'Puntaje y observaciones.', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'live_check_objects', label: 'Verificación en vivo: objetos', hint: 'Existencia de objetos y Clean Core en el sistema SAP.', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'live_check_data', label: 'Verificación en vivo: datos de prueba', hint: 'Consulta de datos de prueba en el sistema.', unit: 'tokens', step: 500 })}
+          {Num({ sec: 'max_tokens', k: 'live_check_existing', label: 'Verificación en vivo: desarrollo existente', hint: 'Búsqueda de lo ya construido para el caso (órdenes, paquete, objetos).', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'requirements', label: 'Checklist de requerimientos', hint: 'Extracción de requerimientos (lista JSON).', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'questions', label: 'Preguntas para el cliente', hint: 'Contradicciones, ambigüedades y faltantes (lista JSON).', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'review', label: 'Revisión del compilado', hint: 'Estado, preguntas pendientes y próximos pasos.', unit: 'tokens', step: 500 })}
@@ -308,6 +315,7 @@ function AnalysisPolicySettings({ ssCtx }) {
           {Num({ sec: 'live_check', k: 'max_objects', label: 'Objetos buscados como máximo', hint: 'Nombres Z/Y del caso que se buscan en el sistema.', unit: 'objetos' })}
           {Num({ sec: 'live_check', k: 'source_chars', label: 'Caracteres del código existente', hint: 'Comienzo del código fuente encontrado que se envía a la IA.', unit: 'caract.', step: 500 })}
         </div>
+        {Check({ sec: 'live_check', k: 'existing_dev', label: 'Buscar el desarrollo existente del caso', hint: 'En la verificación en vivo, busca en SAP lo ya construido para el caso (órdenes cuyo texto nombra el caso, objetos del paquete del caso, textos con la referencia del caso), qué hace cada objeto y si sirve. La spec marca cada objeto como Nuevo, Modificar o Reutilizar y las horas se ajustan (Catálogo de horas → Objetos que ya existen en SAP).' })}
         {Check({ sec: 'live_check', k: 'badi_search', label: 'Buscar BAdIs liberadas', hint: 'En la verificación en vivo, busca las BAdIs y puntos de ampliación liberados (C0/C1) del área del requerimiento, con su interfaz y si sirven para el caso.' })}
       </div>
 

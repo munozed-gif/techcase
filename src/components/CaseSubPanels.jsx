@@ -3616,11 +3616,12 @@ Generate the specification with EXACTLY these sections in order:
 
 ## 5. Technical Objects
 
-| # | Object | Type | Complexity | Description |
-|---|--------|------|------------|-------------|
-| 1 | Z[NAME] | [type] | [Low / Medium / High] | [description] |
+| # | Object | Type | Action | Complexity | Description |
+|---|--------|------|--------|------------|-------------|
+| 1 | Z[NAME] | [type] | [New / Modify / Reuse] | [Low / Medium / High] | [description] |
 
 (Complexity is required for every object: Low, Medium or High — in the output language. Do NOT write hours: the platform calculates them from the object type and complexity.)
+(Action is required for every object, in the output language: New = to build; Modify = an object that ALREADY EXISTS in SAP for this case (see the analysis section "Existing development of the case" / "Desarrollo existente del caso") and must be changed — use its exact SAP name and say in Description what changes; Reuse = an existing object used as is, only verified. Never list a new object for something that already exists: modify or reuse it. Without that section, every object is New.)
 
 ## 6. Time Estimation
 ${specHoursNote}
@@ -4172,11 +4173,12 @@ Generate with EXACTLY these sections:
 
 ## 5. Technical Objects
 
-| # | Object | Type | Complexity | Description |
-|---|--------|------|------------|-------------|
-| 1 | Z[NAME] | [type] | [Low / Medium / High] | [description] |
+| # | Object | Type | Action | Complexity | Description |
+|---|--------|------|--------|------------|-------------|
+| 1 | Z[NAME] | [type] | [New / Modify / Reuse] | [Low / Medium / High] | [description] |
 
 (Complexity is required for every object: Low, Medium or High — in the output language. Do NOT write hours: the platform calculates them from the object type and complexity.)
+(Action is required for every object, in the output language: New = to build; Modify = an object that ALREADY EXISTS in SAP for this case (see the analysis section "Existing development of the case" / "Desarrollo existente del caso") and must be changed — use its exact SAP name and say in Description what changes; Reuse = an existing object used as is, only verified. Never list a new object for something that already exists: modify or reuse it. Without that section, every object is New.)
 
 ## 6. Time Estimation
 ${specHoursNote}
@@ -4331,11 +4333,12 @@ Generate with EXACTLY these sections:
 
 ## 4. Technical Objects
 
-| # | Object | Type | Complexity | Description |
-|---|--------|------|------------|-------------|
-| 1 | Z[NAME] | [type] | [Low / Medium / High] | [description per customer proposal] |
+| # | Object | Type | Action | Complexity | Description |
+|---|--------|------|--------|------------|-------------|
+| 1 | Z[NAME] | [type] | [New / Modify / Reuse] | [Low / Medium / High] | [description per customer proposal] |
 
 (Complexity is required for every object: Low, Medium or High — in the output language. Do NOT write hours: the platform calculates them from the object type and complexity.)
+(Action is required for every object, in the output language: New = to build; Modify = an object that ALREADY EXISTS in SAP for this case (see the analysis section "Existing development of the case" / "Desarrollo existente del caso") and must be changed — use its exact SAP name and say in Description what changes; Reuse = an existing object used as is, only verified. Never list a new object for something that already exists: modify or reuse it. Without that section, every object is New.)
 
 ## 5. Time Estimation
 ${specHoursNote}
@@ -7279,6 +7282,51 @@ ${result}`;
                         mcp_servers: mcpServers,
                       }).catch(() => null);
                       if (sapObjResult) fullResult = result + '\n\n' + sapObjResult;
+                      // Existing development of the case: objects already built for this requirement (e.g. by a
+                      // previous consultant, in the case's package or transport) that the specification must
+                      // reuse or modify instead of building again (Settings → Spec quality → live check).
+                      if (sapObjResult && pol.live_check.existing_dev) {
+                        const _ss = ssCtx.settings ?? {};
+                        const caseRefTxt = String(caseData.case_ref || (String(caseData.title ?? '').match(/^\s*([A-Z][A-Z0-9]{0,9}-\d{1,6})\b/) ?? [])[1] || '').trim();
+                        const casePkg = String((_ss['sap_impl_package'] ?? {})[caseData.id] ?? '').trim();
+                        const caseTr = String((_ss['sap_impl_transport'] ?? {})[caseData.id] ?? '').trim();
+                        const exHeading = lang === 'es' ? 'Desarrollo existente del caso' : 'Existing development of the case';
+                        const exPrompt = `Find in the live SAP system the development that ALREADY EXISTS for this case — work done earlier (for example by a previous consultant) that the specification must reuse or modify instead of building it again. Use READ-ONLY tools only.
+
+Case reference: ${caseRefTxt || '(none — use the title keywords)'}
+Case title: ${caseData.title ?? ''}
+Package of the case: ${casePkg || '(not set — use the Z/Y packages named in the analysis, if any)'}
+Transport request of the case: ${caseTr || '(not set)'}
+
+How to search (runQuery / tableContents / searchObject / objectStructure / getObjectSource; at most 15 calls):
+1. Transport requests whose text names the case: SELECT TRKORR, LANGU, AS4TEXT FROM E07T WHERE AS4TEXT LIKE '%<case reference>%' (any language)${caseTr ? `, plus ${caseTr}` : ''}. For each: owner and status from E070 (AS4USER, TRSTATUS, STRKORR = parent request of a task) and its objects from E071 (PGMID, OBJECT, OBJ_NAME; read the tasks too).
+2. Objects of the case's package: SELECT OBJECT, OBJ_NAME, AUTHOR, CREATED_ON FROM TADIR WHERE DEVCLASS = '<package>'.
+3. Objects whose short text names the case: SEOCLASSTX (classes, DESCRIPT LIKE '%<case reference>%'), DDDDLSRCT (CDS views, DDTEXT LIKE …).
+Keep only objects related to this requirement. For each, read enough to say what it does (class: methods from objectStructure or the start of the source; CDS view: its source; BAdI / enhancement implementation (ENHO): the BAdI it implements and its implementing class) and whether it is active.
+Never create, change, lock, activate or release anything.
+
+Produce exactly this section (in ${langName}):
+
+## ${exHeading}
+
+| ${lang === 'es' ? 'Objeto | Tipo | Paquete | Orden (dueño, estado) | Descripción | Qué hace | Uso posible' : 'Object | Type | Package | Transport (owner, status) | Description | What it does | Possible use'} |
+|---|---|---|---|---|---|---|
+"${lang === 'es' ? 'Uso posible' : 'Possible use'}" is one of: ${lang === 'es' ? '"Reutilizar" (sirve tal cual), "Modificar" (base de la solución: di qué falta) o "No relacionado / prueba"' : '"Reuse" (fits as is), "Modify" (base of the solution: say what is missing) or "Unrelated / test"'}.
+
+### ${lang === 'es' ? 'Conclusión de reutilización' : 'Reuse conclusion'}
+2–6 bullets: which existing objects the specification must reuse or modify (exact SAP names), which pieces are still new, and warnings (e.g. a second implementation of the same BAdI would conflict; objects locked in another consultant's task need a task in the same request).
+If nothing is found, write one line saying what was searched.
+
+ANALYSIS (requirement, objects and keywords):
+${String(result).slice(0, 12000)}
+
+OBJECTS ALREADY CHECKED:
+${String(sapObjResult).slice(0, 8000)}`;
+                        const exResult = await callClaude({ feature: 'sap_live_check', model: analysisModel,
+                          system: 'You are an SAP consultant who finds the existing development of a case in a live system with read-only tools. Never change anything. Never invent an object: list only what the tools returned.',
+                          messages: [{ role: 'user', content: exPrompt }], max_tokens: pol.max_tokens.live_check_existing, mcp_servers: mcpServers }).catch(() => null);
+                        fullResult += exResult ? `\n\n${exResult}` : `\n\n## ${exHeading}\n${lang === 'es' ? 'No se pudo completar la búsqueda del desarrollo existente (la consulta a SAP no devolvió resultado).' : 'The search for existing development could not be completed (the SAP query returned no result).'}`;
+                      }
                       // Test data check: only when the environment (or this case) allows reading data.
                       if (sapObjResult && testDataOn()) {
                         const maxRows = Math.min(200, Math.max(1, Number(sapConnCfg?.testDataMaxRows) || 50));

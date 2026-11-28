@@ -61,7 +61,7 @@ export function planObjects(pick, settings) {
       : Number.isFinite(r.statedHours) ? r.statedHours : r.std;
     // Arena hours written in the spec too (only when the standard hours are the spec's own).
     const arena = (override === undefined || override === null || override === '') && Number.isFinite(r.statedArena) ? r.statedArena : null;
-    return { name: r.name, type: r.type, kind: r.kind, complexity: r.complexity, std, arena, description: r.description ?? '', stated: Number.isFinite(r.statedHours) || (override !== undefined && override !== null && override !== '') };
+    return { name: r.name, type: r.type, kind: r.kind, complexity: r.complexity, action: r.action ?? 'new', std, arena, description: r.description ?? '', stated: Number.isFinite(r.statedHours) || (override !== undefined && override !== null && override !== '') };
   });
 }
 
@@ -100,7 +100,9 @@ export function alignWithObjects(activities, objects, lang = 'es') {
     // Without stated hours, standard objects that are only read are not built.
     const stated = !!o.stated && Number(o.std) > 0;
     if (used.has(i) || (!isCustomObject(o) && !stated)) return;
-    const verb = isCustomObject(o) ? (es ? 'Desarrollar' : 'Build')
+    const verb = o.action === 'modify' ? (es ? 'Modificar' : 'Modify')
+      : o.action === 'reuse' ? (es ? 'Verificar y reutilizar' : 'Verify and reuse')
+      : isCustomObject(o) ? (es ? 'Desarrollar' : 'Build')
       : /config|auth|fiori/.test(o.kind ?? '') ? (es ? 'Configurar' : 'Configure') : (es ? 'Implementar' : 'Implement');
     // Names that already start with an action noun ("Configuración del Cockpit…") keep their own wording.
     const named = /^(configuraci|implementaci|desarroll|creaci|configuration|implementation|development|creation)/i.test(String(o.name).trim());

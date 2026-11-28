@@ -29,7 +29,19 @@ export const DEFAULT_SPEC_HOURS = {
   analysis_pct: 15, analysis_min: 4,     // analysis & design: % of development, minimum hours
   unit_test_pct: 15, unit_test_min: 4,   // unit tests: % of development, minimum hours
   uat_base: 4, uat_per_scenario: 0.1,    // UAT support: base + hours per test-matrix scenario
+  // Objects that already exist in SAP (found by the compiled-context analysis): % of the catalog hours.
+  modify_pct: 50,                        // "Modificar": revise the existing object (read, change, retest)
+  reuse_pct: 10,                         // "Reutilizar": used as is, only verified
 };
+
+/** Action of an object: new, modify an existing one, or reuse an existing one as is. */
+export function normalizeAction(v) {
+  const t = String(v ?? '').toLowerCase();
+  if (/reutiliz|reus|sin cambio|as is|tal cual|existente sin/.test(t)) return 'reuse';
+  if (/modific|modify|ajust|adapt|cambi|ampli|extend|revis/.test(t)) return 'modify';
+  return 'new';
+}
+const ACTION_LABEL = { es: { new: 'Nuevo', modify: 'Modificar', reuse: 'Reutilizar' }, en: { new: 'New', modify: 'Modify', reuse: 'Reuse' } };
 
 export function specHoursSettings(settings) {
   const s = settings?.spec_hours ?? {};
@@ -81,6 +93,7 @@ export function readObjects(md) {
   if (!head) return { objects: [], start, tableFrom: -1, tableTo: -1 };
   const ix = re => head.findIndex(c => re.test(c));
   const nameIx = ix(/^(objeto|object)$/i), typeIx = ix(/^(tipo|type)$/i), cxIx = ix(/complej|complex/i), descIx = ix(/descrip/i);
+  const actIx = ix(/^(acci[oó]n|action)$/i);
   // Standard hours written in the table (older specs, or the platform's own column) — never the Arena column.
   const hoursIx = ix(/^(horas( est[aá]ndar)?|hours|standard hours|horas std\.?)$/i);
   const arenaIx = ix(/arena/i);
@@ -92,7 +105,7 @@ export function readObjects(md) {
     .filter(r => !(typeIx >= 0 && /^\s*(no aplica|n\/a|not applicable|no se crea|no requerido)\b/i.test(r[typeIx] ?? '')))
     .map(r => {
       const name = r[nameIx], type = typeIx >= 0 ? r[typeIx] : '', description = descIx >= 0 ? r[descIx] : '';
-      return { name, type, description, complexity: normalizeComplexity(cxIx >= 0 ? r[cxIx] : ''), statedHours: hoursIx >= 0 ? num(r[hoursIx]) : null, statedArena: arenaIx >= 0 ? num(r[arenaIx]) : null,
+      return { name, type, description, action: normalizeAction(actIx >= 0 ? r[actIx] : ''), complexity: normalizeComplexity(cxIx >= 0 ? r[cxIx] : ''), statedHours: hoursIx >= 0 ? num(r[hoursIx]) : null, statedArena: arenaIx >= 0 ? num(r[arenaIx]) : null,
         kind: kindOf(`${type} ${name} ${description}`, type), rule: /regla del proyecto|project rule/i.test(`${type} ${description}`) };
     });
   return { objects, start, tableFrom: from, tableTo: i };
@@ -116,10 +129,14 @@ export function computeEstimate(objects, { settings, estCtx, scenarios = 0, over
   const rows = objects.map(o => {
     const ov = overrides?.[o.name] ?? {};
     const complexity = ov.complexity ?? o.complexity;
-    const base = (cfg.catalog[o.kind] ?? cfg.catalog.other)[complexity] ?? cfg.catalog.other.medium;
+    const action = ov.action ?? o.action ?? 'new';
+    const full = (cfg.catalog[o.kind] ?? cfg.catalog.other)[complexity] ?? cfg.catalog.other.medium;
+    // An existing object is revised (modify_pct) or only verified (reuse_pct), not built from scratch.
+    const base = action === 'modify' ? full * (Number(cfg.modify_pct) || 0) / 100
+      : action === 'reuse' ? full * (Number(cfg.reuse_pct) || 0) / 100 : full;
     const std = ov.hours !== undefined && ov.hours !== null && ov.hours !== '' ? Number(ov.hours) : base;
     const mode = modeOf(o.kind);
-    return { ...o, complexity, std: r1(std), mode, arena: arenaHours(std, mode, seniority, factors, { liveCheck }), overridden: !!(ov.hours ?? ov.complexity) };
+    return { ...o, action, complexity, std: r1(std), mode, arena: arenaHours(std, mode, seniority, factors, { liveCheck }), overridden: !!(ov.hours ?? ov.complexity) };
   });
   const dev = rows.reduce((s, r) => s + r.std, 0);
   const devArena = rows.reduce((s, r) => s + r.arena, 0);
@@ -138,13 +155,25 @@ export function computeEstimate(objects, { settings, estCtx, scenarios = 0, over
 
 function objectsTable(est, es) {
   const L = es
-    ? ['#', 'Objeto', 'Tipo', 'Complejidad', 'Descripción', 'Horas estándar', 'Horas Arena', 'Subtotal']
-    : ['#', 'Object', 'Type', 'Complexity', 'Description', 'Standard hours', 'Arena hours', 'Subtotal'];
+    ? ['#', 'Objeto', 'Tipo', 'Acción', 'Complejidad', 'Descripción', 'Horas estándar', 'Horas Arena', 'Subtotal']
+    : ['#', 'Object', 'Type', 'Action', 'Complexity', 'Description', 'Standard hours', 'Arena hours', 'Subtotal'];
   const cx = COMPLEXITY_LABEL[es ? 'es' : 'en'];
-  const out = [`| ${L.slice(0, 7).join(' | ')} |`, '|---|---|---|---|---|---|---|'];
-  est.rows.forEach((r, i) => out.push(`| ${i + 1} | ${r.name} | ${r.type || (KIND_LABEL[r.kind] ?? [r.kind, r.kind])[es ? 1 : 0]} | ${cx[r.complexity]} | ${(r.description || '').replace(/\|/g, '/')} | ${fmt(r.std, es)} | ${fmt(r.arena, es)} |`));
-  out.push(`| | | | | **${L[7]}** | **${fmt(est.phases.dev.std, es)}** | **${fmt(est.phases.dev.arena, es)}** |`);
+  const ac = ACTION_LABEL[es ? 'es' : 'en'];
+  const out = [`| ${L.slice(0, 8).join(' | ')} |`, '|---|---|---|---|---|---|---|---|'];
+  est.rows.forEach((r, i) => out.push(`| ${i + 1} | ${r.name} | ${r.type || (KIND_LABEL[r.kind] ?? [r.kind, r.kind])[es ? 1 : 0]} | ${ac[r.action ?? 'new']} | ${cx[r.complexity]} | ${(r.description || '').replace(/\|/g, '/')} | ${fmt(r.std, es)} | ${fmt(r.arena, es)} |`));
+  out.push(`| | | | | | **${L[8]}** | **${fmt(est.phases.dev.std, es)}** | **${fmt(est.phases.dev.arena, es)}** |`);
   return out;
+}
+
+// "; 2 existing objects to modify at 50 % and 1 to reuse at 10 %" — empty when every object is new.
+function existingNote(est, es) {
+  const m = est.rows.filter(r => r.action === 'modify').length, u = est.rows.filter(r => r.action === 'reuse').length;
+  if (!m && !u) return '';
+  const c = est.cfg;
+  const parts = es
+    ? [m ? `${m} existente${m > 1 ? 's' : ''} a modificar al ${raw(c.modify_pct, true)} %` : '', u ? `${u} a reutilizar al ${raw(c.reuse_pct, true)} %` : '']
+    : [m ? `${m} existing to modify at ${c.modify_pct}%` : '', u ? `${u} to reuse at ${c.reuse_pct}%` : ''];
+  return '; ' + parts.filter(Boolean).join(es ? ' y ' : ' and ');
 }
 
 function estimateSection(est, es, headingLevel = '##', number = '5.') {
@@ -153,12 +182,12 @@ function estimateSection(est, es, headingLevel = '##', number = '5.') {
   const sen = SENIORITY_LABEL[es ? 'es' : 'en'][est.seniority] ?? est.seniority;
   const rows = es ? [
     ['Análisis y diseño', `${c.analysis_pct} % del desarrollo (mínimo ${raw(c.analysis_min, true)} h)`, p.analysis],
-    ['Desarrollo', `Suma de los ${est.rows.length} objetos técnicos (catálogo de horas estándar por tipo y complejidad)`, p.dev],
+    ['Desarrollo', `Suma de los ${est.rows.length} objetos técnicos (catálogo de horas estándar por tipo y complejidad${existingNote(est, true)})`, p.dev],
     ['Pruebas unitarias', `${c.unit_test_pct} % del desarrollo (mínimo ${raw(c.unit_test_min, true)} h)`, p.unit],
     ['Soporte UAT', `${raw(c.uat_base, true)} h + ${raw(c.uat_per_scenario, true)} h × ${est.scenarios} escenarios de la matriz de pruebas`, p.uat],
   ] : [
     ['Analysis & design', `${c.analysis_pct}% of development (minimum ${c.analysis_min} h)`, p.analysis],
-    ['Development', `Sum of the ${est.rows.length} technical objects (standard hours catalog by type and complexity)`, p.dev],
+    ['Development', `Sum of the ${est.rows.length} technical objects (standard hours catalog by type and complexity${existingNote(est, false)})`, p.dev],
     ['Unit testing', `${c.unit_test_pct}% of development (minimum ${c.unit_test_min} h)`, p.unit],
     ['UAT support', `${c.uat_base} h + ${c.uat_per_scenario} h × ${est.scenarios} test-matrix scenarios`, p.uat],
   ];

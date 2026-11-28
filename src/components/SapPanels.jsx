@@ -527,6 +527,7 @@ Rules for the list:
 - Include ONLY the chosen solution. When the specification lists alternatives, options 2/3, fallbacks or contingencies, leave them out.
 - Do NOT include SAP standard objects that are only read or called (CDS views, standard tables, BAPIs, standard classes): mention them in the description of the object that uses them.
 - Key-user custom fields (ZZ1_*, YY1_*) are created in the Custom Fields app: include them with type "config".
+- Objects the specification marks "Modify" / "Modificar" ALREADY EXIST in SAP: keep their exact SAP name and start the description with "[Modificar existente] " followed by what changes. Objects marked "Reuse" / "Reutilizar" are used as is: do NOT list them; mention them in the description of the objects that use them.
 - For a BAdI, add TWO objects: the BAdI implementation (type "badi", named as in the spec) AND its implementing class (type "class"), whose description states the BAdI, its enhancement spot, the interface, the method to implement and the logic (filters, what it reads and which fields it sets).`;
 
 async function buildSapMcpConfig(sapConfig, mcpServerUrl) {
@@ -5960,6 +5961,7 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
           type: _resolvedType,
           phase: (item.phase && BP_PHASES.some(p => p.id === item.phase)) ? item.phase : (BP_TYPES[_resolvedType]?.phase ?? 'development'),
           description: (_rule?.prefix ?? '') + (item.description ?? ''),
+          ...(/^\s*\[(modificar existente|modify existing)/i.test(item.description ?? '') ? { existingInSap: true } : {}),
           aiCapable: _rule ? _rule.aiCapable : _objMode !== 'manual',
           dependsOn: [],
           order: i + 1,
@@ -6034,6 +6036,7 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
           type: _resolvedType,
           phase: (item.phase && BP_PHASES.some(p => p.id === item.phase)) ? item.phase : (BP_TYPES[_resolvedType]?.phase ?? 'development'),
           description: (_rule?.prefix ?? '') + (item.description ?? ''),
+          ...(/^\s*\[(modificar existente|modify existing)/i.test(item.description ?? '') ? { existingInSap: true } : {}),
           aiCapable: _rule ? _rule.aiCapable : _objMode !== 'manual',
           dependsOn: [],
           order: i + 1,
@@ -6466,6 +6469,8 @@ Output ONLY the ABAP source code, no explanations.`;
             updateObj(obj.id, { existingInSap: true });
             addLog(`${obj.name}: already in SAP — revising its current version (${_cur.length} characters) instead of writing a new one.`, 'generating');
             existingBlock = `\n\nCURRENT VERSION IN SAP OF ${obj.name} — this object already exists (developed earlier for this case). Revise it so it meets the description: keep its structure, names, signatures and everything that already complies; change only what is missing or wrong; do not remove methods other objects may use. Output the complete revised source.\n${_cur}`;
+          } else if (obj.existingInSap) {
+            addLog(`${obj.name}: ⚠ the spec marks it as an existing object to modify, but it was not found in SAP — it will be created new. Check the name.`, 'warn');
           }
         }
         const prompt = basePrompt + existingBlock + stagePromptExtras(settings, 'implement')

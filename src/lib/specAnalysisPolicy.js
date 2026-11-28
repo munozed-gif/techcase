@@ -37,7 +37,7 @@ export const SPEC_ANALYSIS_DEFAULTS = {
     combined_extra_chars: 60000,      // room added to total_chars when project docs + ABAP standards join the case docs
   },
   max_tokens: {
-    summary: 3000, sap_coverage: 4000, validation: 4000, live_check_objects: 8000, live_check_data: 4000,
+    summary: 3000, sap_coverage: 4000, validation: 4000, live_check_objects: 8000, live_check_data: 4000, live_check_existing: 6000,
     requirements: 24000, questions: 8000, review: 8000, coverage: 8000, generation_review: 8000,
   },
   apply_answers: { batch_size: 15, max_tokens: 16000 },
@@ -49,6 +49,7 @@ export const SPEC_ANALYSIS_DEFAULTS = {
     max_objects: 3,
     source_chars: 3000,
     badi_search: true,   // search the released BAdIs / enhancement spots of the requirement's area
+    existing_dev: true,  // find the case's existing development (case transports, package, texts) to reuse or modify
   },
   doc_summary: { enabled: true, model: '', max_tokens: 200, input_chars: 3000 },   // model '' = DOC_SUMMARY_DEFAULT_MODEL; 'analysis' = analysis_model
   video: { ...VIDEO_DEFAULTS },   // max_frames 40, batch_frames 12, batch_mb 3, max_mb 200, max_tokens 4000, summary_max_tokens 1500
@@ -89,6 +90,7 @@ export function specAnalysisPolicy(settings) {
       max_objects: num(s.live_check?.max_objects, D.live_check.max_objects, 0),
       source_chars: num(s.live_check?.source_chars, D.live_check.source_chars, 0),
       badi_search: s.live_check?.badi_search === false ? false : D.live_check.badi_search,
+      existing_dev: s.live_check?.existing_dev === false ? false : D.live_check.existing_dev,
     },
     doc_summary: {
       enabled: bool(s.doc_summary?.enabled, D.doc_summary.enabled),
