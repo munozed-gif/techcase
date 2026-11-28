@@ -8234,7 +8234,7 @@ Case: ${caseData.title}
 
 The real package name is the one in the description or the pipeline (a blueprint name like TRANSPORT_PKG_<name> only refers to it). Write in the language of the description. Plain text, no markdown, this structure:
 
-PACKAGE: [name, short description, parent / super package, package type (development), software component, application component, transport layer — take them from the description; write "to confirm" when it does not say]
+PACKAGE: [name, short description, parent / super package, package type (development), software component, application component, transport layer — take them from the description; when it does not say, the software component and transport layer normally match the super package's: say to copy them from it (TDEVC of the super package: DLVUNIT, PDEVCLASS) and mark them "to confirm". Propose a short description (max 60 characters) from the description and case title.]
 
 STEPS IN ADT:
 [Numbered: New > ABAP Package, fields, then the transport request]
@@ -8243,10 +8243,10 @@ ALTERNATIVE IN SE21:
 [Short numbered steps]
 
 TRANSPORT:
-[Workbench transport request (the case's request if there is one); the package must exist and be transportable before the case objects are created in it]
+[Workbench transport request (the case's request if there is one; names like V01 / C01 in the description are labels of the customer's procedure, not request numbers); the package must exist and be transportable before the case objects are created in it]
 
 VERIFICATION:
-[TDEVC entry (DEVCLASS, PARENTCL, DLVUNIT, PDEVCLASS) and TADIR R3TR DEVC; the platform's "Verify in SAP" reads them with read-only tools]
+[TDEVC entry of the package: DEVCLASS (name), PARENTCL (super package), DLVUNIT (software component), PDEVCLASS (transport layer — NOT the parent package), compared with the super package's; TADIR R3TR DEVC (DEVCLASS, SRCSYSTEM); the transport request entry in E071 (PGMID R3TR, OBJECT DEVC, OBJ_NAME = package). The platform's "Verify in SAP" reads them with read-only tools]
 
 RISKS:
 [Only the ones in the description]`
