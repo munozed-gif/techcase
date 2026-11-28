@@ -6847,6 +6847,20 @@ Output ONLY the ABAP source code, no explanations.`;
               for (const ifn of _ifs) {
                 const _ifr = await sapFetchSourceDetail(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, 'interface_def', ifn);
                 if (_ifr.source) interfaceBlock += `\n\nDEFINITION OF INTERFACE ${ifn.toUpperCase()} (read from SAP — use exactly these type and component names; never invent a component):\n${_ifr.source.slice(0, 15000)}`;
+                // Types defined in another interface ("TYPES x TYPE /ns/if_types=>ty_t_x"): read that interface
+                // too — it is where the structure components are — and the DDIC structures it points to.
+                if (_ifr.source) {
+                  const _typeIfs = [...new Set([..._ifr.source.matchAll(/([\/\w]+)=>/g)].map(m => m[1].toLowerCase()))]
+                    .filter(n => n !== ifn && /(^|\/)if_/.test(n) && !/^if_abap_|^if_badi_interface$/.test(n)).slice(0, 2);
+                  for (const tif of _typeIfs) {
+                    const _tr = await sapFetchSourceDetail(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, 'interface_def', tif);
+                    if (_tr.source) {
+                      interfaceBlock += `\n\nDEFINITION OF TYPE INTERFACE ${tif.toUpperCase()} (the types above are defined here — use exactly these component names):\n${_tr.source.slice(0, 20000)}`;
+                      _ifr.source += '\n' + _tr.source;   // its DDIC structures are read below
+                      addLog(`${obj.name}: read type interface ${tif.toUpperCase()} from SAP.`, 'generating');
+                    } else addLog(`${obj.name}: could not read type interface ${tif.toUpperCase()} (${_tr.error ?? 'not found'}).`, 'warn');
+                  }
+                }
                 // Its table / structure types usually point to DDIC structures, where the field names are.
                 if (_ifr.source) {
                   const _structs = [...new Set([..._ifr.source.matchAll(/TYPE\s+(?:(?:STANDARD|SORTED|HASHED)\s+)?(?:TABLE\s+OF\s+)?([\/\w]+)/gi)].map(m => m[1].toLowerCase())
@@ -6854,6 +6868,7 @@ Output ONLY the ABAP source code, no explanations.`;
                   for (const st of _structs) {
                     const _sr = await sapFetchSourceDetail(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, 'structure_def', st);
                     if (_sr.source) interfaceBlock += `\n\nDDIC STRUCTURE ${st.toUpperCase()} (used by the interface — its components are the field names):\n${_sr.source.slice(0, 8000)}`;
+                    if (_sr.source) addLog(`${obj.name}: read DDIC structure ${st.toUpperCase()} from SAP.`, 'generating');
                   }
                 }
                 else addLog(`${obj.name}: could not read interface ${ifn.toUpperCase()} (${_ifr.error ?? 'not found'}) — the model will not see its exact field names.`, 'warn');
