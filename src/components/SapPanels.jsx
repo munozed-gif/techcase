@@ -7793,6 +7793,8 @@ function SapImplementationTab({ caseData, auth, activities, updateActivity }) {
   const [expandedAuto,   setExpandedAuto]   = useState(new Set());
   const [expandedRun,    setExpandedRun]    = useState(null);
   const [manualSpecs, setManualSpecs] = useState(settings['sap_impl_specs']?.[caseData.id] ?? {});
+  const manualSpecsRef = useRef(manualSpecs);
+  useEffect(() => { manualSpecsRef.current = { ...manualSpecsRef.current, ...manualSpecs }; }, [manualSpecs]);
   const [bcsetSysType, setBcsetSysType] = useState('s4_onprem'); // 'ecc' | 's4_onprem' | 's4_cloud'
 
   // ── Existing handlers ───────────────────────────────────
@@ -7871,9 +7873,12 @@ function SapImplementationTab({ caseData, auth, activities, updateActivity }) {
     try { await ssCtx.setSettingEntry('sap_impl_package', caseData.id, val); }
     finally { setSavingPackage(false); }
   }
+  // Saves only this case's entry (other cases are untouched) and keeps the latest map in a ref:
+  // generations run in parallel (e.g. two guides at once) and each one must merge onto the result of
+  // the others, not onto the copy captured when its click started — or one guide overwrites another.
   async function saveSpecs(newSpecs) {
-    const cur = settings['sap_impl_specs'] ?? {};
-    await ssCtx.setSetting('sap_impl_specs', { ...cur, [caseData.id]: newSpecs });
+    manualSpecsRef.current = newSpecs;
+    await ssCtx.setSettingEntry('sap_impl_specs', caseData.id, newSpecs);
   }
   async function _saveSetup(patch) {
     const cur = settings['sap_impl_setup'] ?? {};
@@ -7939,7 +7944,7 @@ Return ONLY the ABAP code — no explanation, no markdown fences.`;
         max_tokens: implNum(implPol, 'code_max_tokens', 256),
       });
       const configScript = typeof resp === 'string' ? resp : (resp.content?.[0]?.text ?? '');
-      const newSpecs = { ...manualSpecs, [obj.id]: { ...(manualSpecs[obj.id] ?? {}), generatingScript: false, configScript, scriptType: isCloud ? 'cloud' : 'abap' } };
+      const newSpecs = { ...manualSpecsRef.current, [obj.id]: { ...(manualSpecsRef.current[obj.id] ?? {}), generatingScript: false, configScript, scriptType: isCloud ? 'cloud' : 'abap' } };
       setManualSpecs(newSpecs);
       saveSpecs(newSpecs);
     } catch (e) {
@@ -7983,11 +7988,11 @@ Return ONLY the ABAP code — no explanation, no markdown fences.`;
         });
         addLog('✓ Activated');
       } catch (e) { addLog(`⚠ Activation: ${e.message}`); }
-      const newSpecs = { ...manualSpecs, [obj.id]: { ...(manualSpecs[obj.id] ?? {}), applyingScript: false, appliedScript: true, appliedProgramName: programName, scriptLog: [...(manualSpecs[obj.id]?.scriptLog ?? []), '→ Click "Run on SAP" to execute'] } };
+      const newSpecs = { ...manualSpecsRef.current, [obj.id]: { ...(manualSpecsRef.current[obj.id] ?? {}), applyingScript: false, appliedScript: true, appliedProgramName: programName, scriptLog: [...(manualSpecsRef.current[obj.id]?.scriptLog ?? []), '→ Click "Run on SAP" to execute'] } };
       setManualSpecs(newSpecs);
       saveSpecs(newSpecs);
     } catch (e) {
-      const newSpecs = { ...manualSpecs, [obj.id]: { ...(manualSpecs[obj.id] ?? {}), applyingScript: false, scriptApplyError: e.message } };
+      const newSpecs = { ...manualSpecsRef.current, [obj.id]: { ...(manualSpecsRef.current[obj.id] ?? {}), applyingScript: false, scriptApplyError: e.message } };
       setManualSpecs(newSpecs);
       saveSpecs(newSpecs);
     }
@@ -8014,11 +8019,11 @@ Return ONLY the ABAP code — no explanation, no markdown fences.`;
         body: `<?xml version="1.0"?><programs:newRun xmlns:programs="http://www.sap.com/adt/programs"><programs:mode>foreground</programs:mode></programs:newRun>`,
       });
       const ok = runResp.ok || runResp.status === 200 || runResp.status === 201;
-      const newSpecs = { ...manualSpecs, [obj.id]: { ...(manualSpecs[obj.id] ?? {}), runningScript: false, scriptExecuted: ok, runError: ok ? null : `SAP returned HTTP ${runResp.status} — run manually in SE38` } };
+      const newSpecs = { ...manualSpecsRef.current, [obj.id]: { ...(manualSpecsRef.current[obj.id] ?? {}), runningScript: false, scriptExecuted: ok, runError: ok ? null : `SAP returned HTTP ${runResp.status} — run manually in SE38` } };
       setManualSpecs(newSpecs);
       saveSpecs(newSpecs);
     } catch (e) {
-      const newSpecs = { ...manualSpecs, [obj.id]: { ...(manualSpecs[obj.id] ?? {}), runningScript: false, runError: e.message } };
+      const newSpecs = { ...manualSpecsRef.current, [obj.id]: { ...(manualSpecsRef.current[obj.id] ?? {}), runningScript: false, runError: e.message } };
       setManualSpecs(newSpecs);
       saveSpecs(newSpecs);
     }
@@ -8326,11 +8331,11 @@ Be concise and use numbered steps. Format as plain text, no markdown headers.`;
         max_tokens: 1800,
       });
       const spec = typeof resp === 'string' ? resp : (resp.content?.[0]?.text ?? '');
-      const newSpecs = { ...manualSpecs, [obj.id]: { ...(manualSpecs[obj.id] ?? {}), generating: false, spec } };
+      const newSpecs = { ...manualSpecsRef.current, [obj.id]: { ...(manualSpecsRef.current[obj.id] ?? {}), generating: false, spec } };
       setManualSpecs(newSpecs);
       saveSpecs(newSpecs);
     } catch (e) {
-      setManualSpecs(p => ({ ...p, [obj.id]: { generating: false, error: e.message } }));
+      setManualSpecs(p => ({ ...p, [obj.id]: { ...(p[obj.id] ?? {}), generating: false, error: e.message } }));
     }
   }
   async function handleGenerateAdtCode(obj) {
@@ -8362,7 +8367,7 @@ Output ONLY the ABAP source (CLASS DEFINITION ... CLASS IMPLEMENTATION ... ENDCL
         max_tokens: implNum(implPol, 'code_max_tokens', 256),
       });
       const adtCode = typeof resp === 'string' ? resp : (resp.content?.[0]?.text ?? '');
-      const newSpecs = { ...manualSpecs, [obj.id]: { ...(manualSpecs[obj.id] ?? {}), generatingAdt: false, adtCode } };
+      const newSpecs = { ...manualSpecsRef.current, [obj.id]: { ...(manualSpecsRef.current[obj.id] ?? {}), generatingAdt: false, adtCode } };
       setManualSpecs(newSpecs);
       saveSpecs(newSpecs);
     } catch (e) {
@@ -8457,7 +8462,7 @@ FALLBACK:
         max_tokens: 1800,
       });
       const bcsetInfo = typeof resp === 'string' ? resp : (resp.content?.[0]?.text ?? '');
-      const newSpecs = { ...manualSpecs, [obj.id]: { ...(manualSpecs[obj.id] ?? {}), generatingBcset: false, bcsetInfo } };
+      const newSpecs = { ...manualSpecsRef.current, [obj.id]: { ...(manualSpecsRef.current[obj.id] ?? {}), generatingBcset: false, bcsetInfo } };
       setManualSpecs(newSpecs);
       saveSpecs(newSpecs);
     } catch (e) {
