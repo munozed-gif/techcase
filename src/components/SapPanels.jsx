@@ -530,16 +530,14 @@ Rules for the list:
 async function buildSapMcpConfig(sapConfig, mcpServerUrl) {
   if (!sapConfig?.host) return undefined;
 
-  // Both ADT servers simultaneously — two entries, one per subprocess
+  // Both ADT servers: the API rejects two MCP entries with the same URL ("MCP server URLs must be
+  // unique"), so one entry with the bridge's default server — the same connection the spec analysis
+  // (live SAP check) uses, which serves the read tools (searchObject, runQuery, objectStructure…).
   if (sapConfig.mcp_type === 'abap-adt-both') {
-    const adtUrl = sapConfig.adt_mcp_url?.trim().replace(/\/$/, '');
+    const adtUrl = sapConfig.adt_mcp_url?.trim().replace(/\/mcp\/?$/, '').replace(/\/$/, '');
     if (!adtUrl) return undefined;
-    const tokenRW = await buildSapMcpToken(sapConfig, 'abap-adt');
-    const tokenRO = await buildSapMcpToken(sapConfig, 'abap-adt-readonly');
-    return [
-      { type: 'url', url: adtUrl + '/mcp', name: 'sap-adt-rw', ...(tokenRW ? { authorization_token: tokenRW } : {}) },
-      { type: 'url', url: adtUrl + '/mcp', name: 'sap-adt-ro', ...(tokenRO ? { authorization_token: tokenRO } : {}) },
-    ];
+    const token = await sapMcpAuthToken(sapConfig, sapConfig.proxyUrl ? { proxyUrl: sapConfig.proxyUrl } : {});
+    return [{ type: 'url', url: adtUrl + '/mcp', name: 'sap-tools', ...(token ? { authorization_token: token } : {}) }];
   }
 
   // Single ADT server (read+write OR read-only)
