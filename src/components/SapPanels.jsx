@@ -6087,7 +6087,7 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
   function pendingMatches(chk) {
     const objs = objectsRef.current.map(liveObj);
     return (chk?.matches ?? []).filter(m => {
-      if (m.state !== 'pending') return false;
+      if (m.state !== 'pending' && m.state !== 'duplicate') return false;
       const o = objs.find(x => x.id === m.blueprintId);
       return o && o.status !== 'skipped' && String(o.name).toUpperCase() !== String(m.sapName).toUpperCase();
     });
@@ -6149,6 +6149,13 @@ Answer ONLY with this JSON (texts in the language of the descriptions):
         return { blueprintId: x.blueprintId, blueprintName: o.name, sapName, confidence: ['high', 'medium', 'low'].includes(x.confidence) ? x.confidence : 'medium', reason: String(x.reason ?? '').slice(0, 300),
           state: same ? 'aligned' : (old?.state === 'dismissed' ? 'dismissed' : 'pending') };
       });
+      // One SAP object claimed by two blueprint objects (e.g. the plan has a derivation class and a BAdI
+      // implementing class, and in SAP one class does both): the second one is a duplicate to merge.
+      matches.forEach(x => {
+        if (x.state !== 'pending') return;
+        const owner = matches.find(y => y !== x && y.sapName === x.sapName && (y.state === 'aligned' || y.state === 'applied'));
+        if (owner) { x.state = 'duplicate'; x.mergeInto = owner.blueprintId; x.mergeIntoName = owner.blueprintName; }
+      });
       const chk = { at: new Date().toISOString(), env: sapConfig?.name ?? null, by: auth?.profile?.full_name ?? null, sig: bpSig(objectsRef.current.map(liveObj)),
         summary: String(out.summary ?? '').slice(0, 500), matches,
         found: (Array.isArray(out.found) ? out.found : []).slice(0, 40).map(f => ({ name: String(f.name ?? '').toUpperCase(), type: String(f.type ?? ''), package: String(f.package ?? ''), transport: String(f.transport ?? ''), owner: String(f.owner ?? ''), description: String(f.description ?? '').slice(0, 200), what: String(f.what ?? '').slice(0, 300) })) };
@@ -6172,6 +6179,21 @@ Answer ONLY with this JSON (texts in the language of the descriptions):
       description: String(o.description ?? '').startsWith('[Existe en SAP') ? o.description : tag + (o.description ?? '') });
     const chk = existingCheckRef.current;
     const next = { ...chk, matches: (chk?.matches ?? []).map(x => x === m || (x.blueprintId === m.blueprintId && x.sapName === m.sapName) ? { ...x, state: 'applied' } : x) };
+    next.sig = bpSig(objectsRef.current.map(liveObj));
+    saveExistingCheck(next);
+  }
+  // Merge a duplicate into the blueprint object that already maps to the same SAP object: its requirements
+  // go into that object's description, it is excluded, and the objects that depended on it depend on that one.
+  function mergeExistingMatch(m) {
+    const objs = objectsRef.current.map(liveObj);
+    const dup = objs.find(x => x.id === m.blueprintId), into = objs.find(x => x.id === m.mergeInto);
+    if (!dup || !into) return;
+    updateObj(into.id, { description: `${into.description ?? ''}\n[Incluye el rol de ${dup.name}, que en SAP es esta misma clase] ${dup.description ?? ''}` });
+    updateObj(dup.id, { status: 'skipped', mergedInto: into.id, appliedNote: `Merged into ${into.name}: the same object in SAP.`, error: null });
+    objs.filter(o => (o.dependsOn ?? []).includes(dup.id)).forEach(o => updateObj(o.id, {
+      dependsOn: [...new Set((o.dependsOn ?? []).map(d => d === dup.id ? into.id : d))].filter(d => d !== o.id) }));
+    const chk = existingCheckRef.current;
+    const next = { ...chk, matches: (chk?.matches ?? []).map(x => (x.blueprintId === m.blueprintId && x.sapName === m.sapName) ? { ...x, state: 'merged' } : x) };
     next.sig = bpSig(objectsRef.current.map(liveObj));
     saveExistingCheck(next);
   }
@@ -6215,14 +6237,19 @@ Answer ONLY with this JSON (texts in the language of the descriptions):
                       <td className="py-1.5 pr-2 font-mono">{m.sapName} <span className={`font-sans ${conf[m.confidence] ?? ''}`}>({m.confidence})</span></td>
                       <td className="py-1.5 pr-2 text-gray-600 dark:text-white/60">{m.reason}</td>
                       <td className="py-1.5 whitespace-nowrap text-right">
-                        {m.state === 'pending' && canDevelop ? (
+                        {m.state === 'duplicate' && canDevelop ? (
+                          <span className="inline-flex gap-1">
+                            <button type="button" onClick={() => mergeExistingMatch(m)} title={`In SAP one object plays both roles: move this object's requirements into ${m.mergeIntoName} and exclude it`} className="px-2 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 hover:bg-green-100 dark:bg-green-900/20 dark:text-green-300 dark:border-green-800">Merge into {m.mergeIntoName}</button>
+                            <button type="button" onClick={() => dismissExistingMatch(m)} className="px-2 py-0.5 rounded-md bg-gray-50 text-gray-600 border border-gray-200 hover:bg-gray-100 dark:bg-white/5 dark:text-white/60 dark:border-white/10">Not the same</button>
+                          </span>
+                        ) : m.state === 'pending' && canDevelop ? (
                           <span className="inline-flex gap-1">
                             <button type="button" onClick={() => applyExistingMatch(m)} className="px-2 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 hover:bg-green-100 dark:bg-green-900/20 dark:text-green-300 dark:border-green-800">Use SAP object</button>
                             <button type="button" onClick={() => dismissExistingMatch(m)} className="px-2 py-0.5 rounded-md bg-gray-50 text-gray-600 border border-gray-200 hover:bg-gray-100 dark:bg-white/5 dark:text-white/60 dark:border-white/10">Not the same</button>
                           </span>
                         ) : (
                           <span className={`inline-flex items-center gap-1 ${m.state === 'dismissed' ? 'text-gray-400' : 'text-green-600 dark:text-green-400'}`}>
-                            {m.state === 'dismissed' ? <><X size={11} /> Kept as new</> : <><Check size={11} /> {m.state === 'aligned' ? 'Same name' : 'Renamed'}</>}
+                            {m.state === 'dismissed' ? <><X size={11} /> Kept as new</> : <><Check size={11} /> {m.state === 'aligned' ? 'Same name' : m.state === 'merged' ? `Merged into ${m.mergeIntoName ?? 'the same SAP object'}` : 'Renamed'}</>}
                           </span>
                         )}
                       </td>
