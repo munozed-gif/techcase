@@ -2390,6 +2390,8 @@ ${md}`;
   }
   // Nothing goes to the customer without a current sign-off.
   function sendGateOk() {
+    // An approved spec was signed off and approved, and it cannot change any more: it can be shared.
+    if (spec?.status === 'approved') return true;
     if (!gateSpecKey()) return true;
     if (signoffValid()) return true;
     const pending = signoffConditions().filter(c => !c.ok && c.mode !== 'warn');
