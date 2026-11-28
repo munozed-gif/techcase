@@ -1083,7 +1083,10 @@ function sapIsCreateOnly(objectType) {
 // Current source with the reason when there is none: { source } | { notFound: true } | { error }.
 // Only an explicit 404 means "not in SAP"; a timeout or another error means "unknown".
 async function sapFetchSourceDetail(config, objectType, objectName) {
-  const path = sapObjectPath(objectType, objectName);
+  const enc = encodeURIComponent(String(objectName ?? '').toLowerCase());
+  const path = objectType === 'interface_def' ? `/sap/bc/adt/oo/interfaces/${enc}/source/main`
+    : objectType === 'structure_def' ? `/sap/bc/adt/ddic/structures/${enc}/source/main`
+    : sapObjectPath(objectType, objectName);
   if (!path) return { error: 'no source path for this object type' };
   try {
     const res = await sapApiRequest(config, path, {
@@ -6835,8 +6838,31 @@ Output ONLY the ABAP source code, no explanations.`;
             }
             updateObj(obj.id, { existingInSap: true });
             existingSource = _cur;
+            // The interfaces the class implements (e.g. a BAdI interface): read their definitions so the
+            // model uses the real component names of their structures instead of guessing them.
+            let interfaceBlock = '';
+            if (obj.type === 'class') {
+              const _ifs = [...new Set([..._cur.matchAll(/^\s*INTERFACES\s+([\/\w]+)\s*\./gim)].map(m => m[1].toLowerCase()))]
+                .filter(n => n !== 'if_badi_interface' && n !== 'if_oo_adt_classrun').slice(0, 3);
+              for (const ifn of _ifs) {
+                const _ifr = await sapFetchSourceDetail(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, 'interface_def', ifn);
+                if (_ifr.source) interfaceBlock += `\n\nDEFINITION OF INTERFACE ${ifn.toUpperCase()} (read from SAP — use exactly these type and component names; never invent a component):\n${_ifr.source.slice(0, 15000)}`;
+                // Its table / structure types usually point to DDIC structures, where the field names are.
+                if (_ifr.source) {
+                  const _structs = [...new Set([..._ifr.source.matchAll(/TYPE\s+(?:(?:STANDARD|SORTED|HASHED)\s+)?(?:TABLE\s+OF\s+)?([\/\w]+)/gi)].map(m => m[1].toLowerCase())
+                    .filter(n => /^\//.test(n) || /^[zy]/.test(n)).filter(n => !/^\/?(?:[\w]+\/)?if_/.test(n)))].slice(0, 6);
+                  for (const st of _structs) {
+                    const _sr = await sapFetchSourceDetail(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, 'structure_def', st);
+                    if (_sr.source) interfaceBlock += `\n\nDDIC STRUCTURE ${st.toUpperCase()} (used by the interface — its components are the field names):\n${_sr.source.slice(0, 8000)}`;
+                  }
+                }
+                else addLog(`${obj.name}: could not read interface ${ifn.toUpperCase()} (${_ifr.error ?? 'not found'}) — the model will not see its exact field names.`, 'warn');
+              }
+              if (interfaceBlock) addLog(`${obj.name}: read ${_ifs.length} interface definition(s) from SAP for exact field names.`, 'generating');
+            }
             addLog(`${obj.name}: already in SAP — revising its current version (${_cur.length} characters) instead of writing a new one.`, 'generating');
             existingBlock = `\n\nCURRENT VERSION IN SAP OF ${obj.name} — this object already exists (developed earlier for this case). Revise it so it meets the description: keep its structure, names, signatures and everything that already complies; change only what is missing or wrong; do not remove methods other objects may use. Output the complete revised source.\n${_cur}`;
+            existingBlock += interfaceBlock;
           } else if (obj.existingInSap) {
             addLog(`${obj.name}: ⚠ the spec marks it as an existing object to modify, but it was not found in SAP — it will be created new. Check the name.`, 'warn');
           }
