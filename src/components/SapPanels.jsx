@@ -249,6 +249,7 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   manual_verify_model:        '',         // '' = implementation model
   manual_verify_max_tokens:   4000,
   autoconfig_keyuser_fields:  'block',    // 'block' | 'allow' — SPRO / BCset / Auto Config on key-user custom fields (ZZ1_ / YY1_)
+  autoconfig_packages:        'block',    // 'block' | 'allow' — SPRO / BCset / Auto Config on package objects (repository, created in ADT / SE21)
 };
 
 function implPolicy(settings) {
@@ -279,10 +280,23 @@ function manualVerifyPolicy(settings) {
 // Key-user custom fields (ZZ1_ / YY1_) are created and transported only with the key-user apps
 // (Custom Fields, Register Extensions for Transport): there is no released ABAP API to create them,
 // so a generated script could only read, never create the field.
+// Package objects (development packages) are repository objects, not customizing: created in ADT / SE21.
+function isPackageObject(obj) {
+  const n = String(obj?.name ?? '').trim().toUpperCase();
+  const d = String(obj?.description ?? '').replace(/^\s*\[[^\]]*\]\s*/, '').trim();
+  return obj?.type === 'package'
+    || /^(TRANSPORT_)?(PKG|PACKAGE|DEVC)_/.test(n)
+    || /^(paquete|package|development package)\b/i.test(d);
+}
 function configToolRule(obj, settings) {
-  if (implPolicy(settings).autoconfig_keyuser_fields === 'allow') return null;
+  const pol = implPolicy(settings);
+  if (pol.autoconfig_packages !== 'allow' && isPackageObject(obj)) {
+    return { kind: 'package', tab: 'Package guide (ADT / SE21)', button: 'Generate package guide',
+      note: 'Development package: a repository object, not customizing. It is created in ADT (New ABAP Package) or SE21 and recorded in a workbench transport. SPRO, BCset and Auto Config do not apply. Follow the guide, then use "Verify in SAP".' };
+  }
+  if (pol.autoconfig_keyuser_fields === 'allow') return null;
   if (/^(ZZ1_|YY1_)/i.test(String(obj?.name ?? '').trim())) {
-    return { kind: 'keyuser_field', note: 'Key-user custom field: it is created and kept in the Custom Fields app and transported with the key-user transport apps. SPRO, BCset and Auto Config do not apply (there is no ABAP API to create it). Follow the app guide, then use "Verify in SAP".' };
+    return { kind: 'keyuser_field', tab: 'Custom Fields app guide', button: 'Generate app guide', note: 'Key-user custom field: it is created and kept in the Custom Fields app and transported with the key-user transport apps. SPRO, BCset and Auto Config do not apply (there is no ABAP API to create it). Follow the app guide, then use "Verify in SAP".' };
   }
   return null;
 }
@@ -7320,7 +7334,7 @@ Output ONLY the ABAP source code, no explanations.`;
                   <div className="mt-3 pt-3 border-t border-gray-100">
                     {/* Tab row */}
                     <div className="flex gap-0 border-b border-gray-200 dark:border-white/10 mb-3">
-                      {(toolRule ? [['spro', 'Custom Fields app guide']] : [
+                      {(toolRule ? [['spro', toolRule.tab]] : [
                         ['spro',       'SPRO Guide'],
                         ['bcset',      'BCset'],
                         ...(sapConfig?.host ? [['autoconfig', 'Auto Config']] : []),
@@ -7340,16 +7354,16 @@ Output ONLY the ABAP source code, no explanations.`;
                           {toolRule ? toolRule.note : 'Customizing done manually in DEV via SPRO/IMG. SAP creates the transport automatically.'}
                         </div>
                         <div className="flex items-center justify-between">
-                          <span className="text-xs text-gray-500 dark:text-white/40">{toolRule ? 'Custom Fields app · transport · checks' : 'IMG path · direct t-code · field values'}</span>
+                          <span className="text-xs text-gray-500 dark:text-white/40">{toolRule ? (toolRule.kind === 'package' ? 'ADT / SE21 · transport · checks' : 'Custom Fields app · transport · checks') : 'IMG path · direct t-code · field values'}</span>
                           <button onClick={() => onGenerateSpro(selectedObj)} disabled={specState.generating}
                             className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/30 disabled:opacity-50 transition-colors">
-                            <Sparkles size={11} />{specState.generating ? 'Generating…' : specState.spec ? 'Regenerate' : toolRule ? 'Generate app guide' : 'Generate SPRO Path'}
+                            <Sparkles size={11} />{specState.generating ? 'Generating…' : specState.spec ? 'Regenerate' : toolRule ? toolRule.button : 'Generate SPRO Path'}
                           </button>
                         </div>
                         {specState.error && <p className="text-xs text-red-600 dark:text-red-400">Error: {specState.error}</p>}
                         {specState.spec
                           ? <pre className="text-xs text-gray-800 dark:text-white/80 font-mono leading-relaxed whitespace-pre-wrap bg-gray-100 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-lg p-3 max-h-[28rem] overflow-y-auto">{specState.spec}</pre>
-                          : !specState.generating && <p className="text-xs text-gray-500 dark:text-white/30">{toolRule ? 'Click "Generate app guide" for the Custom Fields app steps, the transport and the checks.' : 'Click "Generate SPRO Path" for the exact IMG route, direct t-code, and field values.'}</p>}
+                          : !specState.generating && <p className="text-xs text-gray-500 dark:text-white/30">{toolRule ? `Click "${toolRule.button}" for the steps, the transport and the checks.` : 'Click "Generate SPRO Path" for the exact IMG route, direct t-code, and field values.'}</p>}
                       </div>
                     )}
 
@@ -8198,11 +8212,40 @@ Output ONLY the ABAP source code, no explanations. Follow the coding standards a
   async function handleGenerateManualSpec(obj) {
     const typeMeta = BP_TYPES[obj.type] ?? {};
     const transaction = OBJ_TRANSACTION[obj.type] ?? 'SE80';
-    const keyUserField = !!configToolRule(obj, settings);
-    const isConfig = obj.type === 'config' && !keyUserField;
+    const _toolRule = configToolRule(obj, settings);
+    const keyUserField = _toolRule?.kind === 'keyuser_field';
+    const packageObj = _toolRule?.kind === 'package';
+    const isConfig = obj.type === 'config' && !_toolRule;
     setManualSpecs(p => ({ ...p, [obj.id]: { ...(p[obj.id] ?? {}), generating: true } }));
     try {
-      const prompt = keyUserField
+      const prompt = packageObj
+        ? `You are an SAP ABAP development consultant. Give the exact steps to create (or check, if the description says it exists) the following development package. A package is a repository object: it is created in ADT (New > ABAP Package) or SE21, never with SPRO or a customizing script.
+
+Package object in the blueprint: ${obj.name}
+Description: ${obj.description ?? 'No description provided'}
+Package name configured in the pipeline: ${packageReq || '(not set)'}
+SAP Module: ${caseData.area_sap ?? 'general'}
+Case: ${caseData.title}
+
+The real package name is the one in the description or the pipeline (a blueprint name like TRANSPORT_PKG_<name> only refers to it). Write in the language of the description. Plain text, no markdown, this structure:
+
+PACKAGE: [name, short description, parent / super package, package type (development), software component, application component, transport layer — take them from the description; write "to confirm" when it does not say]
+
+STEPS IN ADT:
+[Numbered: New > ABAP Package, fields, then the transport request]
+
+ALTERNATIVE IN SE21:
+[Short numbered steps]
+
+TRANSPORT:
+[Workbench transport request (the case's request if there is one); the package must exist and be transportable before the case objects are created in it]
+
+VERIFICATION:
+[TDEVC entry (DEVCLASS, PARENTCL, DLVUNIT, PDEVCLASS) and TADIR R3TR DEVC; the platform's "Verify in SAP" reads them with read-only tools]
+
+RISKS:
+[Only the ones in the description]`
+        : keyUserField
         ? `You are an SAP S/4HANA key-user extensibility consultant. Give the exact steps to put the following key-user custom field in place. It is created and maintained ONLY with the key-user apps (Custom Fields, Register Extensions for Transport / Configure Software Packages), never with SPRO, SE11, ADT or an ABAP report.
 
 Custom field: ${obj.name}
@@ -9703,6 +9746,8 @@ function SapMcpPolicyPanel({ auth }) {
       { key: 'manual_verify_model', kind: 'select', label: 'Verification model', desc: 'Model that reads SAP to verify manual objects.',
         opts: [['', 'Same as the implementation model'], ['claude-haiku-4-5-20251001', 'Claude Haiku 4.5'], ['claude-haiku-5-5', 'Claude Haiku 5.5'], ['claude-sonnet-4-6', 'Claude Sonnet 4.6'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5']] },
       { key: 'manual_verify_max_tokens', kind: 'number', min: 512, label: 'Verification max tokens', desc: 'Maximum output tokens of one manual-object verification.' },
+      { key: 'autoconfig_packages', kind: 'select', label: 'Customizing tools on packages', desc: 'Package objects of the blueprint (e.g. TRANSPORT_PKG_<name>, or a description that starts with "Paquete" / "Package") are repository objects created in ADT or SE21. Block = their config object shows an ADT / SE21 package guide instead of SPRO / BCset / Auto Config. Allow = show all the tools, as before.',
+        opts: [['block', 'Block (package guide only)'], ['allow', 'Allow']] },
       { key: 'autoconfig_keyuser_fields', kind: 'select', label: 'Customizing tools on key-user custom fields', desc: 'Key-user custom fields (ZZ1_ / YY1_) are created only in the Custom Fields app. Block = their config object shows a Custom Fields app guide instead of SPRO / BCset / Auto Config (an ABAP script cannot create them). Allow = show all the tools, as before.',
         opts: [['block', 'Block (app guide only)'], ['allow', 'Allow']] },
     ]},
