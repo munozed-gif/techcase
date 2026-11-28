@@ -2923,7 +2923,8 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
       addLog('mcp', `MCP R/O subprocess (16 tools):  ${roOk ? 'binary found ✓' : 'NOT FOUND ✗ — clone mcp-abap-adt into ~/techcase/'}`, roOk ? 'success' : 'error');
       // Probe runtime pool state (sessions + spawned clients)
       try {
-        const probeData = await fetch(`${currentMcpBase}/mcp-probe`, { signal: AbortSignal.timeout(5000) }).then(r => r.ok ? r.json() : null).catch(() => null);
+        // The pool details (SAP host / user) are returned only with the app login.
+        const probeData = await fetch(`${currentMcpBase}/mcp-probe`, { headers: { ...(await bridgeAuthHeaders(currentMcpBase).catch(() => ({}))) }, signal: AbortSignal.timeout(5000) }).then(r => r.ok ? r.json() : null).catch(() => null);
         if (probeData) {
           addLog('mcp', `Active MCP sessions: ${probeData.activeSessions ?? 0} | Pool clients: ${probeData.poolClients ?? 0}${probeData.activeSessions > 0 ? ' ← live context available ✓' : ' ← will spawn on first use'}`, probeData.activeSessions > 0 ? 'success' : 'info');
           if (probeData.poolKeys?.length) addLog('mcp', `Pool: ${probeData.poolKeys.join(', ')}`, 'info');

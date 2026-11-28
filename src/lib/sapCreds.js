@@ -19,7 +19,8 @@ export function sapHasPassword(cfg) {
 export async function sapMcpAuthToken(cfg, extra = {}) {
   if (!cfg?.host || !cfg?.username) return null;
   const base = { host: cfg.host, username: cfg.username, client: cfg.client ?? '100', ...extra };
-  if (cfg.password) return btoa(JSON.stringify({ ...base, password: cfg.password }));
+  // Always a ticket: the bridge refuses a raw password on /mcp, and the password never travels
+  // through Anthropic's servers. A password typed in a form but not saved yet cannot be used.
   if (!cfg.has_password) return null;
   const { data, error } = await supabase.rpc('issue_sap_mcp_ticket', {
     p_host: String(cfg.host), p_username: String(cfg.username), p_client: String(cfg.client ?? '100'),

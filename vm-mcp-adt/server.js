@@ -516,10 +516,15 @@ async function isValidAppToken(token) {
 let _warnedNoAppAuth = false;
 async function requireAppUser(req, res, next) {
   if (req.method === 'OPTIONS') return next();
-  if (process.env.BRIDGE_ALLOW_ANONYMOUS === '1') return next();
-  if (!APP_AUTH_PROJECTS.length) {
-    if (!_warnedNoAppAuth) { console.warn('[bridge] No Supabase credentials — cannot verify app users; action endpoints are OPEN'); _warnedNoAppAuth = true; }
+  // Explicit opt-in for a local test bridge only; never set it on a bridge reachable from the internet.
+  if (process.env.BRIDGE_ALLOW_ANONYMOUS === '1') {
+    if (!_warnedNoAppAuth) { console.warn('[bridge] BRIDGE_ALLOW_ANONYMOUS=1 — action endpoints are OPEN (test bridges only)'); _warnedNoAppAuth = true; }
     return next();
+  }
+  // Fail closed: without Supabase credentials no user can be verified, so nobody gets in.
+  if (!APP_AUTH_PROJECTS.length) {
+    if (!_warnedNoAppAuth) { console.error('[bridge] No Supabase credentials (SUPABASE_URL / SUPABASE_SERVICE_KEY) — action endpoints are CLOSED until they are set'); _warnedNoAppAuth = true; }
+    return res.status(503).json({ ok: false, error: 'Bridge not configured: it cannot verify platform users (missing Supabase credentials)' });
   }
   const user = await appUserFromToken(req.headers['x-app-token']);
   if (user) { req.appUser = user; return next(); }
@@ -725,15 +730,15 @@ app.get('/health', (_req, res) => {
 
 // MCP probe — reports runtime subprocess pool + session state
 // Handler runs only after full module init so clientPool and sessions are always defined
-app.get('/mcp-probe', (_req, res) => {
-  res.json({
-    ok: true,
-    activeSessions: sessions.size,
-    poolClients:    clientPool.size,
-    poolKeys:       [...clientPool.keys()],
-    rw: { path: ADT_SCRIPTS['abap-adt'],         exists: existsSync(ADT_SCRIPTS['abap-adt']) },
-    ro: { path: ADT_SCRIPTS['abap-adt-readonly'], exists: existsSync(ADT_SCRIPTS['abap-adt-readonly']) },
-  });
+// Public: counts only. The pool keys (SAP host, client and user of each open connection) and the
+// file paths are shown only to a logged-in platform user — they tell an attacker what to target.
+app.get('/mcp-probe', async (req, res) => {
+  const base = { ok: true, activeSessions: sessions.size, poolClients: clientPool.size,
+    rw: { exists: existsSync(ADT_SCRIPTS['abap-adt']) }, ro: { exists: existsSync(ADT_SCRIPTS['abap-adt-readonly']) } };
+  const user = APP_AUTH_PROJECTS.length ? await appUserFromToken(req.headers['x-app-token']).catch(() => null) : null;
+  if (!user) return res.json(base);
+  res.json({ ...base, poolKeys: [...clientPool.keys()],
+    rw: { ...base.rw, path: ADT_SCRIPTS['abap-adt'] }, ro: { ...base.ro, path: ADT_SCRIPTS['abap-adt-readonly'] } });
 });
 
 // Infrastructure status — mirrors /status on the custom MCP server
@@ -1761,6 +1766,16 @@ app.post('/sap-write-mcp', async (req, res) => {
 // Session store: sessionId → { server, transport }
 const sessions = new Map();
 
+// /mcp serves the AI (called from Anthropic's servers). The AI only reads SAP — analysis, checks,
+// verification, code generation — while writes go through /sap-write-mcp with a server-validated
+// ticket. So /mcp offers only read tools: an instruction injected into a document or SAP data can
+// never make the AI create, change, activate, lock, delete or release anything.
+// BRIDGE_MCP_ALLOW_WRITE_TOOLS=1 restores the full tool list (not recommended).
+const MCP_READ_TOOL = /^(search|get|read|find|list|where|usage|describe|show|info|object(Structure|Types)?$|ddic|table(Contents)?$|runQuery$|abapDocumentation$|class(Components|Includes)$|typeHierarchy$|mainPrograms$|syntaxCheck|codeCompletion|fragmentMappings$|feeds?$|dumps?$|inactiveObjects$|nodeContents$|transportInfo$|userTransports$|transportsByConfig$|transportConfigurations?$|systemUsers$|loadTypes$|annotationDefinitions$|healthcheck$|reentranceTicket$|login$|logout$|dropSession$)/i;
+function mcpToolAllowed(name) {
+  if (process.env.BRIDGE_MCP_ALLOW_WRITE_TOOLS === '1') return true;
+  return MCP_READ_TOOL.test(String(name ?? ''));
+}
 function buildServer(client) {
   const server = new Server(
     { name: 'abap-adt-bridge', version: '1.0.0' },
@@ -1768,10 +1783,15 @@ function buildServer(client) {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    return await client.listTools();
+    const list = await client.listTools();
+    return { ...list, tools: (list?.tools ?? []).filter(t => mcpToolAllowed(t.name)) };
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
+    if (!mcpToolAllowed(req.params.name)) {
+      console.warn(`[bridge] /mcp refused write tool: ${req.params.name}`);
+      return { isError: true, content: [{ type: 'text', text: `Tool "${req.params.name}" is not available: this connection is read-only.` }] };
+    }
     return await client.callTool({
       name: req.params.name,
       arguments: req.params.arguments ?? {},
@@ -1789,6 +1809,12 @@ app.post('/mcp', async (req, res) => {
     // password the app sends a 30-minute ticket, resolved here to the password of the user
     // who issued it (sap_mcp_ticket_password).
     let mcpConn = null;
+    // Only a platform ticket opens /mcp: a raw SAP user + password (no platform login behind it) is
+    // refused, so the public bridge can never be used as a way into a customer's SAP with stolen
+    // credentials. BRIDGE_MCP_ALLOW_PASSWORD=1 allows it (local test bridges only).
+    if (!creds?.mcp_ticket && process.env.BRIDGE_MCP_ALLOW_PASSWORD !== '1') {
+      return res.status(401).json({ jsonrpc: '2.0', error: { code: -32001, message: 'Platform ticket required — start the SAP check from the platform' }, id: null });
+    }
     if (creds?.username && creds.mcp_ticket) {
       const tArgs = { p_ticket: String(creds.mcp_ticket), p_host: String(creds.host ?? ''), p_username: String(creds.username), p_client: creds.client ? String(creds.client) : null };
       for (const [url, key] of APP_AUTH_PROJECTS) {
@@ -1802,7 +1828,11 @@ app.post('/mcp', async (req, res) => {
         }
         if (mcpConn) break;
       }
-      if (!creds.password && mcpConn?.password) creds.password = mcpConn.password;
+      if (!mcpConn?.password && process.env.BRIDGE_MCP_ALLOW_PASSWORD !== '1') {
+        return res.status(401).json({ jsonrpc: '2.0', error: { code: -32001, message: 'Platform ticket expired or not valid for this SAP system — run the step again' }, id: null });
+      }
+      // The password always comes from the ticket, never from the caller.
+      if (mcpConn?.password) creds.password = mcpConn.password;
     }
     if (mcpConn?.vpn) {
       // Continue this MCP request inside the environment's VPN.
