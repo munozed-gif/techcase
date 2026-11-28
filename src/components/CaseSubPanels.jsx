@@ -5499,8 +5499,10 @@ Respond with ONLY a valid JSON object, no markdown fences:
         if (refetchDocuments) await refetchDocuments();
       }
       const entry = { at: new Date().toISOString(), by: auth.user?.id ?? null, approvedAt: spec.approved_at ?? null, approvedSpec: key, version };
-      await saveAiNotesPatch({ reopenHistory: [...(n.reopenHistory ?? []), entry], approvedSpec: null, signoff: null });
-      await saveSpec({ status: 'draft', approved_by: null, approved_at: null, rejected_reason: null });
+      // The as-built of the previous version no longer applies: archived in the notes, cleared on the spec.
+      await saveAiNotesPatch({ reopenHistory: [...(n.reopenHistory ?? []), entry], approvedSpec: null, signoff: null,
+        ...(spec.asbuilt ? { asbuiltHistory: [...(n.asbuiltHistory ?? []), { ...spec.asbuilt, clearedAt: entry.at, clearedReason: 'spec reopened' }] } : {}) });
+      await saveSpec({ status: 'draft', approved_by: null, approved_at: null, rejected_reason: null, ...(spec.asbuilt ? { asbuilt: null } : {}) });
       logEvent('spec.reopened', { entityType: 'case', entityId: caseData.id, entityName: caseData.title, oldValue: { status: 'approved' }, newValue: { status: 'draft', version } });
       setApprovalStep('generated');
       await refetch();
@@ -5592,7 +5594,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
     return (
       <div className="space-y-4">
         <AsBuiltSpecPanel caseData={caseData} auth={auth} spec={spec} refetch={refetch}
-          addDocument={addDocument} refetchDocuments={refetchDocuments} canApprove={perms.can('approve_asbuilt_spec')}
+          addDocument={addDocument} refetchDocuments={refetchDocuments} documents={documents} canApprove={perms.can('approve_asbuilt_spec')}
           genModel={genModel} buildCaseDocHtml={buildCaseDocHtml} />
         {/* Status banner */}
         {spec.status === 'approved' && (
@@ -6106,7 +6108,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
     return (
       <div className="space-y-4">
         <AsBuiltSpecPanel caseData={caseData} auth={auth} spec={spec} refetch={refetch}
-          addDocument={addDocument} refetchDocuments={refetchDocuments} canApprove={perms.can('approve_asbuilt_spec')}
+          addDocument={addDocument} refetchDocuments={refetchDocuments} documents={documents} canApprove={perms.can('approve_asbuilt_spec')}
           genModel={genModel} buildCaseDocHtml={buildCaseDocHtml} />
         {/* Header + back */}
         <div className="flex items-center gap-2">

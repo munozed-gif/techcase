@@ -24,12 +24,16 @@ const ASBUILT_DOCS = [
 ];
 const cut = (s, n) => { const t = String(s ?? ''); return t.length > n ? t.slice(0, n) + '\n…[truncated]' : t; };
 
-export default function AsBuiltSpecPanel({ caseData, auth, spec, refetch, addDocument, refetchDocuments, canApprove, genModel, buildCaseDocHtml }) {
+export default function AsBuiltSpecPanel({ caseData, auth, spec, refetch, addDocument, refetchDocuments, documents = null, canApprove, genModel, buildCaseDocHtml }) {
   const { settings } = useSystemSettings();
   const { lang } = useT();
   const L = (en, es) => (lang === 'es' ? es : en);
   const docLabel = d => (lang === 'es' ? d.es : d.label);
   const ab = spec?.asbuilt ?? null;
+  // The documents of the last version were removed from the case (e.g. after reopening the spec): it
+  // cannot be approved; a new version has to be generated.
+  const docsMissing = !!(ab?.docs?.length && Array.isArray(documents)
+    && !ab.docs.some(d => documents.some(x => x.file_name === d.file_name)));
   let notesObj = {};
   try { notesObj = JSON.parse(spec?.notes ?? '{}') ?? {}; } catch { notesObj = {}; }
   const available = ASBUILT_DOCS.filter(d => String(notesObj[d.key] ?? '').trim().length > 50);
@@ -89,7 +93,7 @@ export default function AsBuiltSpecPanel({ caseData, auth, spec, refetch, addDoc
     try {
       setProgress(L('Collecting what was built and tested…', 'Reuniendo lo construido y probado…'));
       const ctx = await gatherContext();
-      const version = (ab?.version ?? 1) + 1;
+      const version = (ab?.version ?? 0) + 1;
       const safeName = (caseData.title ?? 'Spec').replace(/[^a-z0-9]/gi, '_');
       const dateStr = new Date().toISOString().slice(0, 10);
       const saved = [];
@@ -213,7 +217,10 @@ Instructions:
           </div>
         )}
 
-        {ab?.status === 'submitted' && canApprove && (
+        {docsMissing && (
+          <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2">{L('The documents of this version are no longer in the case. Generate a new version.', 'Los documentos de esta versión ya no están en el caso. Genera una nueva versión.')}</p>
+        )}
+        {ab?.status === 'submitted' && canApprove && !docsMissing && (
           <div className="flex flex-wrap items-center gap-2">
             <button onClick={handleApprove} disabled={busy}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-green-600 hover:bg-green-700 text-white rounded-lg disabled:opacity-40">
