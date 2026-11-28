@@ -1079,6 +1079,24 @@ function sapIsCreateOnly(objectType) {
   return objectType === 'domain' || objectType === 'data_element' || objectType === 'message_class';
 }
 
+// Current source with the reason when there is none: { source } | { notFound: true } | { error }.
+// Only an explicit 404 means "not in SAP"; a timeout or another error means "unknown".
+async function sapFetchSourceDetail(config, objectType, objectName) {
+  const path = sapObjectPath(objectType, objectName);
+  if (!path) return { error: 'no source path for this object type' };
+  try {
+    const res = await sapApiRequest(config, path, {
+      headers: { Accept: 'text/plain, application/vnd.sap.adt.abapsource+text, */*' },
+      signal: AbortSignal.timeout(60000),
+    });
+    if (res.status === 404) return { notFound: true };
+    if (!res.ok) return { error: `HTTP ${res.status}` };
+    return { source: await res.text() };
+  } catch (e) {
+    return { error: (e?.name === 'TimeoutError' ? 'timed out' : e?.message) || 'request failed' };
+  }
+}
+
 async function sapFetchSource(config, objectType, objectName) {
   const path = sapObjectPath(objectType, objectName);
   const res = await sapApiRequest(config, path, {
@@ -6689,11 +6707,17 @@ Output ONLY the ABAP source code, no explanations.`;
         // transport): revise its current version instead of overwriting it with a new one.
         let existingBlock = '';
         if (implPol.revise_existing !== 'off' && !ddicPrompt && !obj.previousCode && sapConfig?.host) {
-          let _cur = null;
-          try {
-            const _via = freshMcpUrl ? `${freshMcpUrl}/sap-proxy` : null;
-            _cur = await sapFetchSource(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, obj.type, obj.name);
-          } catch { _cur = null; }
+          const _via = freshMcpUrl ? `${freshMcpUrl}/sap-proxy` : null;
+          const _rd = await sapFetchSourceDetail(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, obj.type, obj.name);
+          const _cur = _rd.source ?? null;
+          // Never overwrite an object whose current version could not be read: it may exist (e.g. a
+          // previous consultant's class) and a version written from scratch would replace it.
+          if (_rd.error) {
+            updateObj(obj.id, { status: 'error', error: `Its current version in SAP could not be read (${_rd.error}), so it was not written — it may already exist and would be overwritten. Check the SAP connection and run again.` });
+            addLog(`${obj.name}: ✗ could not read its current version in SAP (${_rd.error}) — not written, to avoid overwriting an existing object.`, 'error');
+            if (stopOnError) { addLog('Stopped on error.', 'error'); break; }
+            continue;
+          }
           if (_cur && _cur.trim()) {
             const _max = implNum(implPol, 'existing_object_chars', 1000);
             if (_cur.length > _max) {
