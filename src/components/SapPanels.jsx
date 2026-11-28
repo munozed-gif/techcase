@@ -5807,14 +5807,29 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
   }
 
   const bpSaveSeq = useRef(0);
-  async function saveBlueprint(newObjects, newStopOnError) {
+  // Writes of this case's blueprint entry run one after another, in the order they were made:
+  // two quick updates (e.g. "generated" then "review") must never reach the database reversed.
+  const bpWriteChain = useRef(Promise.resolve());
+  // The entry as last written by this screen: every write starts from it, so saving the objects never
+  // drops the run history or the existing-objects check written just before (and vice versa).
+  const bpEntryRef = useRef(null);
+  const bpEntry = () => bpEntryRef.current ?? ((ssCtx.settings[bpKey] ?? {})[caseId] ?? {});
+  async function bpPut(value) { await ssCtx.setSettingEntry(bpKey, caseId, value); bpEntryRef.current = value; }
+  function bpWrite(task) {
+    const run = bpWriteChain.current.then(task, task);
+    bpWriteChain.current = run.catch(() => {});
+    return run;
+  }
+  function saveBlueprint(newObjects, newStopOnError) {
+    return bpWrite(() => saveBlueprintNow(newObjects, newStopOnError));
+  }
+  async function saveBlueprintNow(newObjects, newStopOnError) {
     const seq = ++bpSaveSeq.current;
-    const all = ssCtx.settings[bpKey] ?? settings[bpKey] ?? {};
-    const value = { ...(all[caseId] ?? {}), objects: newObjects, stopOnError: newStopOnError ?? stopOnError };
+    const value = { ...bpEntry(), objects: newObjects, stopOnError: newStopOnError ?? stopOnError };
     try {
       // A dropped connection ("Load failed" / "Failed to fetch") is retried; a refusal from the database is not.
       for (let attempt = 0; ; attempt++) {
-        try { await ssCtx.setSettingEntry(bpKey, caseId, value); break; }
+        try { await bpPut(value); break; }
         catch (err) {
           const network = /load failed|failed to fetch|networkerror|network request failed|fetch/i.test(String(err?.message ?? err));
           if (!network || attempt >= 3) throw err;
@@ -5851,8 +5866,7 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
         steps: o.sapSteps || null, appliedAt: o.appliedAt || null, hasCode: !!o.generatedCode,
         ...(runPromptsRef.current[o.id] ? { ai: runPromptsRef.current[o.id] } : {}),
       }));
-      const all = ssCtx.settings[bpKey] ?? {};
-      const cur = all[caseId] ?? {};
+      const cur = bpEntry();
       const runs = [...(cur.runs ?? []), {
         runId: crypto.randomUUID(), runNumber: (cur.runs?.length ?? 0) + 1,
         startedAt: meta.startedAt, finishedAt: new Date().toISOString(),
@@ -5863,7 +5877,7 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
         .map((r, i, arr) => i < arr.length - 10
           ? { ...r, objects: (r.objects ?? []).map(o => o.ai ? { ...o, ai: { ...o.ai, prompt: undefined, trimmed: true } } : o) }
           : r);
-      ssCtx.setSettingEntry(bpKey, caseId, { ...cur, objects: prev, stopOnError, runs }).catch(e => console.warn('[blueprint] save run failed', e?.message));
+      bpWrite(() => bpPut({ ...bpEntry(), objects: objectsRef.current, stopOnError, runs })).catch(e => console.warn('[blueprint] save run failed', e?.message));
       notifyRunComplete(runs[runs.length - 1]);
     }
   }
@@ -6218,8 +6232,7 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
   function saveExistingCheck(chk) {
     existingCheckRef.current = chk;
     setExistingCheck(chk);
-    const cur = (ssCtx.settings[bpKey] ?? {})[caseId] ?? {};
-    ssCtx.setSettingEntry(bpKey, caseId, { ...cur, objects: objectsRef.current, stopOnError, existingCheck: chk }).catch(e => console.warn('[blueprint] save existing check failed', e?.message));
+    bpWrite(() => bpPut({ ...bpEntry(), objects: objectsRef.current, stopOnError, existingCheck: chk })).catch(e => console.warn('[blueprint] save existing check failed', e?.message));
   }
   function pendingMatches(chk) {
     const objs = objectsRef.current.map(liveObj);
