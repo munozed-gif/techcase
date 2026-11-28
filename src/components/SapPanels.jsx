@@ -6114,9 +6114,11 @@ ${guide ? `Creation instructions given to the consultant:\n${guide}\n` : ''}
 HOW TO CHECK (use only the available tools, e.g. searchObject, objectStructure, ddicElement, runQuery, tableContents; at most 10 calls):
 - Custom fields (ZZ1_* / YY1_*): runQuery SELECT TABNAME, FIELDNAME, ROLLNAME, DATATYPE, LENG FROM DD03L WHERE FIELDNAME = '<field>' (the field may sit in an extension include or append of the table named in the description); compare table/node, type and length with the description. Package: TADIR (PGMID, OBJECT, OBJ_NAME, DEVCLASS) for the field's data element (ROLLNAME) and for the include / append that holds it.
 - Repository objects (classes, BAdI / enhancement implementations, data elements, function groups…): searchObject by name, then TADIR for DEVCLASS. For a BAdI implementation also confirm the BAdI it implements and its implementing class when the tools show them.
-- Packages: TDEVC WHERE DEVCLASS = '<package>' (parent package, software component).
+- Packages: TDEVC WHERE DEVCLASS = '<package>'. Field meanings: PARENTCL = super package, DLVUNIT = software component, PDEVCLASS = transport layer (NOT the parent package), KORRFLAG = X when recorded in transports. The software component and transport layer are correct when they match the super package's (read its TDEVC row too). For the transport, read E071 (OBJECT DEVC) and the request's text in E07T so the summary names the request and its description.
 - Customizing (layouts, settings): read the table that stores it when you know it; if the tools cannot read it, answer "unverifiable" — never guess.
 - When an expected package is given, the object (or the DDIC objects generated for it) must be in it; $TMP or another package is a mismatch. A name in the blueprint that only describes the object (e.g. TRANSPORT_PKG_<package>) refers to the real SAP object it names.
+- Labels such as V01 / C01 in the description are names of the customer's transport procedure, not request numbers: a real request number (e.g. DS4K900123) is not a mismatch. Values the description or the instructions leave "to confirm" are informative (ok null), never a mismatch.
+- The creation instructions may contain mistakes: when they contradict the SAP meaning of a field, the SAP meaning prevails.
 
 Answer ONLY with this JSON, no other text (texts in the language of the description):
 {"result":"ok"|"missing"|"mismatch"|"unverifiable","summary":"one sentence","checks":[{"check":"what was checked","ok":true|false|null,"evidence":"what SAP returned"}]}
