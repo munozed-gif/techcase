@@ -241,6 +241,13 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   sap_check_attempts:         2,          // attempts of the SAP connectivity check (/sap-info) in the infrastructure check
   sap_check_timeout_s:        35,         // timeout of each SAP connectivity check attempt
   mcp_test_timeout_s:         45,         // timeout of the MCP tool chain test (R+W + R/O) in the infrastructure check
+  // Manual objects (custom fields, customizing, BAdI implementations…): checked in SAP with read-only tools
+  manual_verify:              'on',       // 'on' | 'off' — "Verify in SAP" on manual objects; automatic objects wait for verified prerequisites
+  manual_verify_before_run:   'on',       // 'on' | 'off' — verify the pending manual prerequisites at the start of a run
+  manual_verify_on_fail:      'stop',     // 'stop' (nothing is written) | 'dependents' (block only the objects that need it) | 'warn'
+  manual_verify_unverifiable: 'continue', // 'continue' | 'fail' — when the read-only tools cannot read the object (e.g. some customizing)
+  manual_verify_model:        '',         // '' = implementation model
+  manual_verify_max_tokens:   4000,
 };
 
 function implPolicy(settings) {
@@ -253,6 +260,26 @@ function implNum(pol, key, min = 0) {
   if (v === '' || v == null || typeof v === 'boolean') return SAP_IMPL_POLICY_DEFAULTS[key];
   const n = Number(v);
   return Number.isFinite(n) && n >= min ? n : SAP_IMPL_POLICY_DEFAULTS[key];
+}
+
+// Manual-object verification in SAP (Settings → SAP MCP ADT Policy → Implementation → Manual objects).
+function manualVerifyPolicy(settings) {
+  const p = implPolicy(settings);
+  return {
+    on:           p.manual_verify !== 'off',
+    beforeRun:    p.manual_verify_before_run !== 'off',
+    onFail:       ['stop', 'dependents', 'warn'].includes(p.manual_verify_on_fail) ? p.manual_verify_on_fail : 'stop',
+    unverifiable: p.manual_verify_unverifiable === 'fail' ? 'fail' : 'continue',
+    model:        p.manual_verify_model || p.implementation_model || '',
+    maxTokens:    implNum(p, 'manual_verify_max_tokens', 512),
+  };
+}
+// Whether a manual object counts as in place for the objects that depend on it.
+function manualVerifyPasses(o, mv) {
+  if (!o) return false;
+  if (o.status === 'done' || o.status === 'skipped') return true;
+  if (mv.onFail === 'warn') return true;
+  return o.sapVerify?.result === 'unverifiable' && mv.unverifiable === 'continue';
 }
 
 // ABAP Cloud (BTP) preset — overrides classic ADT paths for CDS-based DDIC types.
@@ -6010,6 +6037,86 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
     }
   }
 
+  // ── Manual objects: verify in SAP with read-only tools ──
+  // (Settings → SAP MCP ADT Policy → Implementation → Manual objects — verification in SAP)
+  const [verifyingIds, setVerifyingIds] = useState(() => new Set());
+  async function sapVerifyMcpUrl() {
+    const isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConfig?.mcp_type);
+    if (!isAdt) return (await resolveVmUrl(sapConfig?.mcp_server_url?.trim() || ssCtx.settings['sap_mcp_server_url'] || '')) || sapConfig?.mcp_server_url?.trim() || ssCtx.settings['sap_mcp_server_url'] || '';
+    let url = sapConfig?.adt_mcp_url?.trim() || '';
+    try {
+      const { data } = await supabase.from('system_settings').select('value').eq('key', 'adt_bridge_tunnel_url').maybeSingle();
+      if (data?.value) url = String(data.value).trim();
+    } catch { /* best-effort */ }
+    return url;
+  }
+  async function verifyManualInSap(obj, { mcpUrl } = {}) {
+    const mv = manualVerifyPolicy(settings);
+    const finish = (r) => {
+      const sapVerify = { ...r, at: new Date().toISOString(), env: sapConfig?.name ?? null, by: auth?.profile?.full_name ?? null };
+      const passes = r.result === 'ok' || (r.result === 'unverifiable' && mv.unverifiable === 'continue');
+      if (r.result === 'ok') {
+        updateObj(obj.id, { status: 'done', manualDone: true, sapVerify, appliedAt: sapVerify.at, appliedNote: `Verified in SAP${sapVerify.env ? ` (${sapVerify.env})` : ''}: ${r.summary}`, error: null });
+        addLog(`${obj.name}: ✓ verified in SAP — ${r.summary}`, 'done');
+      } else if (r.result === 'unverifiable') {
+        updateObj(obj.id, { sapVerify, error: mv.unverifiable === 'fail' ? `Could not be verified in SAP: ${r.summary}` : null });
+        addLog(`${obj.name}: ⚠ could not be verified in SAP — ${r.summary}${passes ? ' (continuing, per the verification settings)' : ''}`, 'warn');
+      } else {
+        updateObj(obj.id, { status: obj.status === 'done' ? 'manual' : (obj.status ?? 'planned'), manualDone: false, sapVerify, error: `Not in place in SAP (${r.result}): ${r.summary}` });
+        addLog(`${obj.name}: ✗ not in place in SAP (${r.result}) — ${r.summary}`, 'error');
+      }
+      return { ...sapVerify, passes };
+    };
+    if (!sapConfig?.host) return finish({ result: 'unverifiable', summary: 'No SAP environment is selected for the implementation.', checks: [] });
+    setVerifyingIds(p => new Set(p).add(obj.id));
+    addLog(`${obj.name}: checking in SAP (read-only)…`, 'info');
+    try {
+      const url = String(mcpUrl || await sapVerifyMcpUrl() || '').replace(/\/mcp\/?$/, '').replace(/\/$/, '');
+      const isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConfig?.mcp_type);
+      const cfg = { ...sapConfig, ...(isAdt ? { adt_mcp_url: url } : {}), proxyUrl: sapConfig.proxyUrl || sapConfig._vpnProxyUrl || '' };
+      const mcp = url ? await buildSapMcpConfig(cfg, url) : undefined;
+      if (!mcp?.length) return finish({ result: 'unverifiable', summary: 'No SAP MCP connection is available for this environment.', checks: [] });
+      const full = objectsRef.current.find(o => o.id === obj.id) ?? obj;
+      const guide = String(configOps?.manualSpecs?.[obj.id]?.spec ?? '').slice(0, 4000);
+      const prompt = `Verify, with READ-ONLY SAP tools, that a manually created SAP object is in place in this system. Never create, change or delete anything.
+
+OBJECT
+Name: ${full.name}
+Blueprint type: ${BP_TYPES[full.type]?.label ?? full.type}
+Description: ${full.description ?? ''}
+Expected package: ${packageReq || '(none set in the pipeline)'}
+${guide ? `Creation instructions given to the consultant:\n${guide}\n` : ''}
+HOW TO CHECK (use only the available tools, e.g. searchObject, objectStructure, ddicElement, runQuery, tableContents; at most 10 calls):
+- Custom fields (ZZ1_* / YY1_*): runQuery SELECT TABNAME, FIELDNAME, ROLLNAME, DATATYPE, LENG FROM DD03L WHERE FIELDNAME = '<field>' (the field may sit in an extension include or append of the table named in the description); compare table/node, type and length with the description. Package: TADIR (PGMID, OBJECT, OBJ_NAME, DEVCLASS) for the field's data element (ROLLNAME) and for the include / append that holds it.
+- Repository objects (classes, BAdI / enhancement implementations, data elements, function groups…): searchObject by name, then TADIR for DEVCLASS. For a BAdI implementation also confirm the BAdI it implements and its implementing class when the tools show them.
+- Packages: TDEVC WHERE DEVCLASS = '<package>' (parent package, software component).
+- Customizing (layouts, settings): read the table that stores it when you know it; if the tools cannot read it, answer "unverifiable" — never guess.
+- When an expected package is given, the object (or the DDIC objects generated for it) must be in it; $TMP or another package is a mismatch. A name in the blueprint that only describes the object (e.g. TRANSPORT_PKG_<package>) refers to the real SAP object it names.
+
+Answer ONLY with this JSON, no other text (texts in the language of the description):
+{"result":"ok"|"missing"|"mismatch"|"unverifiable","summary":"one sentence","checks":[{"check":"what was checked","ok":true|false|null,"evidence":"what SAP returned"}]}
+ok = every check passed; missing = not found; mismatch = found but table / type / length / package differ; unverifiable = the tools cannot read it.`;
+      const resp = await callClaude({
+        feature: 'sap_implementation', model: mv.model || genModel,
+        system: 'You are an SAP technical consultant who verifies objects in a live SAP system with read-only tools. Answer only with JSON.',
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+        max_tokens: mv.maxTokens, mcp_servers: mcp,
+      });
+      const text = typeof resp === 'string' ? resp : (resp?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+      const m = text.match(/\{[\s\S]*"result"[\s\S]*\}/);
+      let out = null;
+      try { out = m ? JSON.parse(m[0]) : null; } catch { out = null; }
+      if (!out || !['ok', 'missing', 'mismatch', 'unverifiable'].includes(out.result)) {
+        return finish({ result: 'unverifiable', summary: `The verification answer could not be read: ${text.slice(0, 160)}`, checks: [] });
+      }
+      return finish({ result: out.result, summary: String(out.summary ?? '').slice(0, 400), checks: (Array.isArray(out.checks) ? out.checks : []).slice(0, 12).map(c => ({ check: String(c.check ?? '').slice(0, 200), ok: c.ok === true ? true : c.ok === false ? false : null, evidence: String(c.evidence ?? '').slice(0, 400) })) });
+    } catch (e) {
+      return finish({ result: 'unverifiable', summary: `SAP could not be read: ${(e?.message ?? String(e)).slice(0, 160)}`, checks: [] });
+    } finally {
+      setVerifyingIds(p => { const n = new Set(p); n.delete(obj.id); return n; });
+    }
+  }
+
   async function handleRun(subset) {
     if (running) { stopRef.current = true; return; }
     if (!canDevelop) { addLog('✗ Your role is not allowed to run the SAP implementation (Settings → Roles & Perms).', 'error'); return; }
@@ -6111,6 +6218,46 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
       addLog('⚠ No SAP package configured — objects will be created in $TMP (local, not transportable). Enter a package in the settings above to assign them to a transport.', 'warn');
     }
 
+    // ── Manual prerequisites: verify them in SAP before writing the automatic objects ──
+    const mv = manualVerifyPolicy(settings);
+    const modeOf = o => o.aiCapable === false ? 'manual' : (pipelineObjTypes[o.type] ?? (o.aiCapable ? 'ai-generate' : 'manual'));
+    if (mv.on && mv.beforeRun && sapConfig?.host) {
+      const all = objectsRef.current.map(liveObj);
+      const byId = Object.fromEntries(all.map(o => [o.id, o]));
+      // A manual object that itself waits for an automatic object still to be written (e.g. the BAdI
+      // implementation that needs the generated class) cannot exist yet: it is verified after the run.
+      const waitsForAuto = (o, seen = new Set()) => (o.dependsOn ?? []).some(d => {
+        if (seen.has(d)) return false; seen.add(d);
+        const x = byId[d];
+        if (!x || x.status === 'skipped') return false;
+        return (modeOf(x) !== 'manual' && x.status !== 'done') || waitsForAuto(x, seen);
+      });
+      const autoToRun = sorted.filter(o => modeOf(o) !== 'manual' && !['done', 'skipped'].includes(o.status));
+      const toVerify = all.filter(o => modeOf(o) === 'manual' && o.status !== 'skipped' && o.sapVerify?.result !== 'ok' && !waitsForAuto(o));
+      if (autoToRun.length && toVerify.length) {
+        addLog(`Verifying in SAP ${toVerify.length} manual object(s) the automatic ones need: ${toVerify.map(o => o.name).join(', ')}.`, 'info');
+        const failed = [];
+        for (const m of toVerify) {
+          if (stopRef.current) break;
+          const r = await verifyManualInSap(m, { mcpUrl: freshMcpUrl });
+          if (!r.passes) failed.push(m);
+        }
+        if (stopRef.current) { addLog('Stopped by user.', 'skipped'); return stopRun('Stopped by user'); }
+        if (failed.length) {
+          const names = failed.map(o => o.name).join(', ');
+          if (mv.onFail === 'stop') {
+            addLog(`✗ Manual objects not in place in SAP: ${names}. Create them (see each object's instructions), then run again — nothing was written.`, 'error');
+            return stopRun('Manual objects not verified in SAP');
+          }
+          addLog(mv.onFail === 'dependents'
+            ? `⚠ Manual objects not in place in SAP: ${names}. The automatic objects that depend on them will be blocked; the rest continue.`
+            : `⚠ Manual objects not in place in SAP: ${names}. Continuing (warning only).`, 'warn');
+        } else {
+          addLog('✓ Manual prerequisites in place in SAP — continuing with the automatic implementation.', 'done');
+        }
+      }
+    }
+
     for (const obj of sorted) {
       if (stopRef.current) { addLog('Stopped by user.', 'skipped'); break; }
       if (obj.status === 'done') { addLog(`${obj.name}: already done, skipping.`, 'skipped'); continue; }
@@ -6121,11 +6268,19 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
       // Check deps
       const depsDone = (obj.dependsOn ?? []).every(depId => {
         const dep = liveObj(objectsRef.current.find(o => o.id === depId) ?? objects.find(o => o.id === depId));
-        return dep && (dep.status === 'done' || dep.status === 'manual' || dep.status === 'skipped');
+        if (!dep) return false;
+        // With manual-object verification on, a manual dependency counts only once it is verified in SAP
+        // (or marked done); otherwise the old rule: a manual object never blocks.
+        if (mv.on && modeOf(dep) === 'manual') return manualVerifyPasses(dep, mv);
+        return dep.status === 'done' || dep.status === 'manual' || dep.status === 'skipped';
       });
       if (!depsDone) {
-        updateObj(obj.id, { status: 'blocked' });
-        addLog(`${obj.name}: blocked (dependencies not done).`, 'blocked');
+        const pendingManual = mv.on ? (obj.dependsOn ?? []).map(depId => liveObj(objectsRef.current.find(o => o.id === depId)))
+          .filter(d => d && modeOf(d) === 'manual' && !manualVerifyPasses(d, mv)).map(d => d.name) : [];
+        updateObj(obj.id, { status: 'blocked', ...(pendingManual.length ? { error: `Waiting for manual object(s) not verified in SAP: ${pendingManual.join(', ')}.` } : {}) });
+        addLog(pendingManual.length
+          ? `${obj.name}: blocked — manual object(s) not verified in SAP: ${pendingManual.join(', ')} (use "Verify in SAP").`
+          : `${obj.name}: blocked (dependencies not done).`, 'blocked');
         continue;
       }
 
@@ -6901,6 +7056,26 @@ Output ONLY the ABAP source code, no explanations.`;
                       <AlertTriangle size={11} />{selectedObj.error}
                     </p>
                   )}
+                  {selectedObj.sapVerify && (
+                    <div className={`mt-2 rounded-lg border px-2.5 py-2 text-xs ${selectedObj.sapVerify.result === 'ok' ? 'border-green-200 bg-green-50 text-green-800 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300' : selectedObj.sapVerify.result === 'unverifiable' ? 'border-amber-200 bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300' : 'border-red-200 bg-red-50 text-red-800 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300'}`}>
+                      <p className="font-semibold flex items-center gap-1">
+                        {selectedObj.sapVerify.result === 'ok' ? <CheckCircle2 size={11} /> : <AlertTriangle size={11} />}
+                        SAP verification: {{ ok: 'in place', missing: 'not found', mismatch: 'found with differences', unverifiable: 'could not be read' }[selectedObj.sapVerify.result] ?? selectedObj.sapVerify.result}
+                        <span className="font-normal opacity-70">· {new Date(selectedObj.sapVerify.at).toLocaleString()}{selectedObj.sapVerify.env ? ` · ${selectedObj.sapVerify.env}` : ''}</span>
+                      </p>
+                      {selectedObj.sapVerify.summary && <p className="mt-0.5">{selectedObj.sapVerify.summary}</p>}
+                      {(selectedObj.sapVerify.checks ?? []).length > 0 && (
+                        <ul className="mt-1 space-y-0.5">
+                          {selectedObj.sapVerify.checks.map((c, i) => (
+                            <li key={i} className="flex gap-1.5">
+                              <span className={`mt-0.5 flex-shrink-0 ${c.ok === true ? 'text-green-600' : c.ok === false ? 'text-red-600' : 'text-gray-400'}`}>{c.ok === true ? <Check size={11} /> : c.ok === false ? <X size={11} /> : <span className="inline-block w-[11px] text-center">-</span>}</span>
+                              <span><span className="font-medium">{c.check}</span>{c.evidence ? <span className="opacity-80"> — <span className="font-mono">{c.evidence}</span></span> : null}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                   {selectedObj.status === 'applying' && selectedObj.stage && (
                     <p className="text-xs text-amber-600 mt-1">Applying — {selectedObj.stage === 'creating' ? 'creating in SAP' : 'updating in SAP'}…</p>
                   )}
@@ -6951,6 +7126,13 @@ Output ONLY the ABAP source code, no explanations.`;
                     <button onClick={() => updateObj(selectedObj.id, { status: 'planned', error: null })}
                       className="px-2.5 py-1 text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors">Retry</button>
                   )}
+                  {canDevelop && manualVerifyPolicy(settings).on && selectedObj.status !== 'skipped' && !running && (selectedObj.status === 'manual' || !(selectedObj.aiCapable ?? BP_TYPES[selectedObj.type]?.ai ?? true)) && (
+                    <button onClick={() => verifyManualInSap(selectedObj)} disabled={verifyingIds.has(selectedObj.id)}
+                      title="Read SAP with read-only tools and confirm this manual object exists with the expected type, length and package"
+                      className="px-2.5 py-1 text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors disabled:opacity-60 flex items-center gap-1">
+                      {verifyingIds.has(selectedObj.id) ? <><Loader2 size={11} className="animate-spin" /> Verifying in SAP…</> : (selectedObj.sapVerify ? 'Verify in SAP again' : 'Verify in SAP')}
+                    </button>
+                  )}
                   {canDevelop && !['done', 'applying', 'generating'].includes(selectedObj.status) && (selectedObj.status === 'manual' || !(selectedObj.aiCapable ?? BP_TYPES[selectedObj.type]?.ai ?? true)) && (
                     <button onClick={() => updateObj(selectedObj.id, { status: 'done', manualDone: true, appliedAt: new Date().toISOString(), appliedNote: `Marked done manually by ${auth?.profile?.full_name ?? 'a user'}.`, error: null })}
                       title="This object is configured manually in SAP — mark it done once it is in place"
@@ -6966,7 +7148,7 @@ Output ONLY the ABAP source code, no explanations.`;
                       className="px-2.5 py-1 text-xs font-medium bg-gray-50 text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-100 transition-colors">Include again</button>
                   )}
                   {selectedObj.status === 'done' && canDevelop && (
-                    <button onClick={() => updateObj(selectedObj.id, { status: 'planned', appliedAt: null, error: null, appliedTransport: null, appliedPackage: null, appliedActivateError: null, appliedNote: null })}
+                    <button onClick={() => updateObj(selectedObj.id, { status: 'planned', appliedAt: null, error: null, appliedTransport: null, appliedPackage: null, appliedActivateError: null, appliedNote: null, manualDone: false, sapVerify: null })}
                       className="px-2.5 py-1 text-xs font-medium bg-gray-50 text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-100 transition-colors">Reset</button>
                   )}
                   {autoImplEnabled && selectedObj.generatedCode && selectedObj.status !== 'done' && selectedObj.status !== 'applying' && (
@@ -9461,6 +9643,19 @@ function SapMcpPolicyPanel({ auth }) {
       { key: 'sap_check_attempts',  kind: 'number', min: 1, max: 10, label: 'SAP check attempts', desc: 'Attempts of the SAP connectivity check in the infrastructure check.' },
       { key: 'sap_check_timeout_s', kind: 'number', min: 1, label: 'SAP check timeout (s)', desc: 'Timeout of each SAP connectivity check attempt.' },
       { key: 'mcp_test_timeout_s',  kind: 'number', min: 1, label: 'MCP tool test timeout (s)', desc: 'Timeout of the MCP tool chain test (R+W and R/O servers) in the infrastructure check.' },
+    ]},
+    { title: 'Manual objects — verification in SAP', fields: [
+      { key: 'manual_verify', kind: 'select', label: 'Verify manual objects in SAP', desc: 'Adds "Verify in SAP" to manual objects (custom fields, customizing, BAdI implementations, packages): the AI reads SAP with read-only tools and confirms the object exists with the expected type, length and package. Automatic objects then wait until the manual objects they depend on are verified. Off = "Mark done (manual)" only, as before.',
+        opts: [['on', 'On'], ['off', 'Off']] },
+      { key: 'manual_verify_before_run', kind: 'select', label: 'Verify before the run', desc: 'At the start of a run, verify the manual objects the automatic ones need (the ones that do not wait for an automatic object themselves) that were not verified yet.',
+        opts: [['on', 'On'], ['off', 'Off']] },
+      { key: 'manual_verify_on_fail', kind: 'select', label: 'When a manual object is not in place', desc: 'Stop the run = nothing is written until it is created. Block dependents = only the automatic objects that depend on it wait. Warn = continue anyway.',
+        opts: [['stop', 'Stop the run'], ['dependents', 'Block dependents'], ['warn', 'Warn only']] },
+      { key: 'manual_verify_unverifiable', kind: 'select', label: 'When SAP cannot be read', desc: 'For objects the read-only tools cannot read (some customizing, or the SAP connection is down).',
+        opts: [['continue', 'Continue (log a warning)'], ['fail', 'Treat as not in place']] },
+      { key: 'manual_verify_model', kind: 'select', label: 'Verification model', desc: 'Model that reads SAP to verify manual objects.',
+        opts: [['', 'Same as the implementation model'], ['claude-haiku-4-5-20251001', 'Claude Haiku 4.5'], ['claude-haiku-5-5', 'Claude Haiku 5.5'], ['claude-sonnet-4-6', 'Claude Sonnet 4.6'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5']] },
+      { key: 'manual_verify_max_tokens', kind: 'number', min: 512, label: 'Verification max tokens', desc: 'Maximum output tokens of one manual-object verification.' },
     ]},
   ];
 
