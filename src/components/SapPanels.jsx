@@ -6147,7 +6147,8 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
 
   // ── Review before writing ──
   const [reviewNoteDraft, setReviewNoteDraft] = useState('');
-  const [descOpenId, setDescOpenId] = useState(null);   // object whose full description is unfolded
+  const [descOpenId, setDescOpenId] = useState(null);
+  const [codeOpenId, setCodeOpenId] = useState(null);    // object whose generated code card is unfolded   // object whose full description is unfolded
   const [reviewShowAll, setReviewShowAll] = useState(false);
   const [reviewFolded, setReviewFolded] = useState(false);   // diff of the review card folded (the actions stay visible)
   function reviewPanel(o) {
@@ -7570,18 +7571,16 @@ Output ONLY the ABAP source code, no explanations.`;
                   <p className="font-mono font-bold text-gray-900">{selectedObj.name}</p>
                   <p className="flex items-center gap-1 text-xs text-gray-500 mt-0.5">{BP_TYPES[selectedObj.type]?.label ?? selectedObj.type} · {selectedObj.phase} · {selectedObj.aiCapable ? <><Sparkles size={10} /> AI-capable</> : <><Settings size={10} /> Manual</>}</p>
                   {selectedObj.description && (() => {
-                    // The description carries the spec / compiled-context detail: folded to two lines by default.
-                    const long = selectedObj.description.length > 220;
+                    // Card: the description carries the spec / compiled-context detail. Folded: two-line preview.
                     const open = descOpenId === selectedObj.id;
                     return (
-                      <div className="mt-1">
-                        <p className={`text-sm text-gray-600 dark:text-white/60 whitespace-pre-line ${long && !open ? 'line-clamp-2' : ''}`}>{selectedObj.description}</p>
-                        {long && (
-                          <button type="button" onClick={() => setDescOpenId(open ? null : selectedObj.id)}
-                            className="mt-0.5 text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1">
-                            {open ? <><ChevronDown size={12} className="rotate-180" /> {L('Show less', 'Ver menos')}</> : <><ChevronDown size={12} /> {L('Show the full description (spec and compiled context)', 'Ver la descripción completa (spec y contexto compilado)')}</>}
-                          </button>
-                        )}
+                      <div className="mt-2 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 overflow-hidden">
+                        <button type="button" onClick={() => setDescOpenId(open ? null : selectedObj.id)}
+                          className="w-full px-3 py-2 flex items-center gap-1.5 text-left text-xs font-semibold text-gray-700 dark:text-white/75 hover:bg-gray-50 dark:hover:bg-white/5">
+                          <ChevronDown size={13} className={`transition-transform ${open ? '' : '-rotate-90'}`} />
+                          <FileText size={12} /> {L('Description (spec and compiled context)', 'Descripción (spec y contexto compilado)')}
+                        </button>
+                        <p className={`px-3 pb-2.5 text-sm text-gray-600 dark:text-white/60 whitespace-pre-line ${open ? '' : 'line-clamp-2'}`}>{selectedObj.description}</p>
                       </div>
                     );
                   })()}
@@ -7737,14 +7736,19 @@ Output ONLY the ABAP source code, no explanations.`;
               </div>
 
               {selectedObj.generatedCode && selectedObj.status !== 'review' && (
-                <details className="mt-3 pt-3 border-t border-gray-200 dark:border-white/10">
-                  <summary className="text-xs font-semibold text-gray-500 dark:text-white/40 uppercase tracking-wide cursor-pointer select-none mb-1">
-                    {L('Auto-generated ABAP Code', 'Código ABAP generado')}
-                  </summary>
-                  <pre className="bg-gray-100 dark:bg-black/40 text-green-700 dark:text-green-300 text-xs rounded-xl p-3 overflow-x-auto max-h-56 leading-relaxed mt-2">
-                    {selectedObj.generatedCode}
-                  </pre>
-                </details>
+                <div className="mt-3 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 overflow-hidden">
+                  <button type="button" onClick={() => setCodeOpenId(codeOpenId === selectedObj.id ? null : selectedObj.id)}
+                    className="w-full px-3 py-2 flex items-center gap-1.5 text-left text-xs font-semibold text-gray-700 dark:text-white/75 hover:bg-gray-50 dark:hover:bg-white/5">
+                    <ChevronDown size={13} className={`transition-transform ${codeOpenId === selectedObj.id ? '' : '-rotate-90'}`} />
+                    <Code2 size={12} /> {L('Generated ABAP code', 'Código ABAP generado')}
+                    <span className="font-normal text-gray-400">· {String(selectedObj.generatedCode).split('\n').length} {L('lines', 'líneas')}</span>
+                  </button>
+                  {codeOpenId === selectedObj.id && (
+                    <pre className="bg-gray-50 dark:bg-black/40 text-green-700 dark:text-green-300 text-xs p-3 overflow-auto max-h-[32rem] leading-relaxed border-t border-gray-100 dark:border-white/10">
+                      {selectedObj.generatedCode}
+                    </pre>
+                  )}
+                </div>
               )}
 
               {/* Non-config object tools — Creation Guide + ADT Code (manual only) or pending note (AI-capable) */}
