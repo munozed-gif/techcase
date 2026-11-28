@@ -7518,8 +7518,12 @@ Output ONLY the ABAP source code, no explanations.`;
                                     <p className="text-[10px] text-gray-500 mt-1 line-clamp-2 leading-snug">{obj.description}</p>
                                   )}
                                   {obj.error && (
-                                    <p className="text-[9px] text-red-600 mt-1 flex items-center gap-0.5 line-clamp-1">
-                                      <AlertTriangle size={8} />{obj.error}
+                                    // Only a short status on the card; the full message is in the object's detail (click).
+                                    <p className="text-[10px] text-red-600 mt-1 flex items-center gap-1" title={obj.error}>
+                                      <AlertTriangle size={9} />
+                                      {obj.sapVerify && obj.sapVerify.result !== 'ok'
+                                        ? L('Not in place in SAP — see details', 'No está listo en SAP — ver detalle')
+                                        : L('Error — see details', 'Error — ver detalle')}
                                     </p>
                                   )}
                                 </div>
