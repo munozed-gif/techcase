@@ -5526,6 +5526,9 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
   const { settings } = ssCtx;
   const caseId = caseData.id;
   const bpKey = 'sap_blueprint';
+  // Interface language (English / Spanish) for the texts of this panel.
+  const { lang: uiLang } = useT();
+  const L = (en, es) => (uiLang === 'es' ? es : en);
 
   const saved = (settings[bpKey] ?? {})[caseId] ?? {};
   const [objects, setObjects] = useState(saved.objects ?? []);
@@ -6160,7 +6163,7 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
         let e = k; while (e < diff.length && diff[e].t === ' ') e++;
         const run = diff.slice(k, e);
         if (reviewShowAll || run.length <= 6) rows.push(...run);
-        else { rows.push(...run.slice(0, k === 0 ? 0 : 3)); rows.push({ t: '…', l: `${run.length - (k === 0 ? 0 : 3) - (e === diff.length ? 0 : 3)} unchanged lines` }); rows.push(...run.slice(e === diff.length ? run.length : run.length - 3)); }
+        else { rows.push(...run.slice(0, k === 0 ? 0 : 3)); rows.push({ t: '…', l: L(`${run.length - (k === 0 ? 0 : 3) - (e === diff.length ? 0 : 3)} unchanged lines`, `${run.length - (k === 0 ? 0 : 3) - (e === diff.length ? 0 : 3)} líneas sin cambios`) }); rows.push(...run.slice(e === diff.length ? run.length : run.length - 3)); }
         k = e;
       }
     }
@@ -6181,11 +6184,11 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
         <div className="px-3 py-2 bg-violet-50 dark:bg-violet-900/30 border-b border-violet-200 dark:border-violet-800 flex items-center justify-between gap-2 flex-wrap">
           <button type="button" onClick={() => setReviewFolded(v => !v)} className="text-xs font-semibold text-violet-800 dark:text-violet-200 flex items-center gap-1.5 text-left">
             <ChevronDown size={13} className={`transition-transform ${reviewFolded ? '-rotate-90' : ''}`} />
-            <Eye size={12} /> Review before writing — nothing has been written to SAP yet
-            {diff && <span className="font-normal">· <span className="text-green-700 dark:text-green-400">+{added}</span> <span className="text-red-600 dark:text-red-400">-{removed}</span> lines vs. the version in SAP</span>}
-            {isNew && <span className="font-normal">· new object (not in SAP yet)</span>}
+            <Eye size={12} /> {L('Review before writing — nothing has been written to SAP yet', 'Revisar antes de escribir — todavía no se escribió nada en SAP')}
+            {diff && <span className="font-normal">· <span className="text-green-700 dark:text-green-400">+{added}</span> <span className="text-red-600 dark:text-red-400">-{removed}</span> {L('lines vs. the version in SAP', 'líneas frente a la versión en SAP')}</span>}
+            {isNew && <span className="font-normal">· {L('new object (not in SAP yet)', 'objeto nuevo (aún no está en SAP)')}</span>}
           </button>
-          {diff && !reviewFolded && <button type="button" onClick={() => setReviewShowAll(v => !v)} className="text-[11px] text-violet-700 dark:text-violet-300 underline">{reviewShowAll ? 'Fold unchanged lines' : 'Show the whole source'}</button>}
+          {diff && !reviewFolded && <button type="button" onClick={() => setReviewShowAll(v => !v)} className="text-[11px] text-violet-700 dark:text-violet-300 underline">{reviewShowAll ? L('Fold unchanged lines', 'Plegar líneas sin cambios') : L('Show the whole source', 'Ver el código completo')}</button>}
         </div>
         <div className={`max-h-[32rem] overflow-auto text-[11px] font-mono leading-relaxed ${reviewFolded ? 'hidden' : ''}`}>
           {diff ? rows.map((r, i) => (
@@ -6193,30 +6196,30 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
               <span className="select-none inline-block w-4 opacity-60">{r.t === '…' ? '' : r.t}</span>{r.l}
             </div>
           )) : (
-            <pre className="px-3 py-2 whitespace-pre text-gray-800 dark:text-white/80">{o.generatedCode}{!isNew && '\n\n(The sources are too large to compare here: the full proposal is shown.)'}</pre>
+            <pre className="px-3 py-2 whitespace-pre text-gray-800 dark:text-white/80">{o.generatedCode}{!isNew && L('\n\n(The sources are too large to compare here: the full proposal is shown.)', '\n\n(El código es demasiado grande para compararlo aquí: se muestra la propuesta completa.)')}</pre>
           )}
         </div>
         {canDevelop && (
           <div className="px-3 py-2 border-t border-violet-200 dark:border-violet-800 space-y-2">
             <div className="flex items-center gap-2 flex-wrap">
               <button type="button" onClick={() => handleApplyOne(o)} disabled={!autoImplEnabled}
-                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 hover:bg-amber-600 text-white disabled:opacity-50">Write to SAP</button>
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 hover:bg-amber-600 text-white disabled:opacity-50">{L('Write to SAP', 'Escribir en SAP')}</button>
               <button type="button" onClick={() => updateObj(o.id, { status: 'planned', generatedCode: null, reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, error: null })}
-                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/15 text-gray-600 dark:text-white/60 hover:bg-gray-50 dark:hover:bg-white/5">Discard</button>
-              <span className="text-[11px] text-gray-500 dark:text-white/40">Write to SAP asks for confirmation and uses the case's package and transport.</span>
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/15 text-gray-600 dark:text-white/60 hover:bg-gray-50 dark:hover:bg-white/5">{L('Discard', 'Descartar')}</button>
+              <span className="text-[11px] text-gray-500 dark:text-white/40">{L("Write to SAP asks for confirmation and uses the case's package and transport.", 'Escribir en SAP pide confirmación y usa el paquete y la orden de transporte del caso.')}</span>
             </div>
             {o.reviewNotesAll && (
               <details className="text-[11px] text-gray-600 dark:text-white/50">
-                <summary className="cursor-pointer">Notes so far ({o.reviewRounds ?? 1} round{(o.reviewRounds ?? 1) > 1 ? 's' : ''}) — all of them are applied again on the next round</summary>
+                <summary className="cursor-pointer">{L(`Notes so far (${o.reviewRounds ?? 1} round${(o.reviewRounds ?? 1) > 1 ? 's' : ''}) — all of them are applied again on the next round`, `Notas hasta ahora (${o.reviewRounds ?? 1} ronda${(o.reviewRounds ?? 1) > 1 ? 's' : ''}) — se vuelven a aplicar todas en la próxima ronda`)}</summary>
                 <pre className="mt-1 whitespace-pre-wrap font-sans">{o.reviewNotesAll}</pre>
               </details>
             )}
             <div className="flex items-start gap-2">
               <textarea value={reviewNoteDraft} onChange={e => setReviewNoteDraft(e.target.value)} rows={2}
-                placeholder="What should change? e.g. keep the existing cache method; do not remove the commented code yet"
+                placeholder={L('What should change? e.g. keep the existing cache method; do not remove the commented code yet', '¿Qué debe cambiar? p. ej. mantener el método de caché existente; no borrar aún el código comentado')}
                 className="flex-1 text-xs border border-gray-200 dark:border-white/15 rounded-lg px-2 py-1.5 bg-white dark:bg-gray-800 dark:text-white" />
               <button type="button" onClick={regenerate} disabled={!reviewNoteDraft.trim() || running}
-                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50 whitespace-nowrap">Regenerate with notes</button>
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50 whitespace-nowrap">{L('Regenerate with notes', 'Regenerar con notas')}</button>
             </div>
           </div>
         )}
@@ -6364,45 +6367,45 @@ Answer ONLY with this JSON (texts in the language of the descriptions):
       <div className="rounded-xl border border-gray-200 dark:border-white/10 p-3 space-y-2">
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-gray-800 dark:text-white/85">Existing objects in SAP</p>
-            <p className="text-xs text-gray-500 dark:text-white/45">Objects of this case already in SAP (case transports, package, texts) matched to the blueprint. Accepting renames the blueprint object to its SAP name: the run then revises it instead of creating a duplicate.</p>
+            <p className="text-sm font-semibold text-gray-800 dark:text-white/85">{L('Existing objects in SAP', 'Objetos existentes en SAP')}</p>
+            <p className="text-xs text-gray-500 dark:text-white/45">{L('Objects of this case already in SAP (case transports, package, texts) matched to the blueprint. Accepting renames the blueprint object to its SAP name: the run then revises it instead of creating a duplicate.', 'Objetos de este caso que ya están en SAP (órdenes del caso, paquete, textos), emparejados con el blueprint. Al aceptar, el objeto del blueprint toma su nombre de SAP: la corrida lo revisa en lugar de crear un duplicado.')}</p>
           </div>
           <button type="button" onClick={() => detectExistingObjects()} disabled={detecting || running || !canDevelop}
             className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1.5">
-            {detecting ? <><Loader2 size={12} className="animate-spin" /> Reading SAP…</> : <><Eye size={12} /> {chk?.at ? 'Detect again' : 'Detect existing objects'}</>}
+            {detecting ? <><Loader2 size={12} className="animate-spin" /> {L('Reading SAP…', 'Leyendo SAP…')}</> : <><Eye size={12} /> {chk?.at ? L('Detect again', 'Detectar de nuevo') : L('Detect existing objects', 'Detectar objetos existentes')}</>}
           </button>
         </div>
-        {chk?.error && <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1"><AlertTriangle size={11} /> Detection failed: {chk.error}</p>}
+        {chk?.error && <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1"><AlertTriangle size={11} /> {L('Detection failed', 'La detección falló')}: {chk.error}</p>}
         {chk?.at && (
-          <p className="text-[11px] text-gray-400 dark:text-white/35">Last detection {new Date(chk.at).toLocaleString()}{chk.env ? ` · ${chk.env}` : ''}{chk.by ? ` · ${chk.by}` : ''}{chk.sig && chk.sig !== bpSig(objects) ? ' · the blueprint changed since — detect again' : ''}</p>
+          <p className="text-[11px] text-gray-400 dark:text-white/35">{L('Last detection', 'Última detección')} {new Date(chk.at).toLocaleString()}{chk.env ? ` · ${chk.env}` : ''}{chk.by ? ` · ${chk.by}` : ''}{chk.sig && chk.sig !== bpSig(objects) ? L(' · the blueprint changed since — detect again', ' · el blueprint cambió desde entonces — detecta de nuevo') : ''}</p>
         )}
         {chk?.summary && <p className="text-xs text-gray-700 dark:text-white/70">{chk.summary}</p>}
         {(chk?.matches ?? []).length > 0 && (
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
-              <thead><tr className="text-left text-gray-500 dark:text-white/40"><th className="py-1 pr-2">Blueprint object</th><th className="py-1 pr-2">In SAP</th><th className="py-1 pr-2">Why</th><th className="py-1"></th></tr></thead>
+              <thead><tr className="text-left text-gray-500 dark:text-white/40"><th className="py-1 pr-2">{L('Blueprint object', 'Objeto del blueprint')}</th><th className="py-1 pr-2">{L('In SAP', 'En SAP')}</th><th className="py-1 pr-2">{L('Why', 'Motivo')}</th><th className="py-1"></th></tr></thead>
               <tbody>
                 {chk.matches.map((m, i) => {
                   const cur = objects.find(o => o.id === m.blueprintId);
                   return (
                     <tr key={i} className="border-t border-gray-100 dark:border-white/10 align-top">
                       <td className="py-1.5 pr-2 font-mono">{m.state === 'applied' ? (cur?.previousName ?? m.blueprintName) : (cur?.name ?? m.blueprintName)}</td>
-                      <td className="py-1.5 pr-2 font-mono">{m.sapName} <span className={`font-sans ${conf[m.confidence] ?? ''}`}>({m.confidence})</span></td>
+                      <td className="py-1.5 pr-2 font-mono">{m.sapName} <span className={`font-sans ${conf[m.confidence] ?? ''}`}>({L(m.confidence, { high: 'alta', medium: 'media', low: 'baja' }[m.confidence] ?? m.confidence)})</span></td>
                       <td className="py-1.5 pr-2 text-gray-600 dark:text-white/60">{m.reason}</td>
                       <td className="py-1.5 whitespace-nowrap text-right">
                         {m.state === 'duplicate' && canDevelop ? (
                           <span className="inline-flex gap-1">
-                            <button type="button" onClick={() => mergeExistingMatch(m)} title={`In SAP one object plays both roles: move this object's requirements into ${m.mergeIntoName} and exclude it`} className="px-2 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 hover:bg-green-100 dark:bg-green-900/20 dark:text-green-300 dark:border-green-800">Merge into {m.mergeIntoName}</button>
-                            <button type="button" onClick={() => dismissExistingMatch(m)} className="px-2 py-0.5 rounded-md bg-gray-50 text-gray-600 border border-gray-200 hover:bg-gray-100 dark:bg-white/5 dark:text-white/60 dark:border-white/10">Not the same</button>
+                            <button type="button" onClick={() => mergeExistingMatch(m)} title={L(`In SAP one object plays both roles: move this object's requirements into ${m.mergeIntoName} and exclude it`, `En SAP un mismo objeto cumple ambos roles: pasar los requisitos de este objeto a ${m.mergeIntoName} y excluirlo`)} className="px-2 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 hover:bg-green-100 dark:bg-green-900/20 dark:text-green-300 dark:border-green-800">{L('Merge into', 'Fusionar en')} {m.mergeIntoName}</button>
+                            <button type="button" onClick={() => dismissExistingMatch(m)} className="px-2 py-0.5 rounded-md bg-gray-50 text-gray-600 border border-gray-200 hover:bg-gray-100 dark:bg-white/5 dark:text-white/60 dark:border-white/10">{L('Not the same', 'No es el mismo')}</button>
                           </span>
                         ) : m.state === 'pending' && canDevelop ? (
                           <span className="inline-flex gap-1">
-                            <button type="button" onClick={() => applyExistingMatch(m)} className="px-2 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 hover:bg-green-100 dark:bg-green-900/20 dark:text-green-300 dark:border-green-800">Use SAP object</button>
-                            <button type="button" onClick={() => dismissExistingMatch(m)} className="px-2 py-0.5 rounded-md bg-gray-50 text-gray-600 border border-gray-200 hover:bg-gray-100 dark:bg-white/5 dark:text-white/60 dark:border-white/10">Not the same</button>
+                            <button type="button" onClick={() => applyExistingMatch(m)} className="px-2 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 hover:bg-green-100 dark:bg-green-900/20 dark:text-green-300 dark:border-green-800">{L('Use SAP object', 'Usar objeto de SAP')}</button>
+                            <button type="button" onClick={() => dismissExistingMatch(m)} className="px-2 py-0.5 rounded-md bg-gray-50 text-gray-600 border border-gray-200 hover:bg-gray-100 dark:bg-white/5 dark:text-white/60 dark:border-white/10">{L('Not the same', 'No es el mismo')}</button>
                           </span>
                         ) : (
                           <span className={`inline-flex items-center gap-1 ${m.state === 'dismissed' ? 'text-gray-400' : 'text-green-600 dark:text-green-400'}`}>
-                            {m.state === 'dismissed' ? <><X size={11} /> Kept as new</> : <><Check size={11} /> {m.state === 'aligned' ? 'Same name' : m.state === 'merged' ? `Merged into ${m.mergeIntoName ?? 'the same SAP object'}` : 'Renamed'}</>}
+                            {m.state === 'dismissed' ? <><X size={11} /> {L('Kept as new', 'Se mantiene como nuevo')}</> : <><Check size={11} /> {m.state === 'aligned' ? L('Same name', 'Mismo nombre') : m.state === 'merged' ? `${L('Merged into', 'Fusionado en')} ${m.mergeIntoName ?? L('the same SAP object', 'el mismo objeto de SAP')}` : L('Renamed', 'Renombrado')}</>}
                           </span>
                         )}
                       </td>
@@ -6415,15 +6418,15 @@ Answer ONLY with this JSON (texts in the language of the descriptions):
         )}
         {others.length > 0 && (
           <div>
-            <p className="text-xs font-semibold text-gray-600 dark:text-white/60 mt-1">Also in SAP for this case (not in the blueprint)</p>
+            <p className="text-xs font-semibold text-gray-600 dark:text-white/60 mt-1">{L('Also in SAP for this case (not in the blueprint)', 'También en SAP para este caso (no están en el blueprint)')}</p>
             <ul className="text-xs text-gray-600 dark:text-white/60 space-y-0.5 mt-0.5">
               {others.map((f, i) => <li key={i}><span className="font-mono">{f.name}</span>{f.type ? ` · ${f.type}` : ''}{f.transport ? ` · ${f.transport}` : ''}{f.owner ? ` (${f.owner})` : ''}{f.what ? ` — ${f.what}` : ''}</li>)}
             </ul>
-            <p className="text-[11px] text-gray-400 dark:text-white/35 mt-0.5">The run does not touch them. Add one to the blueprint (Edit / Add object) if the solution must change it.</p>
+            <p className="text-[11px] text-gray-400 dark:text-white/35 mt-0.5">{L('The run does not touch them. Add one to the blueprint (Edit / Add object) if the solution must change it.', 'La corrida no los toca. Agrega uno al blueprint (Editar / Agregar objeto) si la solución debe cambiarlo.')}</p>
           </div>
         )}
-        {chk?.at && !chk.error && !(chk.matches ?? []).length && !others.length && <p className="text-xs text-gray-500">Nothing of this case was found in SAP: every blueprint object will be created.</p>}
-        {pend.length > 0 && <p className="text-xs text-amber-700 dark:text-amber-300 flex items-center gap-1"><AlertTriangle size={11} /> {pend.length} match(es) to confirm before running.</p>}
+        {chk?.at && !chk.error && !(chk.matches ?? []).length && !others.length && <p className="text-xs text-gray-500">{L('Nothing of this case was found in SAP: every blueprint object will be created.', 'No se encontró nada de este caso en SAP: se crearán todos los objetos del blueprint.')}</p>}
+        {pend.length > 0 && <p className="text-xs text-amber-700 dark:text-amber-300 flex items-center gap-1"><AlertTriangle size={11} /> {L(`${pend.length} match(es) to confirm before running.`, `${pend.length} emparejamiento(s) por confirmar antes de correr.`)}</p>}
       </div>
     );
   }
@@ -6685,7 +6688,7 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
       // Excluded from the implementation in the blueprint (e.g. a standard object that is only read,
       // or an alternative not approved): never written to SAP.
       if (obj.status === 'skipped') { addLog(`${obj.name}: excluded from the implementation, skipping.`, 'skipped'); continue; }
-      if (obj.status === 'review') { addLog(`${obj.name}: still waiting for your review — open it and press "Write to SAP" or "Discard".`, 'manual'); continue; }
+      if (obj.status === 'review') { addLog(L(`${obj.name}: still waiting for your review — open it and press "Write to SAP" or "Discard".`, `${obj.name}: sigue esperando tu revisión — ábrelo y pulsa "Escribir en SAP" o "Descartar".`), 'manual'); continue; }
 
       // Check deps
       const depsDone = (obj.dependsOn ?? []).every(depId => {
@@ -6957,7 +6960,7 @@ Output ONLY the ABAP source code, no explanations.`;
         const _rbw = ['existing', 'all', 'off'].includes(implPol.review_before_write) ? implPol.review_before_write : 'existing';
         if (autoImplEnabled && sapConfig?.host && (_rbw === 'all' || (_rbw === 'existing' && existingSource != null))) {
           updateObj(obj.id, { status: 'review', reviewSource: existingSource, reviewNote: null, reviewAt: new Date().toISOString(), error: null });
-          addLog(`${obj.name}: ⏸ waiting for your review — open the object to see the changes against SAP and press "Write to SAP" (nothing was written).`, 'manual');
+          addLog(L(`${obj.name}: ⏸ waiting for your review — open the object to see the changes against SAP and press "Write to SAP" (nothing was written).`, `${obj.name}: ⏸ esperando tu revisión — abre el objeto para ver los cambios frente a SAP y pulsa "Escribir en SAP" (no se escribió nada).`), 'manual');
           continue;
         }
         }
@@ -7568,7 +7571,7 @@ Output ONLY the ABAP source code, no explanations.`;
                         {long && (
                           <button type="button" onClick={() => setDescOpenId(open ? null : selectedObj.id)}
                             className="mt-0.5 text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1">
-                            {open ? <><ChevronDown size={12} className="rotate-180" /> Show less</> : <><ChevronDown size={12} /> Show the full description (spec and compiled context)</>}
+                            {open ? <><ChevronDown size={12} className="rotate-180" /> {L('Show less', 'Ver menos')}</> : <><ChevronDown size={12} /> {L('Show the full description (spec and compiled context)', 'Ver la descripción completa (spec y contexto compilado)')}</>}
                           </button>
                         )}
                       </div>
@@ -7583,7 +7586,7 @@ Output ONLY the ABAP source code, no explanations.`;
                     <div className={`mt-2 rounded-lg border px-2.5 py-2 text-xs ${selectedObj.sapVerify.result === 'ok' ? 'border-green-200 bg-green-50 text-green-800 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300' : selectedObj.sapVerify.result === 'unverifiable' ? 'border-amber-200 bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300' : 'border-red-200 bg-red-50 text-red-800 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300'}`}>
                       <p className="font-semibold flex items-center gap-1">
                         {selectedObj.sapVerify.result === 'ok' ? <CheckCircle2 size={11} /> : <AlertTriangle size={11} />}
-                        SAP verification: {{ ok: 'in place', missing: 'not found', mismatch: 'found with differences', unverifiable: 'could not be read' }[selectedObj.sapVerify.result] ?? selectedObj.sapVerify.result}
+                        {L('SAP verification', 'Verificación en SAP')}: {(uiLang === 'es' ? { ok: 'correcto', missing: 'no encontrado', mismatch: 'encontrado con diferencias', unverifiable: 'no se pudo leer' } : { ok: 'in place', missing: 'not found', mismatch: 'found with differences', unverifiable: 'could not be read' })[selectedObj.sapVerify.result] ?? selectedObj.sapVerify.result}
                         <span className="font-normal opacity-70">· {new Date(selectedObj.sapVerify.at).toLocaleString()}{selectedObj.sapVerify.env ? ` · ${selectedObj.sapVerify.env}` : ''}</span>
                       </p>
                       {selectedObj.sapVerify.summary && <p className="mt-0.5">{selectedObj.sapVerify.summary}</p>}
@@ -7644,91 +7647,91 @@ Output ONLY the ABAP source code, no explanations.`;
                 </div>
                 <div className="order-first flex items-center justify-end gap-2 flex-wrap">
                   <button onClick={() => { setEditTarget(selectedObj); setShowModal(true); }}
-                    className="px-2.5 py-1 text-xs font-medium border border-gray-200 rounded-lg hover:bg-white transition-colors">Edit</button>
+                    className="px-2.5 py-1 text-xs font-medium border border-gray-200 rounded-lg hover:bg-white transition-colors">{L('Edit', 'Editar')}</button>
                   {(selectedObj.status === 'error' || ((selectedObj.status === 'inactive' || selectedObj.status === 'unverified') && !selectedObj.generatedCode)) && (
                     <button onClick={() => updateObj(selectedObj.id, { status: 'planned', error: null })}
-                      className="px-2.5 py-1 text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors">Retry</button>
+                      className="px-2.5 py-1 text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors">{L('Retry', 'Reintentar')}</button>
                   )}
                   {canDevelop && manualVerifyPolicy(settings).on && selectedObj.status !== 'skipped' && !running && (selectedObj.status === 'manual' || !(selectedObj.aiCapable ?? BP_TYPES[selectedObj.type]?.ai ?? true)) && (
                     <button onClick={() => verifyManualInSap(selectedObj)} disabled={verifyingIds.has(selectedObj.id)}
-                      title="Read SAP with read-only tools and confirm this manual object exists with the expected type, length and package"
+                      title={L('Read SAP with read-only tools and confirm this manual object exists with the expected type, length and package', 'Lee SAP con herramientas de solo lectura y confirma que este objeto manual existe con el tipo, la longitud y el paquete esperados')}
                       className="px-2.5 py-1 text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors disabled:opacity-60 flex items-center gap-1">
-                      {verifyingIds.has(selectedObj.id) ? <><Loader2 size={11} className="animate-spin" /> Verifying in SAP…</> : (selectedObj.sapVerify ? 'Verify in SAP again' : 'Verify in SAP')}
+                      {verifyingIds.has(selectedObj.id) ? <><Loader2 size={11} className="animate-spin" /> {L('Verifying in SAP…', 'Verificando en SAP…')}</> : (selectedObj.sapVerify ? L('Verify in SAP again', 'Verificar en SAP de nuevo') : L('Verify in SAP', 'Verificar en SAP'))}
                     </button>
                   )}
                   {canDevelop && !['done', 'applying', 'generating'].includes(selectedObj.status) && (selectedObj.status === 'manual' || !(selectedObj.aiCapable ?? BP_TYPES[selectedObj.type]?.ai ?? true)) && (
                     <button onClick={() => updateObj(selectedObj.id, { status: 'done', manualDone: true, appliedAt: new Date().toISOString(), appliedNote: `Marked done manually by ${auth?.profile?.full_name ?? 'a user'}.`, error: null })}
-                      title="This object is configured manually in SAP — mark it done once it is in place"
-                      className="px-2.5 py-1 text-xs font-medium bg-green-50 text-green-700 border border-green-200 rounded-lg hover:bg-green-100 transition-colors">Mark done (manual)</button>
+                      title={L('This object is configured manually in SAP — mark it done once it is in place', 'Este objeto se configura a mano en SAP — márcalo como hecho cuando esté listo')}
+                      className="px-2.5 py-1 text-xs font-medium bg-green-50 text-green-700 border border-green-200 rounded-lg hover:bg-green-100 transition-colors">{L('Mark done (manual)', 'Marcar como hecho (manual)')}</button>
                   )}
                   {canDevelop && !['done', 'applying', 'generating', 'skipped'].includes(selectedObj.status) && (
                     <button onClick={() => updateObj(selectedObj.id, { status: 'skipped', error: null })}
-                      title="Never write this object to SAP (a standard object that is only read, or an alternative not approved)"
-                      className="px-2.5 py-1 text-xs font-medium bg-yellow-50 text-yellow-700 border border-yellow-200 rounded-lg hover:bg-yellow-100 transition-colors">Exclude</button>
+                      title={L('Never write this object to SAP (a standard object that is only read, or an alternative not approved)', 'No escribir nunca este objeto en SAP (un objeto estándar que solo se lee, o una alternativa no aprobada)')}
+                      className="px-2.5 py-1 text-xs font-medium bg-yellow-50 text-yellow-700 border border-yellow-200 rounded-lg hover:bg-yellow-100 transition-colors">{L('Exclude', 'Excluir')}</button>
                   )}
                   {canDevelop && selectedObj.status === 'skipped' && (
                     <button onClick={() => updateObj(selectedObj.id, { status: 'planned', error: null })}
-                      className="px-2.5 py-1 text-xs font-medium bg-gray-50 text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-100 transition-colors">Include again</button>
+                      className="px-2.5 py-1 text-xs font-medium bg-gray-50 text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-100 transition-colors">{L('Include again', 'Volver a incluir')}</button>
                   )}
                   {selectedObj.status === 'done' && canDevelop && (
                     <button onClick={() => updateObj(selectedObj.id, { status: 'planned', appliedAt: null, error: null, appliedTransport: null, appliedPackage: null, appliedActivateError: null, appliedNote: null, manualDone: false, sapVerify: null })}
-                      className="px-2.5 py-1 text-xs font-medium bg-gray-50 text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-100 transition-colors">Reset</button>
+                      className="px-2.5 py-1 text-xs font-medium bg-gray-50 text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-100 transition-colors">{L('Reset', 'Reiniciar')}</button>
                   )}
                   {autoImplEnabled && selectedObj.generatedCode && selectedObj.status !== 'done' && selectedObj.status !== 'applying' && (
                     <button onClick={() => handleApplyOne(selectedObj)}
                       className="px-2.5 py-1 text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-white rounded-lg transition-colors">
-                      Apply to SAP
+                      {L('Apply to SAP', 'Aplicar en SAP')}
                     </button>
                   )}
                   {selectedObj.status === 'applying' && (
-                    <span className="px-2.5 py-1 text-xs text-amber-700 font-medium">Applying…</span>
+                    <span className="px-2.5 py-1 text-xs text-amber-700 font-medium">{L('Applying…', 'Aplicando…')}</span>
                   )}
                   {canDevelop && (
                     <button onClick={() => handleDelete(selectedObj.id)}
-                      className="px-2.5 py-1 text-xs font-medium bg-red-50 text-red-600 border border-red-200 rounded-lg hover:bg-red-100 transition-colors">Delete</button>
+                      className="px-2.5 py-1 text-xs font-medium bg-red-50 text-red-600 border border-red-200 rounded-lg hover:bg-red-100 transition-colors">{L('Delete', 'Eliminar')}</button>
                   )}
                 </div>
               </div>
 
               {/* Approval gate row */}
               <div className="mt-3 pt-3 border-t border-gray-100 flex items-center gap-2 flex-wrap">
-                <span className="text-xs text-gray-500 font-medium">Review:</span>
+                <span className="text-xs text-gray-500 font-medium">{L('Review:', 'Revisión:')}</span>
                 {(!selectedObj.approval_status || selectedObj.approval_status === 'draft') && canDevelop && (
                   <button onClick={() => submitForReview(selectedObj.id)}
                     className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors">
-                    <Clock size={11} />Submit for Review
+                    <Clock size={11} />{L('Submit for Review', 'Enviar a revisión')}
                   </button>
                 )}
                 {selectedObj.approval_status === 'pending_review' && isFunctional && (
                   <>
                     <button onClick={() => approveObj(selectedObj.id)}
                       className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-green-50 text-green-700 border border-green-200 rounded-lg hover:bg-green-100 transition-colors">
-                      <ThumbsUp size={11} />Approve
+                      <ThumbsUp size={11} />{L('Approve', 'Aprobar')}
                     </button>
-                    <button onClick={() => { const r = prompt('Rejection reason (optional):') ?? ''; rejectObj(selectedObj.id, r); }}
+                    <button onClick={() => { const r = prompt(L('Rejection reason (optional):', 'Motivo del rechazo (opcional):')) ?? ''; rejectObj(selectedObj.id, r); }}
                       className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-red-50 text-red-700 border border-red-200 rounded-lg hover:bg-red-100 transition-colors">
-                      <ThumbsDown size={11} />Reject
+                      <ThumbsDown size={11} />{L('Reject', 'Rechazar')}
                     </button>
                   </>
                 )}
                 {selectedObj.approval_status === 'approved' && (
-                  <span className="flex items-center gap-1 text-xs text-green-600 font-medium"><Check size={12} />Approved</span>
+                  <span className="flex items-center gap-1 text-xs text-green-600 font-medium"><Check size={12} />{L('Approved', 'Aprobado')}</span>
                 )}
                 {selectedObj.approval_status === 'rejected' && (
-                  <span className="flex items-center gap-1 text-xs text-red-600 font-medium"><X size={12} />Rejected{selectedObj.rejected_reason ? `: ${selectedObj.rejected_reason}` : ''}</span>
+                  <span className="flex items-center gap-1 text-xs text-red-600 font-medium"><X size={12} />{L('Rejected', 'Rechazado')}{selectedObj.rejected_reason ? `: ${selectedObj.rejected_reason}` : ''}</span>
                 )}
                 {(!selectedObj.approval_status || selectedObj.approval_status === 'draft') && !canDevelop && (
-                  <span className="text-xs text-gray-400">Not submitted yet</span>
+                  <span className="text-xs text-gray-400">{L('Not submitted yet', 'Aún no enviado')}</span>
                 )}
                 {selectedObj.approval_status === 'pending_review' && !isFunctional && (
-                  <span className="flex items-center gap-1 text-xs text-amber-600 font-medium"><Clock size={11} />Waiting for review</span>
+                  <span className="flex items-center gap-1 text-xs text-amber-600 font-medium"><Clock size={11} />{L('Waiting for review', 'Esperando revisión')}</span>
                 )}
               </div>
 
               {selectedObj.generatedCode && selectedObj.status !== 'review' && (
                 <details className="mt-3 pt-3 border-t border-gray-200 dark:border-white/10">
                   <summary className="text-xs font-semibold text-gray-500 dark:text-white/40 uppercase tracking-wide cursor-pointer select-none mb-1">
-                    Auto-generated ABAP Code
+                    {L('Auto-generated ABAP Code', 'Código ABAP generado')}
                   </summary>
                   <pre className="bg-gray-100 dark:bg-black/40 text-green-700 dark:text-green-300 text-xs rounded-xl p-3 overflow-x-auto max-h-56 leading-relaxed mt-2">
                     {selectedObj.generatedCode}
