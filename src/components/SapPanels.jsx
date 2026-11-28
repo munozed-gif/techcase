@@ -6151,9 +6151,14 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
     const regenerate = () => {
       const note = reviewNoteDraft.trim();
       if (!note) return;
-      updateObj(o.id, { status: 'planned', generatedCode: null, reviewNote: note });
+      // Every round keeps all the notes of this review and starts from the last proposal, so a fix asked
+      // in an earlier round is not lost.
+      const round = (o.reviewRounds ?? 0) + 1;
+      const notes = [String(o.reviewNotesAll ?? '').trim(), `Round ${round}:\n${note}`].filter(Boolean).join('\n\n');
+      const patch = { status: 'planned', generatedCode: null, reviewNote: note, reviewNotesAll: notes, reviewRounds: round, reviewPrevProposal: o.generatedCode };
+      updateObj(o.id, patch);
       setReviewNoteDraft('');
-      confirmAndRun([{ ...o, status: 'planned', generatedCode: null, reviewNote: note }]);
+      confirmAndRun([{ ...o, ...patch }]);
     };
     return (
       <div className="mt-3 rounded-xl border border-violet-300 dark:border-violet-700 bg-white dark:bg-gray-900 overflow-hidden">
@@ -6179,10 +6184,16 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
             <div className="flex items-center gap-2 flex-wrap">
               <button type="button" onClick={() => handleApplyOne(o)} disabled={!autoImplEnabled}
                 className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 hover:bg-amber-600 text-white disabled:opacity-50">Write to SAP</button>
-              <button type="button" onClick={() => updateObj(o.id, { status: 'planned', generatedCode: null, reviewSource: null, reviewNote: null, error: null })}
+              <button type="button" onClick={() => updateObj(o.id, { status: 'planned', generatedCode: null, reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, error: null })}
                 className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/15 text-gray-600 dark:text-white/60 hover:bg-gray-50 dark:hover:bg-white/5">Discard</button>
               <span className="text-[11px] text-gray-500 dark:text-white/40">Write to SAP asks for confirmation and uses the case's package and transport.</span>
             </div>
+            {o.reviewNotesAll && (
+              <details className="text-[11px] text-gray-600 dark:text-white/50">
+                <summary className="cursor-pointer">Notes so far ({o.reviewRounds ?? 1} round{(o.reviewRounds ?? 1) > 1 ? 's' : ''}) — all of them are applied again on the next round</summary>
+                <pre className="mt-1 whitespace-pre-wrap font-sans">{o.reviewNotesAll}</pre>
+              </details>
+            )}
             <div className="flex items-start gap-2">
               <textarea value={reviewNoteDraft} onChange={e => setReviewNoteDraft(e.target.value)} rows={2}
                 placeholder="What should change? e.g. keep the existing cache method; do not remove the commented code yet"
@@ -6766,7 +6777,7 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
               const _seTx = obj.type === 'message_class' ? 'SE91' : 'SE11';
               const _note = `${_verifyOk ? '✓ Confirmed in SAP.' : _verifySkipped ? '' : `⚠ Not confirmed in SAP${_r.verify?.status ? ` (HTTP ${_r.verify.status})` : ''} — check ${_seTx}.`}${_r.activateError ? ' Activation warning: ' + _r.activateError : ''}`.trim() || null;
               const _out = sapApplyOutcome(_r, obj.type);
-              updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, appliedAt: new Date().toISOString(), appliedCreated: true, appliedTransport: _ut, appliedPackage: _up, appliedNote: _note, appliedActivateError: _r.activateError || null });
+              updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, appliedAt: new Date().toISOString(), appliedCreated: true, appliedTransport: _ut, appliedPackage: _up, appliedNote: _note, appliedActivateError: _r.activateError || null });
               recordCaseTransport(caseId, _ut, obj.name, obj.type);
               addLog(`${obj.name}: ${_out.status === 'done' ? '✓' : '⚠'} ${_r.ddic?.set ? 'created with its definition' : 'ADT skeleton created'} (pkg: ${_up || '$TMP'}${_ut ? `, tr: ${_ut}` : ''}${_verifyOk ? ', confirmed ✓' : _verifySkipped ? '' : ' — not confirmed in SAP'}).${_r.ddic?.set || obj.type === 'message_class' ? '' : ' Set properties in SE11/SE91.'}`, _out.status === 'done' ? 'done' : 'warn');
               if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${_r?.activateError ? ` SAP: ${_r.activateError}` : ''}`, 'warn');
@@ -6882,10 +6893,12 @@ Output ONLY the ABAP source code, no explanations.`;
             addLog(`${obj.name}: ⚠ the spec marks it as an existing object to modify, but it was not found in SAP — it will be created new. Check the name.`, 'warn');
           }
         }
-        const reviewNotes = String(obj.reviewNote ?? '').trim();
-        if (reviewNotes) addLog(`${obj.name}: applying your review notes.`, 'generating');
+        const reviewNotes = String(obj.reviewNotesAll ?? obj.reviewNote ?? '').trim();
+        const prevProposal = String(obj.reviewPrevProposal ?? '').trim();
+        if (reviewNotes) addLog(`${obj.name}: applying your review notes${obj.reviewRounds > 1 ? ` (all ${obj.reviewRounds} rounds)` : ''}.`, 'generating');
         const prompt = basePrompt + existingBlock + stagePromptExtras(settings, 'implement')
-          + (reviewNotes ? `\n\nREVIEWER NOTES ON THE PREVIOUS PROPOSAL — apply them:\n${reviewNotes}` : '')
+          + (prevProposal ? `\n\nYOUR PREVIOUS PROPOSAL (start from it: keep everything the notes do not ask to change — every earlier fix must stay):\n${prevProposal}` : '')
+          + (reviewNotes ? `\n\nREVIEWER NOTES — apply ALL of them (earlier rounds still apply):\n${reviewNotes}` : '')
           + (runFeedback ? `\n\nFEEDBACK FROM PREVIOUS RUNS — apply it to this object where relevant:\n${runFeedback}` : '')
           + (obj.previousCode ? `\n\nPREVIOUS VERSION OF ${obj.name} (revise it per the feedback; keep what still applies):\n${String(obj.previousCode).slice(0, implNum(implPol, 'previous_code_chars', 0))}` : '');
         if (runFeedback) addLog(`${obj.name}: applying run feedback${obj.previousCode ? ' to the previous version' : ''}.`, 'generating');
@@ -6980,7 +6993,7 @@ Output ONLY the ABAP source code, no explanations.`;
             if (!obj.transport) adoptTransport(result.transport, result.transportSource);
             const usedPackage   = result.package   || obj.package   || packageReq   || null;
             const _out = sapApplyOutcome(result, obj.type);
-            updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, appliedAt: new Date().toISOString(), appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
+            updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, appliedAt: new Date().toISOString(), appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
             recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
             if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${result?.activateError ? ` SAP: ${result.activateError}` : ''}`, 'warn');
             if (result.createOnly) {
@@ -7135,7 +7148,7 @@ Output ONLY the ABAP source code, no explanations.`;
       if (!obj.transport && !transportReq && result.transport && (!result.transportSource || result.transportSource === 'created')) onTransportCreated?.(result.transport);
       const usedPackage   = result.package   || obj.package   || packageReq   || null;
       const _out = sapApplyOutcome(result, obj.type);
-      updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, appliedAt: new Date().toISOString(), error: null, appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
+      updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, appliedAt: new Date().toISOString(), error: null, appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
       recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
       if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${result?.activateError ? ` SAP: ${result.activateError}` : ''}`, 'warn');
       if (result.createOnly) {
