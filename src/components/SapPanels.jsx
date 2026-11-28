@@ -251,7 +251,10 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   manual_verify_model:        '',         // '' = implementation model
   manual_verify_max_tokens:   4000,
   autoconfig_keyuser_fields:  'block',    // 'block' | 'allow' — SPRO / BCset / Auto Config on key-user custom fields (ZZ1_ / YY1_)
-  autoconfig_packages:        'block',    // 'block' | 'allow' — SPRO / BCset / Auto Config on package objects (repository, created in ADT / SE21)
+  autoconfig_packages:        'block',
+  existing_detect:            'on',       // 'on' | 'off' — Setup step "Existing objects in SAP": match the case's objects already in SAP to the blueprint
+  existing_detect_before_run: 'stop',     // 'stop' | 'warn' | 'off' — at the start of a run, when blueprint objects have an unconfirmed counterpart in SAP
+  existing_detect_max_tokens: 6000,    // 'block' | 'allow' — SPRO / BCset / Auto Config on package objects (repository, created in ADT / SE21)
 };
 
 function implPolicy(settings) {
@@ -5473,7 +5476,7 @@ function SapWriteConfirmDialog({ request, sapConfig, packageName, transport, onC
   );
 }
 
-function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEnabled, genModel, transportReq, packageReq, ssCtx, configOps, onTransportCreated, runSignal }) {
+function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEnabled, genModel, transportReq, packageReq, ssCtx, configOps, onTransportCreated, runSignal, existingSlot }) {
   const { settings } = ssCtx;
   const caseId = caseData.id;
   const bpKey = 'sap_blueprint';
@@ -6067,6 +6070,184 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
     }
   }
 
+  // ── Existing objects in SAP (safety net, pipeline Setup) ──
+  // Objects of this case that already exist in SAP under another name (e.g. built by a previous
+  // consultant) are matched to the blueprint objects; an accepted match renames the blueprint object.
+  const [existingCheck, setExistingCheck] = useState(saved.existingCheck ?? null);
+  const existingCheckRef = useRef(existingCheck);
+  existingCheckRef.current = existingCheck;
+  const [detecting, setDetecting] = useState(false);
+  const bpSig = objs => (objs ?? []).map(o => `${o.id}:${String(o.name ?? '').toUpperCase()}:${o.status === 'skipped' ? 'x' : ''}`).sort().join('|');
+  function saveExistingCheck(chk) {
+    existingCheckRef.current = chk;
+    setExistingCheck(chk);
+    const cur = (ssCtx.settings[bpKey] ?? {})[caseId] ?? {};
+    ssCtx.setSettingEntry(bpKey, caseId, { ...cur, objects: objectsRef.current, stopOnError, existingCheck: chk }).catch(e => console.warn('[blueprint] save existing check failed', e?.message));
+  }
+  function pendingMatches(chk) {
+    const objs = objectsRef.current.map(liveObj);
+    return (chk?.matches ?? []).filter(m => {
+      if (m.state !== 'pending') return false;
+      const o = objs.find(x => x.id === m.blueprintId);
+      return o && o.status !== 'skipped' && String(o.name).toUpperCase() !== String(m.sapName).toUpperCase();
+    });
+  }
+  async function detectExistingObjects({ mcpUrl } = {}) {
+    const pol = implPolicy(settings);
+    const mv = manualVerifyPolicy(settings);
+    setDetecting(true);
+    try {
+      if (!sapConfig?.host) throw new Error('No SAP environment is selected for the implementation.');
+      const url = String(mcpUrl || await sapVerifyMcpUrl() || '').replace(/\/mcp\/?$/, '').replace(/\/$/, '');
+      const isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConfig?.mcp_type);
+      const cfg = { ...sapConfig, ...(isAdt ? { adt_mcp_url: url } : {}), proxyUrl: sapConfig.proxyUrl || sapConfig._vpnProxyUrl || '' };
+      const mcp = url ? await buildSapMcpConfig(cfg, url) : undefined;
+      if (!mcp?.length) throw new Error('No SAP MCP connection is available for this environment.');
+      const objs = objectsRef.current.map(liveObj).filter(o => o.status !== 'skipped');
+      const caseRefTxt = String(caseData.case_ref || (String(caseData.title ?? '').match(/^\s*([A-Z][A-Z0-9]{0,9}-\d{1,6})\b/) ?? [])[1] || '').trim();
+      const prompt = `Find in the live SAP system the objects ALREADY BUILT for this case (for example by a previous consultant) and match them to the planned blueprint objects, so nothing is built twice. Use READ-ONLY tools only (runQuery / tableContents / searchObject / objectStructure / getObjectSource; at most 15 calls). Never create, change, lock or release anything.
+
+Case reference: ${caseRefTxt || '(none — use the title keywords)'}
+Case title: ${caseData.title ?? ''}
+Package of the case: ${packageReq || '(not set)'}
+Transport request of the case: ${transportReq || '(not set)'}
+
+How to search:
+1. Transport requests whose text names the case: SELECT TRKORR, AS4TEXT FROM E07T WHERE AS4TEXT LIKE '%<case reference>%' (any language)${transportReq ? `, plus ${transportReq}` : ''}; owner and status from E070 (AS4USER, TRSTATUS, STRKORR); their objects and their tasks' objects from E071.
+2. Objects of the package: TADIR WHERE DEVCLASS = '<package>'.
+3. Classes / CDS views whose short text names the case: SEOCLASSTX, DDDDLSRCT.
+For a BAdI / enhancement implementation (ENHO) read which BAdI it implements and its implementing class; for a class, its methods or the start of its source — enough to know its role.
+
+PLANNED BLUEPRINT OBJECTS (id | name | type | description):
+${objs.map(o => `${o.id} | ${o.name} | ${o.type} | ${String(o.description ?? '').replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')}
+
+Match a blueprint object to a SAP object only when the SAP object plays the same role (same kind of object and purpose, e.g. the derivation class, the BAdI implementation of the same BAdI, its implementing class). One SAP object per blueprint object at most. When a blueprint object already has the exact SAP name and it exists, include it as a match with the same name. Never invent an object: list only what the tools returned.
+
+Answer ONLY with this JSON (texts in the language of the descriptions):
+{"found":[{"name":"","type":"","package":"","transport":"","owner":"","description":"","what":"what it does, one sentence"}],
+ "matches":[{"blueprintId":"","sapName":"","confidence":"high"|"medium"|"low","reason":"one sentence"}],
+ "summary":"one or two sentences"}`;
+      const resp = await callClaude({
+        feature: 'sap_implementation', model: mv.model || genModel,
+        system: 'You are an SAP technical consultant who finds the existing development of a case in a live system with read-only tools and matches it to a plan. Answer only with JSON.',
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+        max_tokens: implNum(pol, 'existing_detect_max_tokens', 1000), mcp_servers: mcp,
+      });
+      const text = typeof resp === 'string' ? resp : (resp?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+      const m = text.match(/\{[\s\S]*"matches"[\s\S]*\}/);
+      let out = null;
+      try { out = m ? JSON.parse(m[0]) : null; } catch { out = null; }
+      if (!out) throw new Error(`The detection answer could not be read: ${text.slice(0, 160)}`);
+      const prev = existingCheckRef.current?.matches ?? [];
+      const ids = new Set(objs.map(o => o.id));
+      const matches = (Array.isArray(out.matches) ? out.matches : []).filter(x => ids.has(x?.blueprintId) && String(x?.sapName ?? '').trim()).map(x => {
+        const o = objs.find(y => y.id === x.blueprintId);
+        const sapName = String(x.sapName).trim().toUpperCase();
+        const same = String(o.name).toUpperCase() === sapName;
+        // A decision taken before for the same pair is kept.
+        const old = prev.find(p => p.blueprintId === x.blueprintId && String(p.sapName).toUpperCase() === sapName);
+        return { blueprintId: x.blueprintId, blueprintName: o.name, sapName, confidence: ['high', 'medium', 'low'].includes(x.confidence) ? x.confidence : 'medium', reason: String(x.reason ?? '').slice(0, 300),
+          state: same ? 'aligned' : (old?.state === 'dismissed' ? 'dismissed' : 'pending') };
+      });
+      const chk = { at: new Date().toISOString(), env: sapConfig?.name ?? null, by: auth?.profile?.full_name ?? null, sig: bpSig(objectsRef.current.map(liveObj)),
+        summary: String(out.summary ?? '').slice(0, 500), matches,
+        found: (Array.isArray(out.found) ? out.found : []).slice(0, 40).map(f => ({ name: String(f.name ?? '').toUpperCase(), type: String(f.type ?? ''), package: String(f.package ?? ''), transport: String(f.transport ?? ''), owner: String(f.owner ?? ''), description: String(f.description ?? '').slice(0, 200), what: String(f.what ?? '').slice(0, 300) })) };
+      // Objects that are already aligned are known to exist: the run revises them.
+      matches.filter(x => x.state === 'aligned').forEach(x => { const o = objs.find(y => y.id === x.blueprintId); if (o && !o.existingInSap) updateObj(o.id, { existingInSap: true }); });
+      saveExistingCheck(chk);
+      return chk;
+    } catch (e) {
+      const chk = { ...(existingCheckRef.current ?? {}), error: (e?.message ?? String(e)).slice(0, 300), errorAt: new Date().toISOString() };
+      saveExistingCheck(chk);
+      return chk;
+    } finally {
+      setDetecting(false);
+    }
+  }
+  function applyExistingMatch(m) {
+    const o = objectsRef.current.map(liveObj).find(x => x.id === m.blueprintId);
+    if (!o) return;
+    const tag = '[Existe en SAP] ';
+    updateObj(o.id, { name: m.sapName, previousName: o.name, existingInSap: true,
+      description: String(o.description ?? '').startsWith('[Existe en SAP') ? o.description : tag + (o.description ?? '') });
+    const chk = existingCheckRef.current;
+    const next = { ...chk, matches: (chk?.matches ?? []).map(x => x === m || (x.blueprintId === m.blueprintId && x.sapName === m.sapName) ? { ...x, state: 'applied' } : x) };
+    next.sig = bpSig(objectsRef.current.map(liveObj));
+    saveExistingCheck(next);
+  }
+  function dismissExistingMatch(m) {
+    const chk = existingCheckRef.current;
+    saveExistingCheck({ ...chk, matches: (chk?.matches ?? []).map(x => (x.blueprintId === m.blueprintId && x.sapName === m.sapName) ? { ...x, state: 'dismissed' } : x) });
+  }
+  function existingPanel() {
+    const chk = existingCheck;
+    const pend = pendingMatches(chk);
+    const matchedSap = new Set((chk?.matches ?? []).map(x => x.sapName));
+    const others = (chk?.found ?? []).filter(f => !matchedSap.has(f.name));
+    const conf = { high: 'text-green-700 dark:text-green-300', medium: 'text-amber-700 dark:text-amber-300', low: 'text-gray-500 dark:text-white/40' };
+    return (
+      <div className="rounded-xl border border-gray-200 dark:border-white/10 p-3 space-y-2">
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-gray-800 dark:text-white/85">Existing objects in SAP</p>
+            <p className="text-xs text-gray-500 dark:text-white/45">Objects of this case already in SAP (case transports, package, texts) matched to the blueprint. Accepting renames the blueprint object to its SAP name: the run then revises it instead of creating a duplicate.</p>
+          </div>
+          <button type="button" onClick={() => detectExistingObjects()} disabled={detecting || running || !canDevelop}
+            className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1.5">
+            {detecting ? <><Loader2 size={12} className="animate-spin" /> Reading SAP…</> : <><Eye size={12} /> {chk?.at ? 'Detect again' : 'Detect existing objects'}</>}
+          </button>
+        </div>
+        {chk?.error && <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1"><AlertTriangle size={11} /> Detection failed: {chk.error}</p>}
+        {chk?.at && (
+          <p className="text-[11px] text-gray-400 dark:text-white/35">Last detection {new Date(chk.at).toLocaleString()}{chk.env ? ` · ${chk.env}` : ''}{chk.by ? ` · ${chk.by}` : ''}{chk.sig && chk.sig !== bpSig(objects) ? ' · the blueprint changed since — detect again' : ''}</p>
+        )}
+        {chk?.summary && <p className="text-xs text-gray-700 dark:text-white/70">{chk.summary}</p>}
+        {(chk?.matches ?? []).length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead><tr className="text-left text-gray-500 dark:text-white/40"><th className="py-1 pr-2">Blueprint object</th><th className="py-1 pr-2">In SAP</th><th className="py-1 pr-2">Why</th><th className="py-1"></th></tr></thead>
+              <tbody>
+                {chk.matches.map((m, i) => {
+                  const cur = objects.find(o => o.id === m.blueprintId);
+                  return (
+                    <tr key={i} className="border-t border-gray-100 dark:border-white/10 align-top">
+                      <td className="py-1.5 pr-2 font-mono">{m.state === 'applied' ? (cur?.previousName ?? m.blueprintName) : (cur?.name ?? m.blueprintName)}</td>
+                      <td className="py-1.5 pr-2 font-mono">{m.sapName} <span className={`font-sans ${conf[m.confidence] ?? ''}`}>({m.confidence})</span></td>
+                      <td className="py-1.5 pr-2 text-gray-600 dark:text-white/60">{m.reason}</td>
+                      <td className="py-1.5 whitespace-nowrap text-right">
+                        {m.state === 'pending' && canDevelop ? (
+                          <span className="inline-flex gap-1">
+                            <button type="button" onClick={() => applyExistingMatch(m)} className="px-2 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 hover:bg-green-100 dark:bg-green-900/20 dark:text-green-300 dark:border-green-800">Use SAP object</button>
+                            <button type="button" onClick={() => dismissExistingMatch(m)} className="px-2 py-0.5 rounded-md bg-gray-50 text-gray-600 border border-gray-200 hover:bg-gray-100 dark:bg-white/5 dark:text-white/60 dark:border-white/10">Not the same</button>
+                          </span>
+                        ) : (
+                          <span className={`inline-flex items-center gap-1 ${m.state === 'dismissed' ? 'text-gray-400' : 'text-green-600 dark:text-green-400'}`}>
+                            {m.state === 'dismissed' ? <><X size={11} /> Kept as new</> : <><Check size={11} /> {m.state === 'aligned' ? 'Same name' : 'Renamed'}</>}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {others.length > 0 && (
+          <div>
+            <p className="text-xs font-semibold text-gray-600 dark:text-white/60 mt-1">Also in SAP for this case (not in the blueprint)</p>
+            <ul className="text-xs text-gray-600 dark:text-white/60 space-y-0.5 mt-0.5">
+              {others.map((f, i) => <li key={i}><span className="font-mono">{f.name}</span>{f.type ? ` · ${f.type}` : ''}{f.transport ? ` · ${f.transport}` : ''}{f.owner ? ` (${f.owner})` : ''}{f.what ? ` — ${f.what}` : ''}</li>)}
+            </ul>
+            <p className="text-[11px] text-gray-400 dark:text-white/35 mt-0.5">The run does not touch them. Add one to the blueprint (Edit / Add object) if the solution must change it.</p>
+          </div>
+        )}
+        {chk?.at && !chk.error && !(chk.matches ?? []).length && !others.length && <p className="text-xs text-gray-500">Nothing of this case was found in SAP: every blueprint object will be created.</p>}
+        {pend.length > 0 && <p className="text-xs text-amber-700 dark:text-amber-300 flex items-center gap-1"><AlertTriangle size={11} /> {pend.length} match(es) to confirm before running.</p>}
+      </div>
+    );
+  }
+
   // ── Manual objects: verify in SAP with read-only tools ──
   // (Settings → SAP MCP ADT Policy → Implementation → Manual objects — verification in SAP)
   const [verifyingIds, setVerifyingIds] = useState(() => new Set());
@@ -6248,6 +6429,34 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
         return stopRun('No SAP package configured');
       }
       addLog('⚠ No SAP package configured — objects will be created in $TMP (local, not transportable). Enter a package in the settings above to assign them to a transport.', 'warn');
+    }
+
+    // ── Existing objects in SAP: never build twice what the case already has under another name ──
+    {
+      const ipol = implPolicy(settings);
+      const mode = ipol.existing_detect === 'off' ? 'off' : (['stop', 'warn', 'off'].includes(ipol.existing_detect_before_run) ? ipol.existing_detect_before_run : 'stop');
+      if (mode !== 'off' && autoImplEnabled && sapConfig?.host) {
+        let chk = existingCheckRef.current;
+        if (!chk?.at || chk.sig !== bpSig(objectsRef.current.map(liveObj))) {
+          addLog('Looking in SAP for objects of this case that already exist under another name…', 'info');
+          chk = await detectExistingObjects({ mcpUrl: freshMcpUrl });
+        }
+        if (chk?.error && (!chk.at || chk.errorAt > chk.at)) {
+          addLog(`⚠ Existing objects could not be checked in SAP: ${chk.error} — continuing.`, 'warn');
+        } else {
+          const pend = pendingMatches(chk);
+          if (pend.length) {
+            const list = pend.map(m => `${m.blueprintName} → ${m.sapName}`).join(', ');
+            if (mode === 'stop') {
+              addLog(`✗ These blueprint objects already exist in SAP under another name: ${list}. Confirm or dismiss them in Setup → "Existing objects in SAP", then run again — nothing was written.`, 'error');
+              return stopRun('Existing SAP objects not confirmed');
+            }
+            addLog(`⚠ These blueprint objects may already exist in SAP under another name: ${list}. Continuing (warning only).`, 'warn');
+          } else if (chk?.at) {
+            addLog('✓ No unconfirmed existing objects in SAP for this blueprint.', 'done');
+          }
+        }
+      }
     }
 
     // ── Manual prerequisites: verify them in SAP before writing the automatic objects ──
@@ -6803,6 +7012,8 @@ Output ONLY the ABAP source code, no explanations.`;
 
   return (
     <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+      {/* "Existing objects in SAP" is shown in the pipeline Setup (its slot), but lives here with the blueprint state */}
+      {existingSlot && implPolicy(settings).existing_detect !== 'off' && createPortal(existingPanel(), existingSlot)}
       <SapWriteConfirmDialog request={writeConfirm} sapConfig={sapConfig}
         packageName={packageReq} transport={transportReq} onClose={() => setWriteConfirm(null)} />
       {/* Canvas header */}
@@ -7812,6 +8023,7 @@ function SapImplementationTab({ caseData, auth, activities, updateActivity }) {
 
   // ── Pipeline step state ─────────────────────────────────
   const [implStep, setImplStep] = useState(1);
+  const [existingSlot, setExistingSlot] = useState(null);   // Setup's DOM slot for the blueprint canvas' "Existing objects in SAP" panel
   const [stopOnError,      setStopOnError]      = useState(true);
   const _savedSetup = settings['sap_impl_setup']?.[caseData.id] ?? {};
   const [implMode,         setImplModeRaw]      = useState(_savedSetup.implMode         ?? 'all');
@@ -8803,6 +9015,7 @@ FALLBACK:
         genModel={genModel} transportReq={transportReq} packageReq={packageReq} ssCtx={ssCtx}
         onTransportCreated={tr => { if (tr && !transportReq) setTransportReq(tr); }}
         runSignal={bpRunSignal}
+        existingSlot={existingSlot}
         configOps={{
           manualSpecs, setManualSpecs, saveSpecs,
           bcsetSysType, setBcsetSysType,
@@ -8876,6 +9089,11 @@ FALLBACK:
               )}
             </div>
           </div>
+
+          {implPolicy(settings).existing_detect !== 'off' && (<>
+            <SectionLabel>Existing objects in SAP</SectionLabel>
+            <div ref={setExistingSlot} />
+          </>)}
 
           <SectionLabel>Notifications</SectionLabel>
           <div className="space-y-2">
@@ -9770,6 +9988,13 @@ function SapMcpPolicyPanel({ auth }) {
       { key: 'sap_check_attempts',  kind: 'number', min: 1, max: 10, label: 'SAP check attempts', desc: 'Attempts of the SAP connectivity check in the infrastructure check.' },
       { key: 'sap_check_timeout_s', kind: 'number', min: 1, label: 'SAP check timeout (s)', desc: 'Timeout of each SAP connectivity check attempt.' },
       { key: 'mcp_test_timeout_s',  kind: 'number', min: 1, label: 'MCP tool test timeout (s)', desc: 'Timeout of the MCP tool chain test (R+W and R/O servers) in the infrastructure check.' },
+    ]},
+    { title: 'Existing objects in SAP (safety net)', fields: [
+      { key: 'existing_detect', kind: 'select', label: 'Detect existing objects in the Setup', desc: 'Adds "Existing objects in SAP" to the pipeline Setup: the AI reads SAP (transports whose text names the case, the case\'s package and transport, object texts) and matches what it finds to the blueprint objects. Accepting a match renames the blueprint object to the SAP name, so the run revises it instead of creating a duplicate.',
+        opts: [['on', 'On'], ['off', 'Off']] },
+      { key: 'existing_detect_before_run', kind: 'select', label: 'Before a run', desc: 'When the blueprint changed since the last detection, the run detects again first. Stop = nothing is written while a blueprint object has an unconfirmed counterpart in SAP (accept or dismiss it in the Setup). Warn = log it and continue. Off = no check.',
+        opts: [['stop', 'Stop the run'], ['warn', 'Warn only'], ['off', 'Off']] },
+      { key: 'existing_detect_max_tokens', kind: 'number', min: 1000, label: 'Detection max tokens', desc: 'Maximum output tokens of one detection.' },
     ]},
     { title: 'Manual objects — verification in SAP', fields: [
       { key: 'manual_verify', kind: 'select', label: 'Verify manual objects in SAP', desc: 'Adds "Verify in SAP" to manual objects (custom fields, customizing, BAdI implementations, packages): the AI reads SAP with read-only tools and confirms the object exists with the expected type, length and package. Automatic objects then wait until the manual objects they depend on are verified. Off = "Mark done (manual)" only, as before.',
