@@ -229,7 +229,8 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   code_max_tokens:            8000,       // max_tokens of ABAP / DDL source generation
   previous_code_chars:        12000,      // characters of the previous version sent when regenerating
   revise_existing:            'on',       // 'on' | 'off' — an object that already exists in SAP is revised from its current source, not rewritten from scratch
-  existing_object_chars:      40000,      // largest current source sent for revision; a larger object is not rewritten (it would be truncated)
+  existing_object_chars:      40000,
+  review_before_write:        'existing', // 'existing' | 'all' | 'off' — stop after generating and show the changes; write only when the consultant approves      // largest current source sent for revision; a larger object is not rewritten (it would be truncated)
   ddic_definition_max_tokens: 1500,       // max_tokens of the domain / data element definition (JSON)
   activity_code_max_tokens:   4000,       // max_tokens of "Generate" on an implementation activity
   existing_source_chars:      3000,       // characters of the existing SAP source sent when modifying an activity's object
@@ -5241,6 +5242,28 @@ const BP_PHASES = [
   { id: 'ui',          label: 'UI / Output',     desc: 'Reports, forms, Fiori',       headerCls: 'bg-pink-50 dark:bg-pink-900/30 border-b-2 border-pink-200 dark:border-pink-800',     bodyCls: 'bg-pink-50/40 dark:bg-pink-900/20',     textCls: 'text-pink-700 dark:text-pink-300'     },
 ];
 
+// Line diff (LCS) between the version in SAP and the proposal, for the review before writing.
+// Returns [{ t: ' ' | '-' | '+', l }]; null when the sources are too large to compare here.
+function lineDiff(oldText, newText) {
+  const a = String(oldText ?? '').replace(/\r\n/g, '\n').split('\n');
+  const b = String(newText ?? '').replace(/\r\n/g, '\n').split('\n');
+  if (a.length * b.length > 4_000_000) return null;
+  const n = a.length, m = b.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+    dp[i][j] = a[i].trimEnd() === b[j].trimEnd() ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out = [];
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (a[i].trimEnd() === b[j].trimEnd()) { out.push({ t: ' ', l: b[j] }); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) out.push({ t: '-', l: a[i++] });
+    else out.push({ t: '+', l: b[j++] });
+  }
+  while (i < n) out.push({ t: '-', l: a[i++] });
+  while (j < m) out.push({ t: '+', l: b[j++] });
+  return out;
+}
+
 const BP_TYPES = {
   config:         { label: 'Customizing (SPRO)', short: 'CFG',  ai: false, phase: 'config'      },
   table:          { label: 'Table',              short: 'TABL', ai: true,  phase: 'dictionary'  },
@@ -5264,6 +5287,7 @@ const BP_STATUS_STYLE = {
   planned:    'border-gray-300 bg-white text-gray-700',
   generating: 'border-blue-400 bg-blue-50 text-blue-700',
   generated:  'border-teal-400 bg-teal-50 text-teal-700',
+  review:     'border-violet-500 bg-violet-50 text-violet-700',
   applying:   'border-amber-400 bg-amber-50 text-amber-700',
   inactive:   'border-orange-400 bg-orange-50 text-orange-700',
   unverified: 'border-purple-400 bg-purple-50 text-purple-700',
@@ -6101,6 +6125,74 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
     }
   }
 
+  // ── Review before writing ──
+  const [reviewNoteDraft, setReviewNoteDraft] = useState('');
+  const [reviewShowAll, setReviewShowAll] = useState(false);
+  function reviewPanel(o) {
+    const isNew = o.reviewSource == null;
+    const diff = isNew ? null : lineDiff(o.reviewSource, o.generatedCode);
+    const added = diff ? diff.filter(d => d.t === '+').length : 0;
+    const removed = diff ? diff.filter(d => d.t === '-').length : 0;
+    // Unchanged runs longer than 6 lines are folded (3 lines of context on each side).
+    const rows = [];
+    if (diff) {
+      for (let k = 0; k < diff.length;) {
+        if (diff[k].t !== ' ') { rows.push(diff[k]); k++; continue; }
+        let e = k; while (e < diff.length && diff[e].t === ' ') e++;
+        const run = diff.slice(k, e);
+        if (reviewShowAll || run.length <= 6) rows.push(...run);
+        else { rows.push(...run.slice(0, k === 0 ? 0 : 3)); rows.push({ t: '…', l: `${run.length - (k === 0 ? 0 : 3) - (e === diff.length ? 0 : 3)} unchanged lines` }); rows.push(...run.slice(e === diff.length ? run.length : run.length - 3)); }
+        k = e;
+      }
+    }
+    const regenerate = () => {
+      const note = reviewNoteDraft.trim();
+      if (!note) return;
+      updateObj(o.id, { status: 'planned', generatedCode: null, reviewNote: note });
+      setReviewNoteDraft('');
+      confirmAndRun([{ ...o, status: 'planned', generatedCode: null, reviewNote: note }]);
+    };
+    return (
+      <div className="mt-3 rounded-xl border border-violet-300 dark:border-violet-700 bg-white dark:bg-gray-900 overflow-hidden">
+        <div className="px-3 py-2 bg-violet-50 dark:bg-violet-900/30 border-b border-violet-200 dark:border-violet-800 flex items-center justify-between gap-2 flex-wrap">
+          <p className="text-xs font-semibold text-violet-800 dark:text-violet-200 flex items-center gap-1.5">
+            <Eye size={12} /> Review before writing — nothing has been written to SAP yet
+            {diff && <span className="font-normal">· <span className="text-green-700 dark:text-green-400">+{added}</span> <span className="text-red-600 dark:text-red-400">-{removed}</span> lines vs. the version in SAP</span>}
+            {isNew && <span className="font-normal">· new object (not in SAP yet)</span>}
+          </p>
+          {diff && <button type="button" onClick={() => setReviewShowAll(v => !v)} className="text-[11px] text-violet-700 dark:text-violet-300 underline">{reviewShowAll ? 'Fold unchanged lines' : 'Show the whole source'}</button>}
+        </div>
+        <div className="max-h-[32rem] overflow-auto text-[11px] font-mono leading-relaxed">
+          {diff ? rows.map((r, i) => (
+            <div key={i} className={`px-3 whitespace-pre ${r.t === '+' ? 'bg-green-50 text-green-900 dark:bg-green-900/25 dark:text-green-200' : r.t === '-' ? 'bg-red-50 text-red-900 dark:bg-red-900/25 dark:text-red-200' : r.t === '…' ? 'text-gray-400 italic bg-gray-50 dark:bg-white/5' : 'text-gray-700 dark:text-white/70'}`}>
+              <span className="select-none inline-block w-4 opacity-60">{r.t === '…' ? '' : r.t}</span>{r.l}
+            </div>
+          )) : (
+            <pre className="px-3 py-2 whitespace-pre text-gray-800 dark:text-white/80">{o.generatedCode}{!isNew && '\n\n(The sources are too large to compare here: the full proposal is shown.)'}</pre>
+          )}
+        </div>
+        {canDevelop && (
+          <div className="px-3 py-2 border-t border-violet-200 dark:border-violet-800 space-y-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <button type="button" onClick={() => handleApplyOne(o)} disabled={!autoImplEnabled}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 hover:bg-amber-600 text-white disabled:opacity-50">Write to SAP</button>
+              <button type="button" onClick={() => updateObj(o.id, { status: 'planned', generatedCode: null, reviewSource: null, reviewNote: null, error: null })}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/15 text-gray-600 dark:text-white/60 hover:bg-gray-50 dark:hover:bg-white/5">Discard</button>
+              <span className="text-[11px] text-gray-500 dark:text-white/40">Write to SAP asks for confirmation and uses the case's package and transport.</span>
+            </div>
+            <div className="flex items-start gap-2">
+              <textarea value={reviewNoteDraft} onChange={e => setReviewNoteDraft(e.target.value)} rows={2}
+                placeholder="What should change? e.g. keep the existing cache method; do not remove the commented code yet"
+                className="flex-1 text-xs border border-gray-200 dark:border-white/15 rounded-lg px-2 py-1.5 bg-white dark:bg-gray-800 dark:text-white" />
+              <button type="button" onClick={regenerate} disabled={!reviewNoteDraft.trim() || running}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50 whitespace-nowrap">Regenerate with notes</button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   // ── Existing objects in SAP (safety net, pipeline Setup) ──
   // Objects of this case that already exist in SAP under another name (e.g. built by a previous
   // consultant) are matched to the blueprint objects; an accepted match renames the blueprint object.
@@ -6563,6 +6655,7 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
       // Excluded from the implementation in the blueprint (e.g. a standard object that is only read,
       // or an alternative not approved): never written to SAP.
       if (obj.status === 'skipped') { addLog(`${obj.name}: excluded from the implementation, skipping.`, 'skipped'); continue; }
+      if (obj.status === 'review') { addLog(`${obj.name}: still waiting for your review — open it and press "Write to SAP" or "Discard".`, 'manual'); continue; }
 
       // Check deps
       const depsDone = (obj.dependsOn ?? []).every(depId => {
@@ -6670,7 +6763,7 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
               const _seTx = obj.type === 'message_class' ? 'SE91' : 'SE11';
               const _note = `${_verifyOk ? '✓ Confirmed in SAP.' : _verifySkipped ? '' : `⚠ Not confirmed in SAP${_r.verify?.status ? ` (HTTP ${_r.verify.status})` : ''} — check ${_seTx}.`}${_r.activateError ? ' Activation warning: ' + _r.activateError : ''}`.trim() || null;
               const _out = sapApplyOutcome(_r, obj.type);
-              updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, appliedAt: new Date().toISOString(), appliedCreated: true, appliedTransport: _ut, appliedPackage: _up, appliedNote: _note, appliedActivateError: _r.activateError || null });
+              updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, appliedAt: new Date().toISOString(), appliedCreated: true, appliedTransport: _ut, appliedPackage: _up, appliedNote: _note, appliedActivateError: _r.activateError || null });
               recordCaseTransport(caseId, _ut, obj.name, obj.type);
               addLog(`${obj.name}: ${_out.status === 'done' ? '✓' : '⚠'} ${_r.ddic?.set ? 'created with its definition' : 'ADT skeleton created'} (pkg: ${_up || '$TMP'}${_ut ? `, tr: ${_ut}` : ''}${_verifyOk ? ', confirmed ✓' : _verifySkipped ? '' : ' — not confirmed in SAP'}).${_r.ddic?.set || obj.type === 'message_class' ? '' : ' Set properties in SE11/SE91.'}`, _out.status === 'done' ? 'done' : 'warn');
               if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${_r?.activateError ? ` SAP: ${_r.activateError}` : ''}`, 'warn');
@@ -6719,6 +6812,7 @@ Output ONLY the ABAP source code, no explanations.`;
         // The object may already exist in SAP (e.g. developed by a previous consultant in the case's
         // transport): revise its current version instead of overwriting it with a new one.
         let existingBlock = '';
+        let existingSource = null;   // current version in SAP, shown in the review before writing
         if (implPol.revise_existing !== 'off' && !ddicPrompt && !obj.previousCode && sapConfig?.host) {
           const _via = freshMcpUrl ? `${freshMcpUrl}/sap-proxy` : null;
           const _rd = await sapFetchSourceDetail(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, obj.type, obj.name);
@@ -6740,13 +6834,17 @@ Output ONLY the ABAP source code, no explanations.`;
               continue;
             }
             updateObj(obj.id, { existingInSap: true });
+            existingSource = _cur;
             addLog(`${obj.name}: already in SAP — revising its current version (${_cur.length} characters) instead of writing a new one.`, 'generating');
             existingBlock = `\n\nCURRENT VERSION IN SAP OF ${obj.name} — this object already exists (developed earlier for this case). Revise it so it meets the description: keep its structure, names, signatures and everything that already complies; change only what is missing or wrong; do not remove methods other objects may use. Output the complete revised source.\n${_cur}`;
           } else if (obj.existingInSap) {
             addLog(`${obj.name}: ⚠ the spec marks it as an existing object to modify, but it was not found in SAP — it will be created new. Check the name.`, 'warn');
           }
         }
+        const reviewNotes = String(obj.reviewNote ?? '').trim();
+        if (reviewNotes) addLog(`${obj.name}: applying your review notes.`, 'generating');
         const prompt = basePrompt + existingBlock + stagePromptExtras(settings, 'implement')
+          + (reviewNotes ? `\n\nREVIEWER NOTES ON THE PREVIOUS PROPOSAL — apply them:\n${reviewNotes}` : '')
           + (runFeedback ? `\n\nFEEDBACK FROM PREVIOUS RUNS — apply it to this object where relevant:\n${runFeedback}` : '')
           + (obj.previousCode ? `\n\nPREVIOUS VERSION OF ${obj.name} (revise it per the feedback; keep what still applies):\n${String(obj.previousCode).slice(0, implNum(implPol, 'previous_code_chars', 0))}` : '');
         if (runFeedback) addLog(`${obj.name}: applying run feedback${obj.previousCode ? ' to the previous version' : ''}.`, 'generating');
@@ -6784,6 +6882,14 @@ Output ONLY the ABAP source code, no explanations.`;
         code = stripCodeFences(typeof resp === 'string' ? resp : (resp.content?.[0]?.text ?? ''));
         updateObj(obj.id, { status: 'generated', generatedCode: code });
         addLog(`${obj.name}: code generated.`, 'generated');
+        // Review before writing (Settings → SAP MCP ADT Policy → Implementation): stop here and show
+        // the changes against the version in SAP; the consultant writes it with "Write to SAP".
+        const _rbw = ['existing', 'all', 'off'].includes(implPol.review_before_write) ? implPol.review_before_write : 'existing';
+        if (autoImplEnabled && sapConfig?.host && (_rbw === 'all' || (_rbw === 'existing' && existingSource != null))) {
+          updateObj(obj.id, { status: 'review', reviewSource: existingSource, reviewNote: null, reviewAt: new Date().toISOString(), error: null });
+          addLog(`${obj.name}: ⏸ waiting for your review — open the object to see the changes against SAP and press "Write to SAP" (nothing was written).`, 'manual');
+          continue;
+        }
         }
 
         if (autoImplEnabled && sapConfig?.host) {
@@ -6833,7 +6939,7 @@ Output ONLY the ABAP source code, no explanations.`;
             if (!obj.transport) adoptTransport(result.transport, result.transportSource);
             const usedPackage   = result.package   || obj.package   || packageReq   || null;
             const _out = sapApplyOutcome(result, obj.type);
-            updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, appliedAt: new Date().toISOString(), appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
+            updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, appliedAt: new Date().toISOString(), appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
             recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
             if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${result?.activateError ? ` SAP: ${result.activateError}` : ''}`, 'warn');
             if (result.createOnly) {
@@ -6988,7 +7094,7 @@ Output ONLY the ABAP source code, no explanations.`;
       if (!obj.transport && !transportReq && result.transport && (!result.transportSource || result.transportSource === 'created')) onTransportCreated?.(result.transport);
       const usedPackage   = result.package   || obj.package   || packageReq   || null;
       const _out = sapApplyOutcome(result, obj.type);
-      updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, appliedAt: new Date().toISOString(), error: null, appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
+      updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, appliedAt: new Date().toISOString(), error: null, appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
       recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
       if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${result?.activateError ? ` SAP: ${result.activateError}` : ''}`, 'warn');
       if (result.createOnly) {
@@ -7624,6 +7730,8 @@ Output ONLY the ABAP source code, no explanations.`;
                   </div>
                 );
               })()}
+
+              {selectedObj.status === 'review' && selectedObj.generatedCode && reviewPanel(selectedObj)}
 
               {/* Config object tools — SPRO Guide, BCset, Auto Config */}
               {selectedObj.type === 'config' && configOps && (() => {
@@ -10032,6 +10140,8 @@ function SapMcpPolicyPanel({ auth }) {
       { key: 'previous_code_chars',        kind: 'number', min: 0,   label: 'Previous version characters', desc: 'Characters of the previous version sent when an object is regenerated with feedback.' },
       { key: 'revise_existing', kind: 'select', label: 'Objects that already exist in SAP', desc: 'Revise = before generating, the run reads the object\'s current source in SAP (e.g. written by a previous consultant) and the model revises it to meet the spec, keeping what already complies. Rewrite = generate it from scratch and overwrite it, as before.',
         opts: [['on', 'Revise the current version'], ['off', 'Rewrite from scratch']] },
+      { key: 'review_before_write', kind: 'select', label: 'Review before writing to SAP', desc: 'The run generates the code, stops on that object and shows the changes against the version in SAP (line by line). Nothing is written until you press "Write to SAP"; you can also discard it or regenerate it with notes. Objects that already exist = only objects already in SAP (e.g. a previous consultant\'s class); new objects are written directly.',
+        opts: [['existing', 'Objects that already exist in SAP'], ['all', 'Every object'], ['off', 'Never (write right after generating)']] },
       { key: 'existing_object_chars', kind: 'number', min: 1000, label: 'Existing object max characters', desc: 'Largest current source sent for revision. A larger object is not rewritten (the model would only see part of it): it stops with an error so it is changed by hand.' },
       { key: 'ddic_definition_max_tokens', kind: 'number', min: 256, label: 'DDIC definition max tokens', desc: 'Maximum output tokens of a domain / data element definition.' },
       { key: 'activity_code_max_tokens',   kind: 'number', min: 256, label: 'Activity code max tokens', desc: 'Maximum output tokens of "Generate" on an implementation activity.' },
