@@ -6734,6 +6734,8 @@ HOW TO CHECK (use only the available tools, e.g. searchObject, objectStructure, 
 - When an expected package is given, the object (or the DDIC objects generated for it) must be in it; $TMP or another package is a mismatch. A name in the blueprint that only describes the object (e.g. TRANSPORT_PKG_<package>) refers to the real SAP object it names.
 - Labels such as V01 / C01 in the description are names of the customer's transport procedure, not request numbers: a real request number (e.g. DS4K900123) is not a mismatch. Values the description or the instructions leave "to confirm" are informative (ok null), never a mismatch.
 - The creation instructions may contain mistakes: when they contradict the SAP meaning of a field, the SAP meaning prevails.
+- Judge ONLY this object. Other objects it depends on (custom fields, packages, classes…) are verified separately: report what you see about them as informative checks (ok null), never as the reason for "mismatch" or "missing" of this object.
+- If this object itself cannot be read with the tools (e.g. a UI layout or personalization), the result is "unverifiable", even when its prerequisites look fine.
 
 Answer ONLY with this JSON, no other text (texts in the language of the description):
 {"result":"ok"|"missing"|"mismatch"|"unverifiable","summary":"one sentence","checks":[{"check":"what was checked","ok":true|false|null,"evidence":"what SAP returned"}]}
