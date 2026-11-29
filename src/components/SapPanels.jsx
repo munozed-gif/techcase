@@ -242,7 +242,7 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   // Technical tests (last pipeline step): read-only checks by the AI in the environment chosen
   tech_test_model:            '',         // '' = implementation model
   tech_test_max_tokens:       8000,
-  tech_test_max_tool_calls:   20,
+  tech_test_max_tool_calls:   30,
   tech_test_keep_runs:        30,         // runs kept in the history of each case
   tech_test_instructions:     '',         // extra instructions for every technical test
   keep_prev_versions:         3,          // copies of an object's previous version in SAP kept in the blueprint before the platform overwrites it (0 = off)
@@ -8863,7 +8863,7 @@ Package: ${packageReq || '(not set)'} · Transport request: ${transportReq || '(
 ${caseData.description ? `Case description: ${String(caseData.description).slice(0, 1500)}\n` : ''}
 OBJECTS OF THE SOLUTION (name | type | status in the platform | description):
 ${objects.map(o => `${o.name} | ${o.type} | ${o.status ?? 'planned'} | ${String(o.description ?? '').replace(/\s+/g, ' ').slice(0, 400)}`).join('\n')}
-${notes.trim() ? `\nTEST DATA AND INSTRUCTIONS FROM THE CONSULTANT:\n${notes.trim()}\n` : ''}${pol.tech_test_instructions ? `\nPLATFORM INSTRUCTIONS:\n${pol.tech_test_instructions}\n` : ''}
+${notes.trim() ? `\nTEST DATA AND INSTRUCTIONS FROM THE CONSULTANT (priority: keep at least half of the tool calls for these checks; read each record's inputs with as few SELECTs as possible, one table per call, and reproduce the logic):\n${notes.trim()}\n` : ''}${pol.tech_test_instructions ? `\nPLATFORM INSTRUCTIONS:\n${pol.tech_test_instructions}\n` : ''}
 Plan the checks as numbered steps and run them, for example:
 1. Each repository object exists, is active (no inactive version) and has no syntax errors.
 2. Enhancements / BAdI implementations: active, implement the expected BAdI, call the expected class; no other active implementation of the same BAdI of this case that could interfere (e.g. test implementations).
