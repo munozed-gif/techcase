@@ -6471,7 +6471,23 @@ verdict = ok only when no item is partial or missing.`;
   const [reviewNoteDraft, setReviewNoteDraft] = useState('');
   const [descOpenId, setDescOpenId] = useState(null);
   const [codeOpenId, setCodeOpenId] = useState(null);    // object whose generated code card is unfolded
-  const [openSteps, setOpenSteps] = useState(() => new Set());   // unfolded checklist steps: "<objectId>:<step>"
+  const [openSteps, setOpenSteps] = useState(() => new Set());
+  // Foldable card around the creation guides / tools of an object (folded by default).
+  const [toolsOpen, setToolsOpen] = useState(() => new Set());
+  function toolsCard(titleEn, titleEs, content) {
+    if (!content || !selectedObj) return null;
+    const key = selectedObj.id, open = toolsOpen.has(key);
+    return (
+      <div className="mt-3 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 overflow-hidden">
+        <button type="button" onClick={() => setToolsOpen(p => { const n = new Set(p); if (n.has(key)) n.delete(key); else n.add(key); return n; })}
+          className="w-full px-3 py-2 flex items-center gap-1.5 text-left text-xs font-semibold text-gray-700 dark:text-white/75 hover:bg-gray-50 dark:hover:bg-white/5">
+          <ChevronDown size={13} className={`transition-transform ${open ? '' : '-rotate-90'}`} />
+          <FileText size={12} /> {L(titleEn, titleEs)}
+        </button>
+        {open && <div className="px-3 pb-3 [&>div]:mt-0 [&>div]:pt-0 [&>div]:border-t-0">{content}</div>}
+      </div>
+    );
+  }   // unfolded checklist steps: "<objectId>:<step>"
   const toggleStep = key => setOpenSteps(p => { const n = new Set(p); if (n.has(key)) n.delete(key); else n.add(key); return n; });   // object whose full description is unfolded
   const [reviewShowAll, setReviewShowAll] = useState(false);
   const [reviewFolded, setReviewFolded] = useState(false);   // diff of the review card folded (the actions stay visible)
@@ -8058,7 +8074,7 @@ Output ONLY the ABAP source code, no explanations.`;
               </div>
 
               {/* Non-config object tools — Creation Guide + ADT Code (manual only) or pending note (AI-capable) */}
-              {selectedObj.type !== 'config' && configOps && (() => {
+              {selectedObj.type !== 'config' && configOps && toolsCard('Creation guide and ADT code', 'Guía de creación y código ADT', (() => {
                 const { manualSpecs, setManualSpecs, onGenerateCreationGuide, onGenerateAdtCode } = configOps;
                 const specState = manualSpecs[selectedObj.id] ?? {};
                 const canAdt = ADT_CODE_TYPES.has(selectedObj.type);
@@ -8135,11 +8151,11 @@ Output ONLY the ABAP source code, no explanations.`;
                     )}
                   </div>
                 );
-              })()}
+              })())}
 
 
               {/* Config object tools — SPRO Guide, BCset, Auto Config */}
-              {selectedObj.type === 'config' && configOps && (() => {
+              {selectedObj.type === 'config' && configOps && toolsCard('Creation guide and tools', 'Guía de creación y herramientas', (() => {
                 const { manualSpecs, setManualSpecs, saveSpecs, bcsetSysType, setBcsetSysType,
                         onGenerateSpro, onGenerateBcset, onGenerateConfigScript,
                         onApplyConfigScript, onRunConfigScript } = configOps;
@@ -8282,7 +8298,7 @@ Output ONLY the ABAP source code, no explanations.`;
                     )}
                   </div>
                 );
-              })()}
+              })())}
             </div>
           )}
 
