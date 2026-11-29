@@ -230,6 +230,15 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   code_max_tokens:            8000,       // max_tokens of ABAP / DDL source generation
   previous_code_chars:        12000,      // characters of the previous version sent when regenerating
   revise_existing:            'on',       // 'on' | 'off' — an object that already exists in SAP is revised from its current source, not rewritten from scratch
+  // Changes to code that already exists in SAP (revising an existing object): mark what is added, comment out
+  // what is replaced instead of deleting it, each with its comment.
+  modification_rules:         'on',       // 'on' | 'off' — the model gets the marking rules below when it revises an existing object
+  modification_old_code:      'comment',  // 'comment' (keep the replaced code commented out) | 'delete'
+  modification_mark_begin:    '" BEGIN {tag} {date} {user}: {reason}',
+  modification_mark_end:      '" END {tag}',
+  modification_mark_commented: '" {tag} {date} {user}: commented out, {reason}',
+  modification_tag:           '{case_ref}', // {case_ref} {transport} {case_id}
+  modification_check:         'warn',     // 'block' | 'warn' | 'off' — before writing: replaced code that is neither kept as a comment nor still in the code, or added code without marks
   keep_prev_versions:         3,          // copies of an object's previous version in SAP kept in the blueprint before the platform overwrites it (0 = off)
   prev_version_on_fail:       'stop',     // 'stop' | 'warn' — when that previous version cannot be read before writing
   prev_version_max_chars:     150000,     // longer sources are kept cut at this length
@@ -5268,6 +5277,67 @@ function codeHash(text) {
 
 // Line diff (LCS) between the version in SAP and the proposal, for the review before writing.
 // Returns [{ t: ' ' | '-' | '+', l }]; null when the sources are too large to compare here.
+// ── Changes to existing code: marking rules (prompt) and the check before writing ──
+function modificationVals(pol, { caseData, transport, user } = {}) {
+  const base = {
+    case_ref: caseData?.case_ref || (String(caseData?.title ?? '').match(/^\s*([A-Z][A-Z0-9]{0,9}-\d{1,6})\b/) ?? [])[1] || '',
+    case_id: caseData?.id ?? '', transport: transport ?? '', date: new Date().toISOString().slice(0, 10), user: user ?? '',
+  };
+  const fill = t => String(t ?? '').replace(/\{(case_ref|case_id|transport|date|user|tag)\}/g, (_, k) => String(base[k] ?? ''));
+  base.tag = fill(pol.modification_tag || '{case_ref}').trim() || base.case_ref || 'ARENA';
+  return { ...base, fill };
+}
+function modificationRulesText(pol, vals) {
+  if (pol.modification_rules === 'off') return '';
+  const m = t => vals.fill(t).replace(/\{reason\}/g, '<short reason>');
+  const commentOld = pol.modification_old_code !== 'delete';
+  return `\n\nRULES FOR CHANGING THIS EXISTING CODE (mandatory — the platform checks them before writing):
+1. Every block of code you ADD (statements, methods, declarations) goes between these two comment lines, on their own lines and with the indentation of the code:
+   ${m(pol.modification_mark_begin)}
+   ...added code...
+   ${m(pol.modification_mark_end)}
+   The reason says in a few words what the block does for this change.
+${commentOld ? `2. Code you REPLACE or that is no longer needed is NOT deleted: comment it out where it was — every line starts with * in column 1 (or " before the code) — right after this comment line:
+   ${m(pol.modification_mark_commented)}
+   and put the new code that replaces it after it, between the BEGIN / END marks of rule 1. Never delete existing statements.
+3. Code that already complies stays exactly as it is (same lines, names and order). Comments written earlier, including old code already commented out, stay as they are.
+4. In a new method of an existing class, mark the whole method with BEGIN / END.` : `2. Code you replace may be deleted, but mark the new code with BEGIN / END as in rule 1.
+3. Code that already complies stays exactly as it is.`}`;
+}
+// Lines of the previous version that are code (not comments, not blank) and are found neither in the new
+// code (moved / unchanged) nor commented out in it. Plus: added code lines with no BEGIN mark at all.
+function modificationCheck(prevSrc, newSrc, pol, vals) {
+  if (pol.modification_check === 'off' || prevSrc == null || newSrc == null) return { problems: [] };
+  const norm = l => String(l ?? '').replace(/^\s*\*+/, '').replace(/^\s*"+/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const isComment = l => /^\*/.test(l) || /^\s*"/.test(l);
+  const prevLines = String(prevSrc).replace(/\r\n/g, '\n').split('\n');
+  const newLines = String(newSrc).replace(/\r\n/g, '\n').split('\n');
+  const inNew = new Set(newLines.map(norm).filter(Boolean));
+  const trivial = t => t.length < 4 || /^(end\w*|else|endif|endloop|endmethod|endclass|endtry|endcase|endwhile|enddo|endselect|endform)\s*\.?$/.test(t);
+  const lost = [];
+  if (pol.modification_old_code !== 'delete') {
+    for (const l of prevLines) {
+      if (!l.trim() || isComment(l)) continue;
+      const t = norm(l);
+      if (trivial(t) || inNew.has(t)) continue;
+      lost.push(l.trim());
+    }
+  }
+  const diff = lineDiff(prevSrc, newSrc) ?? [];
+  const addedCode = diff.filter(d => d.t === '+' && d.l.trim() && !isComment(d.l)).length;
+  const tagRe = new RegExp(String(vals.tag).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'), 'i');
+  const marked = newLines.some(l => isComment(l) && /begin/i.test(l) && tagRe.test(l));
+  const problems = [];
+  if (lost.length) problems.push({ kind: 'lost', lines: lost.slice(0, 30), count: lost.length });
+  if (pol.modification_rules !== 'off' && addedCode > 0 && !marked) problems.push({ kind: 'unmarked', count: addedCode });
+  return { problems, lost, addedCode, marked };
+}
+function modificationProblemText(problems, es = false) {
+  return problems.map(p => p.kind === 'lost'
+    ? (es ? `${p.count} línea(s) de código anterior se quitaron sin dejarlas comentadas (p. ej. "${p.lines[0]}")` : `${p.count} line(s) of the previous code were removed without leaving them commented out (e.g. "${p.lines[0]}")`)
+    : (es ? `${p.count} línea(s) de código agregadas sin la marca BEGIN / END del caso` : `${p.count} added code line(s) without the case's BEGIN / END mark`)).join('; ');
+}
+
 function lineDiff(oldText, newText) {
   const a = String(oldText ?? '').replace(/\r\n/g, '\n').split('\n');
   const b = String(newText ?? '').replace(/\r\n/g, '\n').split('\n');
@@ -5946,7 +6016,7 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
   async function keepSapPrevVersion(obj, cfg, newCode) {
     const pol = implPolicy(settings);
     const keep = Math.min(20, Math.floor(implNum(pol, 'keep_prev_versions', 0)));
-    if (!keep || !newCode || !obj?.name) return true;
+    if ((!keep && pol.modification_check === 'off') || !newCode || !obj?.name) return true;
     const r = await sapFetchSourceDetail(cfg, obj.type, obj.name);
     if (r.notFound) return true;                      // new object: nothing to keep
     if (r.error || r.source == null) {
@@ -5957,6 +6027,17 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
     }
     const src = String(r.source);
     if (!src.trim()) return true;
+    // Changes to existing code: replaced code kept as a comment, added code marked (modification_check)
+    const _mc = modificationCheck(src, newCode, pol, modificationVals(pol, { caseData, transport: obj.transport || transportReq || '', user: auth?.profile?.full_name ?? '' }));
+    if (_mc.problems.length && codeHash(src) !== codeHash(newCode)) {
+      const _txt = modificationProblemText(_mc.problems);
+      if (pol.modification_check === 'block') {
+        updateObj(obj.id, { status: 'error', error: `Changes to existing code: ${_txt}. Not written — regenerate it (the rules are in the prompt) or set "Check of changes to existing code" to Warn.` });
+        addLog(`${obj.name}: ✗ changes to existing code: ${_txt} — not written.`, 'error');
+        return false;
+      }
+      addLog(`${obj.name}: ! changes to existing code: ${_txt}.`, 'warn');
+    }
     const hash = codeHash(src);
     if (hash === codeHash(newCode)) return true;      // SAP already has this code
     const prev = (liveRef.current[obj.id]?.sapPrevVersions ?? obj.sapPrevVersions ?? []);
@@ -5965,6 +6046,7 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
     const entry = { at: new Date().toISOString(), by: auth?.profile?.full_name ?? auth?.user?.email ?? null,
       env: cfg?.name ?? null, transport: obj.appliedTransport ?? obj.transport ?? null, hash, chars: src.length,
       truncated: src.length > max, source: src.slice(0, max) };
+    if (!keep) return true;
     updateObj(obj.id, { sapPrevVersions: [entry, ...prev].slice(0, keep) });
     addLog(`${obj.name}: previous version in SAP kept (${src.length} characters) before writing.`, 'info');
     return true;
@@ -6597,6 +6679,8 @@ verdict = ok only when no item is partial or missing.`;
     const isNew = o.reviewSource == null;
     const diff = isNew ? null : lineDiff(o.reviewSource, o.generatedCode);
     const added = diff ? diff.filter(d => d.t === '+').length : 0;
+    const _mpol = implPolicy(settings);
+    const modReview = isNew ? { problems: [] } : modificationCheck(o.reviewSource, o.generatedCode, _mpol, modificationVals(_mpol, { caseData, transport: o.transport || transportReq || '', user: auth?.profile?.full_name ?? '' }));
     const removed = diff ? diff.filter(d => d.t === '-').length : 0;
     // Unchanged runs longer than 6 lines are folded (3 lines of context on each side).
     const rows = [];
@@ -6633,6 +6717,13 @@ verdict = ok only when no item is partial or missing.`;
           </button>
           {diff && !reviewFolded && <button type="button" onClick={() => setReviewShowAll(v => !v)} className="text-[11px] text-violet-700 dark:text-violet-300 underline">{reviewShowAll ? L('Fold unchanged lines', 'Plegar líneas sin cambios') : L('Show the whole source', 'Ver el código completo')}</button>}
         </div>
+        {modReview.problems.length > 0 && (
+          <div className={`px-3 py-1.5 text-[11px] border-b ${implPolicy(settings).modification_check === 'block' ? 'bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800' : 'bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'}`}>
+            <p className="font-semibold">{L('Changes to existing code', 'Cambios al código existente')}: {modificationProblemText(modReview.problems, uiLang === 'es')}.</p>
+            {modReview.lost?.length > 0 && <p className="font-mono mt-0.5 opacity-80 truncate">{modReview.lost.slice(0, 5).join(' · ')}</p>}
+            <p className="mt-0.5">{implPolicy(settings).modification_check === 'block' ? L('It will not be written: regenerate it with a note (e.g. "keep the replaced code commented out").', 'No se va a escribir: regenera con una nota (p. ej. "deja comentado el código reemplazado").') : L('Warning only (Settings → SAP MCP ADT Policy → Changes to existing code).', 'Solo advertencia (Configuración → Política MCP ADT → Cambios al código existente).')}</p>
+          </div>
+        )}
         <div className={`max-h-[32rem] overflow-auto text-[11px] font-mono leading-relaxed ${reviewFolded ? 'hidden' : ''}`}>
           {diff ? rows.map((r, i) => (
             <div key={i} className={`px-3 whitespace-pre ${r.t === '+' ? 'bg-green-50 text-green-900 dark:bg-green-900/25 dark:text-green-200' : r.t === '-' ? 'bg-red-50 text-red-900 dark:bg-red-900/25 dark:text-red-200' : r.t === '…' ? 'text-gray-400 italic bg-gray-50 dark:bg-white/5' : 'text-gray-700 dark:text-white/70'}`}>
@@ -7387,6 +7478,7 @@ Output ONLY the ABAP source code, no explanations.`;
             }
             addLog(`${obj.name}: already in SAP — revising its current version (${_cur.length} characters) instead of writing a new one.`, 'generating');
             existingBlock = `\n\nCURRENT VERSION IN SAP OF ${obj.name} — this object already exists (developed earlier for this case). Revise it so it meets the description: keep its structure, names, signatures and everything that already complies; change only what is missing or wrong; do not remove methods other objects may use. Output the complete revised source.\n${_cur}`;
+            existingBlock += modificationRulesText(implPol, modificationVals(implPol, { caseData, transport: obj.transport || runTransport || transportReq || '', user: auth?.profile?.full_name ?? '' }));
             existingBlock += interfaceBlock;
             if (interfaceBlock) updateObj(obj.id, { interfaceContext: interfaceBlock.slice(0, 30000) });
           } else if (obj.existingInSap) {
@@ -10719,6 +10811,18 @@ function SapMcpPolicyPanel({ auth }) {
         opts: [['stop', 'Stop the run'], ['warn', 'Warn only'], ['off', 'Off']] },
       { key: 'existing_detect_max_tokens', kind: 'number', min: 1000, label: 'Detection max tokens', desc: 'Maximum output tokens of one detection.' },
       { key: 'existing_detect_max_age_min', kind: 'number', min: 0, label: 'Detect again after (minutes)', desc: 'A run — of one object or of all — detects again first when the last detection is older than this, or when the blueprint changed. 0 = before every run.' },
+    ]},
+    { title: 'Changes to existing code', fields: [
+      { key: 'modification_rules', kind: 'select', label: 'Mark the changes', desc: 'When the platform revises an object that already exists in SAP, the model must put every added block between BEGIN / END comment lines of the case and, for code it replaces, leave the old code commented out with its own comment line instead of deleting it.',
+        opts: [['on', 'On'], ['off', 'Off']] },
+      { key: 'modification_old_code', kind: 'select', label: 'Replaced code', desc: 'Comment out = the old code stays in the object, commented out, after its comment line. Delete = it may be removed (the new code is still marked).',
+        opts: [['comment', 'Comment it out'], ['delete', 'Delete it']] },
+      { key: 'modification_tag', kind: 'text', label: 'Tag of the marks', desc: 'Identifies the change in the comments. Placeholders: {case_ref} {transport} {case_id}.' },
+      { key: 'modification_mark_begin', kind: 'text', label: 'Begin of added code', desc: 'Comment line before each added block. Placeholders: {tag} {date} {user} {reason} (the model writes the reason). ABAP comments start with " (or * in column 1).' },
+      { key: 'modification_mark_end', kind: 'text', label: 'End of added code', desc: 'Comment line after each added block. Placeholders: {tag} {date} {user}.' },
+      { key: 'modification_mark_commented', kind: 'text', label: 'Before commented-out code', desc: 'Comment line before the old code left commented out. Placeholders: {tag} {date} {user} {reason}.' },
+      { key: 'modification_check', kind: 'select', label: 'Check of changes to existing code', desc: 'Before writing (and in the review): previous code lines that are neither in the new code nor left commented out, and added code with no BEGIN mark of the case. Block = the object is not written. Warn = shown in the review and the log.',
+        opts: [['warn', 'Warn'], ['block', 'Block the write'], ['off', 'Off']] },
     ]},
     { title: 'Package check before the release', fields: [
       { key: 'package_check', kind: 'select', label: 'Check the package of the objects in SAP', desc: 'Adds "Package in SAP" to Results and to Transports → Release: a read-only search in SAP (no AI) reads the package of each blueprint object (key-user fields by their generated objects) and flags the ones in a local package, which cannot be transported.',
