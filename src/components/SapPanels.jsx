@@ -1089,6 +1089,7 @@ async function sapFetchSourceDetail(config, objectType, objectName) {
   const enc = encodeURIComponent(String(objectName ?? '').toLowerCase());
   const path = objectType === 'interface_def' ? `/sap/bc/adt/oo/interfaces/${enc}/source/main`
     : objectType === 'structure_def' ? `/sap/bc/adt/ddic/structures/${enc}/source/main`
+    : objectType === 'ddls_def' ? `/sap/bc/adt/ddic/ddl/sources/${enc}/source/main`
     : sapObjectPath(objectType, objectName);
   if (!path) return { error: 'no source path for this object type' };
   try {
@@ -7134,6 +7135,18 @@ Output ONLY the ABAP source code, no explanations.`;
                 else addLog(`${obj.name}: could not read interface ${ifn.toUpperCase()} (${_ifr.error ?? 'not found'}) — the model will not see its exact field names.`, 'warn');
               }
               if (interfaceBlock) addLog(`${obj.name}: read ${_ifs.length} interface definition(s) from SAP for exact field names.`, 'generating');
+              // CDS views the class reads (I_* / C_* / Z*/Y* views named in its source, the description or the
+              // last proposal): read their definition so the model uses their real field names.
+              const _cdsText = `${_cur}\n${obj.description ?? ''}\n${obj.reviewPrevProposal ?? ''}`;
+              const _cds = [...new Set([..._cdsText.matchAll(/\b([ICRZY]_[A-Za-z0-9_]{3,})\b/g)].map(m => m[1].toUpperCase()))]
+                .filter(n => !/^(?:ZZ1_|YY1_|ZCL_|YCL_|ZIF_|YIF_|ZCX_|ZE26)/.test(n)).slice(0, 5);
+              for (const v of _cds) {
+                const _vr = await sapFetchSourceDetail(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, 'ddls_def', v);
+                if (_vr.source) {
+                  interfaceBlock += `\n\nCDS VIEW ${v} (read from SAP — use exactly these field names, e.g. in SELECT and in TYPE ${v.toLowerCase()}-<field>):\n${_vr.source.slice(0, 8000)}`;
+                  addLog(`${obj.name}: read CDS view ${v} from SAP.`, 'generating');
+                }
+              }
             }
             addLog(`${obj.name}: already in SAP — revising its current version (${_cur.length} characters) instead of writing a new one.`, 'generating');
             existingBlock = `\n\nCURRENT VERSION IN SAP OF ${obj.name} — this object already exists (developed earlier for this case). Revise it so it meets the description: keep its structure, names, signatures and everything that already complies; change only what is missing or wrong; do not remove methods other objects may use. Output the complete revised source.\n${_cur}`;
