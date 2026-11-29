@@ -54,33 +54,49 @@ async function adtGet(env, path) {
   return fetch(`${base}${path}`, { method: "GET", headers, credentials: proxyUrl ? "same-origin" : "omit", signal: AbortSignal.timeout(30000) });
 }
 
-// Objects in SAP named `name` (or starting with it, for key-user fields), with their package.
-export async function sapObjectsWithPackage(env, name) {
-  const n = String(name).toUpperCase();
-  const field = isKeyUserField(n);
-  const q = encodeURIComponent(field ? `${n}*` : n);
-  const res = await adtGet(env, `/sap/bc/adt/repository/informationsystem/search?operation=quickSearch&query=${q}&maxResults=${field ? 50 : 10}`);
+async function adtSearch(env, query, max) {
+  const res = await adtGet(env, `/sap/bc/adt/repository/informationsystem/search?operation=quickSearch&query=${encodeURIComponent(query)}&maxResults=${max}`);
   if (!res.ok) throw new Error(`SAP search HTTP ${res.status}`);
-  const xml = await res.text();
-  const doc = new DOMParser().parseFromString(xml, "application/xml");
-  const refs = [...doc.getElementsByTagNameNS("*", "objectReference")];
-  return refs.map(r => ({
+  const doc = new DOMParser().parseFromString(await res.text(), "application/xml");
+  return [...doc.getElementsByTagNameNS("*", "objectReference")].map(r => ({
     name: (r.getAttribute("adtcore:name") ?? "").toUpperCase(),
     type: r.getAttribute("adtcore:type") ?? "",
     pkg: (r.getAttribute("adtcore:packageName") ?? "").toUpperCase(),
-  })).filter(o => (field ? o.name.startsWith(n) : o.name === n) && !/^DEVC/.test(o.type));
+  })).filter(o => !/^DEVC/.test(o.type));
 }
 
-// Checks every target object. status: ok | local | other (another package than the case's) | missing | error.
+// A key-user field's name carries the suffix of its business context / node (ZZ1_DEST_TZ2_TOR on the freight
+// order root), while its generated objects (data element, code list…) use the base name (ZZ1_DEST_TZ2).
+const fieldBase = n => n.replace(/_[A-Z0-9]{2,4}$/, "");
+
+// Objects in SAP named `name` (key-user fields: their generated objects), with their package.
+// `otherNames`: the other key-user fields checked, so a field does not take the objects of a longer one
+// (ZZ1_DEST_TZ2_TXT belongs to ZZ1_DEST_TZ2_TXT_TOR, not to ZZ1_DEST_TZ2_TOR).
+export async function sapObjectsWithPackage(env, name, otherNames = []) {
+  const n = String(name).toUpperCase();
+  if (!isKeyUserField(n)) return (await adtSearch(env, n, 10)).filter(o => o.name === n);
+  let found = (await adtSearch(env, `${n}*`, 50)).filter(o => o.name.startsWith(n));
+  const base = fieldBase(n);
+  if (!found.length && base !== n) {
+    const others = otherNames.map(x => String(x).toUpperCase()).filter(x => x !== n).map(fieldBase).filter(b => b !== base && b.startsWith(base));
+    found = (await adtSearch(env, `${base}*`, 50))
+      .filter(o => o.name.startsWith(base) && !others.some(b => o.name.startsWith(b)));
+  }
+  return found;
+}
+
+// Checks every target object. status: ok | local | other (another package than the case's) | missing | unknown (key-user field not found by the search) | error.
 export async function checkBlueprintPackages(env, objects, { expectedPackage = "", locals = [] } = {}) {
   const exp = String(expectedPackage ?? "").toUpperCase();
   const results = [];
-  for (const o of packageCheckTargets(objects)) {
+  const targets = packageCheckTargets(objects);
+  for (const o of targets) {
     try {
-      const found = await sapObjectsWithPackage(env, o.name);
+      const found = await sapObjectsWithPackage(env, o.name, targets.filter(t => isKeyUserField(t.name)).map(t => t.name));
       const pkgs = [...new Set(found.map(f => f.pkg).filter(Boolean))];
       const local = pkgs.filter(p => isLocalPackage(p, locals));
-      const status = !found.length ? "missing"
+      // A key-user field whose generated objects the search does not return: its package is unknown (not "missing").
+      const status = !found.length ? (isKeyUserField(o.name) ? "unknown" : "missing")
         : local.length ? "local"
         // Key-user fields go to the package the Adaptation Transport Organizer sets, not the case's.
         : exp && !isKeyUserField(o.name) && pkgs.some(p => p !== exp) ? "other" : "ok";
@@ -94,6 +110,7 @@ export async function checkBlueprintPackages(env, objects, { expectedPackage = "
     local: results.filter(r => r.status === "local").length,
     other: results.filter(r => r.status === "other").length,
     missing: results.filter(r => r.status === "missing").length,
+    unknown: results.filter(r => r.status === "unknown").length,
     errors: results.filter(r => r.status === "error").length,
   };
 }

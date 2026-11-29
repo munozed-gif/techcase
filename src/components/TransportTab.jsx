@@ -644,6 +644,8 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
       try { chk = await runPackageCheck({ env: releaseEnv, caseId: _pkgCase, settings, ssCtx }); }
       catch (e) { _pkgWarn.push(`! Package check could not run: ${e.message}`); }
       const local = (chk?.results ?? []).filter(x => x.status === 'local');
+      const unknown = (chk?.results ?? []).filter(x => x.status === 'unknown');
+      if (unknown.length) _pkgWarn.push(`! Package not determined for ${unknown.map(x => x.name).join(', ')} (key-user fields): check them in "Register Extensions for Transport".`);
       if (local.length) {
         const list = local.map(x => `${x.name} (${x.packages.join(', ')})`).join(', ');
         if (_pkgPol.onRelease === 'block') {
