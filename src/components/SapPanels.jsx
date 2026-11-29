@@ -6558,11 +6558,24 @@ Answer ONLY with this JSON (texts in the language of the descriptions):
     const tag = '[Existe en SAP] ';
     updateObj(o.id, { name: m.sapName, previousName: o.name, existingInSap: true,
       description: String(o.description ?? '').startsWith('[Existe en SAP') ? o.description : tag + (o.description ?? '') });
+    renameReferences(o.name, m.sapName, [o.id]);
     const chk = existingCheckRef.current;
     const next = { ...chk, matches: (chk?.matches ?? []).map(x => x === m || (x.blueprintId === m.blueprintId && x.sapName === m.sapName) ? { ...x, state: 'applied' } : x) };
     next.sig = bpSig(objectsRef.current.map(liveObj));
     saveExistingCheck(next);
   }
+  // A blueprint object renamed or merged: the other objects' descriptions that name it now name the SAP
+  // object, so their generation and their SAP verification compare against the right name.
+  function renameReferences(oldName, newName, skipIds = []) {
+    if (!oldName || !newName || oldName.toUpperCase() === newName.toUpperCase()) return;
+    const re = new RegExp(`\\b${oldName.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&')}\\b`, 'gi');
+    objectsRef.current.map(liveObj).forEach(x => {
+      if (skipIds.includes(x.id) || !re.test(String(x.description ?? ''))) return;
+      re.lastIndex = 0;
+      updateObj(x.id, { description: String(x.description).replace(re, newName) });
+    });
+  }
+
   // Merge a duplicate into the blueprint object that already maps to the same SAP object: its requirements
   // go into that object's description, it is excluded, and the objects that depended on it depend on that one.
   function mergeExistingMatch(m) {
@@ -6571,6 +6584,7 @@ Answer ONLY with this JSON (texts in the language of the descriptions):
     if (!dup || !into) return;
     updateObj(into.id, { description: `${into.description ?? ''}\n[Incluye el rol de ${dup.name}, que en SAP es esta misma clase] ${dup.description ?? ''}` });
     updateObj(dup.id, { status: 'skipped', mergedInto: into.id, appliedNote: `Merged into ${into.name}: the same object in SAP.`, error: null });
+    renameReferences(dup.name, into.name, [dup.id]);
     objs.filter(o => (o.dependsOn ?? []).includes(dup.id)).forEach(o => updateObj(o.id, {
       dependsOn: [...new Set((o.dependsOn ?? []).map(d => d === dup.id ? into.id : d))].filter(d => d !== o.id) }));
     const chk = existingCheckRef.current;
