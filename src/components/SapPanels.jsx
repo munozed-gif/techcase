@@ -3237,7 +3237,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
       return;
     }
 
-    const deployedVer = healthData?.version ?? serverVer ?? null;
+    const deployedVer = healthData?.version ?? null;
     // In ADT mode there's no "bundled version" to compare against — skip mismatch check
     const verMismatch = !isAdtMcpMode && deployedVer && bundledVersion && bundledVersion !== '?' && deployedVer !== bundledVersion;
     const mcpExtra = { deployedVersion: deployedVer, bundledVersion, needsDeploy: verMismatch };
@@ -6792,7 +6792,6 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
           if (registeredUrl && registeredUrl !== freshMcpUrl) {
             addLog(`ADT bridge URL updated from registry: ${registeredUrl}`, 'info');
             freshMcpUrl = registeredUrl;
-            if (onUpdateMcpUrl) onUpdateMcpUrl(registeredUrl);
           }
         }
       } catch { /* best-effort */ }
@@ -7355,9 +7354,12 @@ Output ONLY the ABAP source code, no explanations.`;
       return;
     }
     updateObj(obj.id, { status: 'applying', stage: sapIsCreateOnly(obj.type) ? 'creating' : 'updating', applyingAt: new Date().toISOString(), error: null });
+    try {
     // In ADT mode: always route through ADT bridge (same chain as infrastructure check)
     // In custom mode: use vm_tunnel_registry (custom server proxy)
+    const isAdtMcpMode = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConfig?.mcp_type);
     let applyVia = null;
+    let adtBase = '';   // bridge address, also shown in the log below
     if (isAdtMcpMode) {
       // Priority: project-level override → per-environment URL → global system_settings fallback.
       const _projId = caseData.project_id ?? null;
@@ -7366,7 +7368,7 @@ Output ONLY the ABAP source code, no explanations.`;
       const _activeEnvId   = _projId ? ((settings['sap_project_env'] ?? {})[_projId] ?? '') : '';
       const _envOverrideUrl = _activeEnvId ? (_projOverrides[_activeEnvId]?.adt_mcp_url ?? '') : '';
       const _legacyProjUrl  = _projId ? ((settings['sap_project_adt_url'] ?? {})[_projId] ?? '') : '';
-      let adtBase = (_envOverrideUrl || _legacyProjUrl || sapConfig.adt_mcp_url || '').trim().replace(/\/$/, '');
+      adtBase = (_envOverrideUrl || _legacyProjUrl || sapConfig.adt_mcp_url || '').trim().replace(/\/$/, '');
       if (!adtBase) {
         try {
           const { data: sData } = await supabase
@@ -7426,6 +7428,13 @@ Output ONLY the ABAP source code, no explanations.`;
         : result.error || detail;
       updateObj(obj.id, { status: 'generated', error: detail });
       addLog(`${obj.name}: ✗ ${hint}`, 'error');
+    }
+    } catch (e) {
+      // Anything unexpected (before or after the request): never leave the object stuck in "applying".
+      const msg = (e?.message ?? String(e)).slice(0, 200);
+      updateObj(obj.id, { status: obj.reviewSource != null ? 'review' : 'generated', stage: null, applyingAt: null,
+        error: L(`The write was interrupted: ${msg}. Check in ADT whether the object changed before writing again.`, `La escritura se interrumpió: ${msg}. Revisa en ADT si el objeto cambió antes de volver a escribir.`) });
+      addLog(`${obj.name}: ✗ ${L('write interrupted', 'escritura interrumpida')} — ${msg}`, 'error');
     }
   }
 
