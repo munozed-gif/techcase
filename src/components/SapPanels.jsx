@@ -6476,6 +6476,24 @@ verdict = ok only when no item is partial or missing.`;
   const [toolsOpen, setToolsOpen] = useState(() => new Set());
   function toolsCard(titleEn, titleEs, content) {
     if (!content || !selectedObj) return null;
+    // A finished object (done / excluded) has nothing left to create: no generation buttons. A guide
+    // generated earlier is still shown, read-only.
+    if (['done', 'skipped'].includes(selectedObj.status)) {
+      const sp = configOps?.manualSpecs?.[selectedObj.id] ?? {};
+      const saved = [[L('Creation guide', 'Guía de creación'), sp.spec], [L('ADT code', 'Código ADT'), sp.adtCode], [L('Configuration script', 'Script de configuración'), sp.configScript], ['BCset', sp.bcsetInfo]].filter(([, t]) => t);
+      if (!saved.length) return null;
+      content = (
+        <div className="space-y-2">
+          <p className="text-xs text-gray-500 dark:text-white/45">{L('The object is done: this is the guide used, for reference only.', 'El objeto está listo: esta es la guía que se usó, solo como referencia.')}</p>
+          {saved.map(([t, txt]) => (
+            <div key={t}>
+              <p className="text-[11px] font-semibold text-gray-600 dark:text-white/60">{t}</p>
+              <pre className="text-xs text-gray-800 dark:text-white/80 font-mono leading-relaxed whitespace-pre-wrap bg-gray-100 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-lg p-3 max-h-[28rem] overflow-y-auto">{txt}</pre>
+            </div>
+          ))}
+        </div>
+      );
+    }
     const key = selectedObj.id, open = toolsOpen.has(key);
     return (
       <div className="mt-3 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 overflow-hidden">
