@@ -7138,8 +7138,9 @@ Output ONLY the ABAP source code, no explanations.`;
               // CDS views the class reads (I_* / C_* / Z*/Y* views named in its source, the description or the
               // last proposal): read their definition so the model uses their real field names.
               const _cdsText = `${_cur}\n${obj.description ?? ''}\n${obj.reviewPrevProposal ?? ''}`;
-              const _cds = [...new Set([..._cdsText.matchAll(/\b([ICRZY]_[A-Za-z0-9_]{3,})\b/g)].map(m => m[1].toUpperCase()))]
-                .filter(n => !/^(?:ZZ1_|YY1_|ZCL_|YCL_|ZIF_|YIF_|ZCX_|ZE26)/.test(n)).slice(0, 5);
+              // Case-insensitive (sources write i_address_2); released I_/C_/R_ views first, then Z/Y views.
+              const _cds = [...new Set([..._cdsText.matchAll(/\b((?:I|C|R)_[A-Za-z][A-Za-z0-9_]{2,}|[ZY](?:I|C|R)_[A-Za-z0-9_]{3,})\b/gi)].map(m => m[1].toUpperCase()))]
+                .sort((x, y) => (/^I_/.test(y) ? 1 : 0) - (/^I_/.test(x) ? 1 : 0)).slice(0, 6);
               for (const v of _cds) {
                 const _vr = await sapFetchSourceDetail(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, 'ddls_def', v);
                 if (_vr.source) {
