@@ -8872,6 +8872,7 @@ Plan the checks as numbered steps and run them, for example:
 5. Test data in THIS client: records the tests need (e.g. documents named by the consultant) exist and have the inputs the logic reads; when possible, reproduce the logic read-only (same SELECTs) and state the value the test should show.
 6. Anything else the case needs before testing (authorizations are not checked).
 For each step state the result: pass (checked and correct), fail (checked and wrong or missing), warn (works but with a risk) or skipped (could not be checked with the tools, say why).
+Limits of the read tools — do not report them as failures of the solution: (a) the query tool reads CDS views WITHOUT privileged access, so a view with access control (e.g. @AccessControl.authorizationCheck #MANDATORY / #PRIVILEGED_ONLY, such as I_Address_2) can return no rows to the tool while the code, which reads it WITH PRIVILEGED ACCESS, gets them: read the underlying tables (e.g. ADRC) to check the data and mark the step warn, not fail, when only the view is empty. (b) Fields filled by an enhancement (BAdI) stay empty in the database until the document is processed (saved / planned) after the enhancement was activated: empty values on documents not changed since then are expected, not a failure.
 
 Answer ONLY with this JSON (texts in Spanish):
 {"verdict":"ready"|"ready_with_warnings"|"not_ready","summary":"two sentences",
