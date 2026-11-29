@@ -6373,11 +6373,15 @@ verdict = ok only when no item is partial or missing.`;
         <ul className={`${box} space-y-0.5`}>
           {deps.map(d => <li key={d.id}><span className="font-mono">{d.name}</span> · {(uiLang === 'es' ? { planned: 'planificado', manual: 'manual', done: 'listo', skipped: 'excluido', review: 'en revisión', error: 'error', inactive: 'inactivo', blocked: 'bloqueado' } : {})[d.status] ?? d.status}{d.sapVerify ? ` · ${L('SAP', 'SAP')}: ${d.sapVerify.result}` : ''}</li>)}
         </ul>) : null,
-      verify: stepVerifyDetail(o),
+      verify: stepVerifyDetail(o) ?? (o.error ? <p className={`${box} text-red-600 dark:text-red-400`}>{o.error}</p> : null),
       gen: o.status === 'review' && o.generatedCode ? <div className="mt-2">{reviewPanel(o)}</div>
         : o.generatedCode ? <pre className="mt-2 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-black/40 text-green-700 dark:text-green-300 text-xs p-3 overflow-auto max-h-[32rem] leading-relaxed">{o.generatedCode}</pre> : null,
       cov: null,   // rendered below (detail of the check)
-      write: stepWriteDetail(o),
+      write: (stepWriteDetail(o) || (o.error && !isManual)) ? (
+        <div className="mt-2 space-y-1.5">
+          {o.error && !isManual && <p className="text-xs text-red-600 dark:text-red-400 flex items-start gap-1"><AlertTriangle size={11} className="mt-0.5 shrink-0" />{o.error}</p>}
+          {stepWriteDetail(o)}
+        </div>) : null,
     };
     // A step under review (code generation) starts unfolded; clicking toggles it either way.
     const isStepOpen = k => openSteps.has(`${o.id}:${k}`) !== (k === 'gen' && o.status === 'review');
@@ -7983,11 +7987,6 @@ Output ONLY the ABAP source code, no explanations.`;
                   <p className="font-mono font-bold text-gray-900">{selectedObj.name}</p>
                   <p className="flex items-center gap-1 text-xs text-gray-500 mt-0.5">{BP_TYPES[selectedObj.type]?.label ?? selectedObj.type} · {selectedObj.phase} · {selectedObj.aiCapable ? <><Sparkles size={10} /> AI-capable</> : <><Settings size={10} /> Manual</>}</p>
                   <div className="mt-3">{implChecklist(liveObj(selectedObj), { standalone: true })}</div>
-                  {selectedObj.error && (
-                    <p className="text-xs text-red-600 mt-1 flex items-center gap-1">
-                      <AlertTriangle size={11} />{selectedObj.error}
-                    </p>
-                  )}
                   {selectedObj.status === 'applying' && selectedObj.stage && (
                     <p className="text-xs text-amber-600 mt-1">Applying — {selectedObj.stage === 'creating' ? 'creating in SAP' : 'updating in SAP'}…</p>
                   )}
