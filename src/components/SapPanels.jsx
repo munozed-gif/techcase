@@ -7404,7 +7404,10 @@ Output ONLY the ABAP source code, no explanations.`;
         // transport): revise its current version instead of overwriting it with a new one.
         let existingBlock = '';
         let existingSource = null;   // current version in SAP, shown in the review before writing
-        if (implPol.revise_existing !== 'off' && !ddicPrompt && !obj.previousCode && sapConfig?.host) {
+        // A regenerated object that was already written to SAP is revised from its version IN SAP (the truth, which
+        // the change rules and the check before writing compare with), not from the platform's last proposal.
+        const _reviseFromSap = !obj.previousCode || !!obj.appliedAt || !!obj.existingInSap;
+        if (implPol.revise_existing !== 'off' && !ddicPrompt && _reviseFromSap && sapConfig?.host) {
           const _via = freshMcpUrl ? `${freshMcpUrl}/sap-proxy` : null;
           const _rd = await sapFetchSourceDetail(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, obj.type, obj.name);
           const _cur = _rd.source ?? null;
@@ -7497,7 +7500,7 @@ Output ONLY the ABAP source code, no explanations.`;
           + (prevProposal ? `\n\nYOUR PREVIOUS PROPOSAL (start from it: keep everything the notes do not ask to change — every earlier fix must stay):\n${prevProposal}` : '')
           + (reviewNotes ? `\n\nREVIEWER NOTES — apply ALL of them (earlier rounds still apply):\n${reviewNotes}` : '')
           + (runFeedback ? `\n\nFEEDBACK FROM PREVIOUS RUNS — apply it to this object where relevant:\n${runFeedback}` : '')
-          + (obj.previousCode ? `\n\nPREVIOUS VERSION OF ${obj.name} (revise it per the feedback; keep what still applies):\n${String(obj.previousCode).slice(0, implNum(implPol, 'previous_code_chars', 0))}` : '');
+          + (obj.previousCode && !existingBlock ? `\n\nPREVIOUS VERSION OF ${obj.name} (revise it per the feedback; keep what still applies):\n${String(obj.previousCode).slice(0, implNum(implPol, 'previous_code_chars', 0))}` : '');
         if (runFeedback) addLog(`${obj.name}: applying run feedback${obj.previousCode ? ' to the previous version' : ''}.`, 'generating');
         // In ADT mode, Cloudflare quick tunnels block SSE from Anthropic's servers,
         // so MCP for generation never works. Skip it — generation goes directly.
