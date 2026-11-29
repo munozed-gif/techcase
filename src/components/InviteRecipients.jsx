@@ -49,7 +49,7 @@ export function InviteRecipients({ role, tpl, dirty, es, settings, ssCtx, auth }
 
   async function loadHistory() {
     const { data, error } = await supabase.from("prospect_invites")
-      .select("id, email, first_name, last_name, company, status, created_at, sent_at, clicked_at, registered_at, campaign_id")
+      .select("id, email, first_name, last_name, company, status, created_at, sent_at, clicked_at, registered_at, campaign_id, opened_at, bounced_at, reminder_count")
       .eq("role", role).order("created_at", { ascending: false }).limit(300);
     if (!error) setHistory(data ?? []);
   }
@@ -108,11 +108,17 @@ export function InviteRecipients({ role, tpl, dirty, es, settings, ssCtx, auth }
 
   const counts = useMemo(() => {
     const c = {};
-    (history ?? []).forEach(x => { c[x.status] = (c[x.status] ?? 0) + 1; });
+    (history ?? []).forEach(x => { const k = shownStatus(x); c[k] = (c[k] ?? 0) + 1; });
     return c;
   }, [history]);
   const savePolicy = (k, v) => ssCtx.setSettingEntry(POLICY, k, v);
   const st = s => INVITE_STATUS[s] ?? [s, s, "gray"];
+  // "opened" and "bounced" come from their timestamps (the status column keeps sent / failed).
+  function shownStatus(x) {
+    if (x.status === "sent" && x.opened_at) return "opened";
+    if (x.status === "failed" && x.bounced_at) return "bounced";
+    return x.status;
+  }
 
   return (
     <>
@@ -221,7 +227,7 @@ export function InviteRecipients({ role, tpl, dirty, es, settings, ssCtx, auth }
                 <tr key={x.id} className="border-t border-gray-100 dark:border-white/5">
                   <td className="py-1 pr-2 text-gray-800 dark:text-white/80">{[x.first_name, x.last_name].filter(Boolean).join(" ") || "—"}<span className="block text-gray-400">{x.email}</span></td>
                   <td className="py-1 pr-2 text-gray-500">{x.company}</td>
-                  <td className="py-1 pr-2"><span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${TONE[st(x.status)[2]]}`}>{st(x.status)[es ? 1 : 0]}</span></td>
+                  <td className="py-1 pr-2"><span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${TONE[st(shownStatus(x))[2]]}`}>{st(shownStatus(x))[es ? 1 : 0]}</span>{x.reminder_count > 0 && <span className="ml-1 text-[10px] text-gray-400">+{x.reminder_count} {L("reminder", "recordatorio")}</span>}</td>
                   <td className="py-1 text-gray-400 whitespace-nowrap">{new Date(x.created_at).toLocaleDateString(es ? "es" : "en")}</td>
                 </tr>))}</tbody>
             </table>

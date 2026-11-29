@@ -1,12 +1,14 @@
 // Invitaciones: promotional invitation e-mails to prospects, one tab per role.
 // Phase 1: content blocks, AI generation from platform facts, editable preview, template per role.
 // Phase 2: recipients (paste / CSV), test e-mail, sending with personal links and unsubscribe, history.
+// Phase 3: Results tab (funnel per send and role, reminders); opens / deliveries / bounces tracked server-side.
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, CheckCircle2, Loader2, Mail, Monitor, RotateCcw, Save, Smartphone, Sparkles, Users } from "lucide-react";
 import { useT } from "../i18n/index.jsx";
 import { useSystemSettings, usePermissions } from "../hooks/useSystemSettings.jsx";
 import { callClaude } from "../lib/utils.js";
 import { InviteRecipients, buildInviteEmail } from "../components/InviteRecipients.jsx";
+import { InviteResults } from "../components/InviteResults.jsx";
 import { INVITE_ROLES, INVITE_BLOCKS, blocksForRole, defaultFacts, defaultTemplate, buildInvitePrompt } from "../lib/prospectInvites.js";
 
 const KEY = "prospect_invite_templates";
@@ -38,6 +40,7 @@ export function InvitationsView({ auth }) {
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState(null);
   const [device, setDevice] = useState("desktop");
+  const [view, setView] = useState("compose"); // compose | results
   useEffect(() => { setTpl(initial); setDirty(false); setErr(null); setSavedAt(null); }, [role]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!dirty) setTpl(initial); }, [initial]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -104,6 +107,14 @@ export function InvitationsView({ auth }) {
         <p className="text-sm text-gray-500 dark:text-white/50 mt-0.5">{L("Promotional e-mails to invite prospects to the platform, one presentation per role.", "Correos promocionales para invitar prospectos a la plataforma, una presentación por rol.")}</p>
       </div>
 
+      <div className="inline-flex rounded-xl border border-gray-200 dark:border-white/10 p-0.5 bg-gray-50 dark:bg-white/5">
+        {[["compose", L("Design and send", "Diseñar y enviar")], ["results", L("Results", "Resultados")]].map(([k, lb]) => (
+          <button key={k} type="button" onClick={() => setView(k)}
+            className={`px-3 py-1.5 text-sm font-semibold rounded-lg ${view === k ? "bg-white dark:bg-gray-800 text-blue-700 dark:text-blue-300 shadow-sm" : "text-gray-500 dark:text-white/50"}`}>{lb}</button>
+        ))}
+      </div>
+
+      {view === "results" ? <InviteResults es={es} settings={settings} ssCtx={ssCtx} auth={auth} /> : (<>
       {/* Role tabs */}
       <div className="flex gap-1 border-b border-gray-200 dark:border-white/10 overflow-x-auto">
         {INVITE_ROLES.map(x => (
@@ -235,6 +246,7 @@ export function InvitationsView({ auth }) {
           <InviteRecipients role={role} tpl={tpl} dirty={dirty} es={es} settings={settings} ssCtx={ssCtx} auth={auth} />
         </div>
       </div>
+      </>)}
     </div>
   );
 }

@@ -236,7 +236,8 @@ export const SKIP_REASONS = {
   daily_limit: ["Daily limit reached", "Límite diario alcanzado"],
 };
 export const INVITE_STATUS = {
-  queued: ["Queued", "En cola", "gray"], sent: ["Sent", "Enviado", "blue"], failed: ["Failed", "Falló", "red"],
+  queued: ["Queued", "En cola", "gray"], sent: ["Sent", "Enviado", "blue"], opened: ["Opened the e-mail", "Abrió el correo", "blue"],
+  failed: ["Failed", "Falló", "red"], bounced: ["Bounced", "Rebotó", "red"],
   clicked: ["Opened the link", "Abrió el enlace", "amber"], registered: ["Signed up", "Se registró", "green"],
   unsubscribed: ["Unsubscribed", "Se dio de baja", "gray"],
 };
