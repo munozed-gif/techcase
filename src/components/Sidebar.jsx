@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import {
   ArrowRightLeft, BarChart2, Bell, ClipboardCheck, ClipboardList, Clock, Database, FlaskConical,
   FolderOpen, GitCompare, Handshake,
-  Inbox, Layers, LayoutDashboard, LayoutGrid, LayoutTemplate, Milestone, Receipt, Search,
+  Inbox, Layers, LayoutDashboard, LayoutGrid, LayoutTemplate, Mail, Milestone, Receipt, Search,
   ShieldCheck, SlidersHorizontal, Target, TrendingUp, User, UserCheck, UsersRound,
 } from "lucide-react";
 import { useT } from "../i18n/index.jsx";
@@ -218,6 +218,14 @@ function Sidebar({ role, activeView, onNav, onSignOut, profile, unreadCount, aut
       const at = items.findIndex(i => i.id === "partner" || i.id === "projects");
       const SALES_NAV = { id: "sales", Icon: TrendingUp, labelKey: "nav.sales" };
       items = at >= 0 ? [...items.slice(0, at + 1), SALES_NAV, ...items.slice(at + 1)] : [...items, SALES_NAV];
+    }
+  }
+  // Invitations to prospects follow the send_prospect_invites capability (Settings -> Roles).
+  if (perms.can("send_prospect_invites")) {
+    if (!items.some(i => i.id === "invitations")) {
+      const at = items.findIndex(i => i.id === "sales" || i.id === "partner" || i.id === "projects");
+      const INV_NAV = { id: "invitations", Icon: Mail, labelKey: "nav.invitations" };
+      items = at >= 0 ? [...items.slice(0, at + 1), INV_NAV, ...items.slice(at + 1)] : [...items, INV_NAV];
     }
   }
   // Audit log follows the view_audit_log capability (Settings -> Roles).

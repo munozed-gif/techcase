@@ -1237,6 +1237,7 @@ const CAP_ICONS = {
   arena_see_all_cases:        Globe,
   create_projects:            Briefcase,
   view_audit_log:             ClipboardList,
+  send_prospect_invites:      Mail,
   reopen_cases:               RotateCcw,
   edit_lifecycle:             Zap,
   export_pdf_docs:            Download,
@@ -1392,7 +1393,7 @@ function SettingsRolesTab({ ssCtx }) {
     { label: "Lifecycle",           icon: Zap,         caps: ["view_lifecycle","edit_lifecycle"] },
     { label: "Projects",            icon: Briefcase,   caps: ["create_projects","upload_project_docs","manage_proposals","manage_own_project_proposals"] },
     { label: "Invoices & Reports",  icon: Receipt,     caps: ["manage_invoices","view_reports"] },
-    { label: "Team & Audit",        icon: Users,       caps: ["require_team_signup","view_audit_log","manage_team_members"] },
+    { label: "Team & Audit",        icon: Users,       caps: ["require_team_signup","view_audit_log","manage_team_members","send_prospect_invites"] },
     { label: "Operations",          icon: Shield,      caps: ["manage_sla","manage_db_connections","manage_migrations"] },
   ];
 

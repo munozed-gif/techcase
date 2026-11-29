@@ -1169,6 +1169,7 @@ const TRANSLATIONS = {
     "roles.cap.manage_sla":              "Manage client SLAs",
     "roles.cap.manage_db_connections":   "Manage DB connections",
     "roles.cap.manage_team_members":     "Manage client team members",
+    "roles.cap.send_prospect_invites":   "Send invitations to prospects",
     "roles.cap.manage_migrations":       "Manage migration projects",
     "roles.cap.auto_assign_creator":     "Assign me to the cases I create",
     "roles.cap.view_sap_implementation": "See the SAP Implementation tab",
@@ -1296,6 +1297,7 @@ const TRANSLATIONS = {
     "gen.ctx_related_count":       "Number of cases",
     "log.title":    "Audit Log",
     "log.nav":      "Audit Log",
+    "nav.invitations": "Invitations",
     "settings.generation":              "Generation Depth",
     // Kanban
     "kanban.title":        "Kanban Board",
@@ -5357,6 +5359,7 @@ const TRANSLATIONS = {
     "roles.cap.manage_sla":              "Gestionar SLA de clientes",
     "roles.cap.manage_db_connections":   "Gestionar conexiones de base de datos",
     "roles.cap.manage_team_members":     "Gestionar miembros del equipo del cliente",
+    "roles.cap.send_prospect_invites":   "Enviar invitaciones a prospectos",
     "roles.cap.manage_migrations":       "Gestionar proyectos de migración",
     "roles.cap.auto_assign_creator":     "Asignarme a los casos que creo",
     "roles.cap.view_sap_implementation": "Ver la pestaña Implementación SAP",
@@ -5484,6 +5487,7 @@ const TRANSLATIONS = {
     "gen.ctx_related_count":       "Número de casos",
     "log.title":    "Registro de Actividad",
     "log.nav":      "Registro",
+    "nav.invitations": "Invitaciones",
     "settings.generation":              "Profundidad de Generación",
     // Kanban
     "kanban.title":     "Tablero Kanban",

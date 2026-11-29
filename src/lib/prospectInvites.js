@@ -1,0 +1,176 @@
+// Prospect invitations (Invitaciones): promotional e-mails by role, built from content blocks.
+// Phase 1: blocks, AI generation from platform facts, preview and one saved template per role
+// (system_settings.prospect_invite_templates[role]).
+import { estimationFactors } from "./estimation.js";
+
+export const INVITE_ROLES = [
+  { id: "client",     en: "Clients (companies)", es: "Clientes (empresas)",  audienceEn: "IT managers and SAP owners of companies that run SAP", audienceEs: "Gerentes de TI y responsables de SAP de empresas que usan SAP", goalEn: "create their account and first case, or ask for a demo", goalEs: "crear su cuenta y su primer caso, o pedir una demo", ctaEn: "Create my account", ctaEs: "Crear mi cuenta" },
+  { id: "consultant", en: "SAP consultants",     es: "Consultores SAP",      audienceEn: "Freelance SAP consultants (functional and technical)", audienceEs: "Consultores SAP freelance (funcionales y técnicos)", goalEn: "sign up and complete their profile", goalEs: "registrarse y completar su perfil", ctaEn: "Join as a consultant", ctaEs: "Unirme como consultor" },
+  { id: "headhunter", en: "Headhunters",         es: "Headhunters",          audienceEn: "Recruiters of SAP profiles", audienceEs: "Reclutadores de perfiles SAP", goalEn: "join and present candidates", goalEs: "unirse y presentar candidatos", ctaEn: "Join as a headhunter", ctaEs: "Unirme como headhunter" },
+  { id: "seller",     en: "Sellers",             es: "Vendedores",           audienceEn: "Independent sales people with SAP customers", audienceEs: "Comerciales independientes con clientes SAP", goalEn: "sign up and register opportunities", goalEs: "registrarse y cargar oportunidades", ctaEn: "Join as a seller", ctaEs: "Unirme como vendedor" },
+  { id: "partner",    en: "Partners",            es: "Partners",             audienceEn: "SAP consulting firms", audienceEs: "Consultoras SAP", goalEn: "run their projects and teams on the platform", goalEs: "operar sus proyectos y equipos en la plataforma", ctaEn: "Become a partner", ctaEs: "Ser partner" },
+];
+
+// Content blocks: roles where they apply ("on" = selected by default, "opt" = available, unselected).
+export const INVITE_BLOCKS = [
+  { key: "greeting",   en: "Personal greeting (name, company)", es: "Saludo personalizado (nombre, empresa)",
+    guide: "One or two warm lines addressed to {nombre} (and {empresa} when relevant). Do not invent facts about the person.",
+    roles: { client: "on", consultant: "on", headhunter: "on", seller: "on", partner: "on" } },
+  { key: "problem",    en: "The problem we solve", es: "El problema que resolvemos",
+    guide: "The pain of the audience in their own terms (slow SAP support, unclear estimates, dependency on a few experts, rework) and why it matters.",
+    roles: { client: "on", partner: "on" } },
+  { key: "how",        en: "How it works (3-4 steps)", es: "Cómo funciona (3-4 pasos)",
+    guide: "3 or 4 short numbered steps of the journey for this role, from sign-up to the first result.",
+    roles: { client: "on", consultant: "on", headhunter: "on", seller: "on", partner: "on" } },
+  { key: "ai",         en: "AI across the cycle (analysis, spec, code, SAP check)", es: "IA en todo el ciclo (análisis, spec, código, verificación en SAP)",
+    guide: "How AI supports the whole cycle: request analysis, functional/technical specification, ABAP generation reviewed before writing, read-only verification in the customer's SAP.",
+    roles: { client: "on", consultant: "on", partner: "on" } },
+  { key: "savings",    en: "Hours saved (standard vs Arena)", es: "Ahorro de horas (estándar contra Arena)",
+    guide: "The saving with figures ONLY from the facts given (automation factors). Explain it simply.",
+    roles: { client: "on", partner: "on" } },
+  { key: "security",   en: "Security and Clean Core", es: "Seguridad y Clean Core",
+    guide: "Per-project VPN, read-only access for analysis, SAP passwords kept on the server, review before writing, released APIs only (Clean Core).",
+    roles: { client: "on", partner: "on" } },
+  { key: "plans",      en: "Service plans", es: "Planes de servicio",
+    guide: "The service plans (hours bucket, SLA) as given in the facts; no prices unless the facts give them.",
+    roles: { client: "opt", partner: "opt" } },
+  { key: "opportunities", en: "Opportunities by SAP module", es: "Oportunidades por módulo SAP",
+    guide: "The kind of cases and modules consultants find on the platform and how they are matched to them.",
+    roles: { consultant: "on" } },
+  { key: "tools",      en: "Tools for the consultant", es: "Herramientas para el consultor",
+    guide: "What the consultant gets: AI-prepared specs, generated code reviewed before writing, coverage check, SAP verification, time tracking.",
+    roles: { consultant: "on" } },
+  { key: "earn_hh",    en: "How you earn (placement commission)", es: "Cómo se gana (comisión por colocación)",
+    guide: "How the headhunter earns: commission per placement as given in the facts, how candidates are presented and followed.",
+    roles: { headhunter: "on" } },
+  { key: "earn_seller", en: "How you earn (commissions and protection)", es: "Cómo se gana (comisiones y protección)",
+    guide: "How the seller earns: commissions as given in the facts, protection of registered opportunities.",
+    roles: { seller: "on" } },
+  { key: "catalog",    en: "Solutions catalog to sell", es: "Catálogo de soluciones para vender",
+    guide: "The kind of solutions in the catalog (support plans, projects, developments) the seller can offer.",
+    roles: { seller: "on" } },
+  { key: "partner_area", en: "Partner area: own brand, teams, projects", es: "Área partner: marca propia, equipos, proyectos",
+    guide: "What a consulting firm gets: its own branded area, team management, projects and service plans for its customers.",
+    roles: { partner: "on" } },
+  { key: "stats",      en: "Platform figures", es: "Cifras de la plataforma",
+    guide: "Only figures given in the facts (cases, consultants, modules). If there are none, skip the block.",
+    roles: { client: "opt", consultant: "opt", headhunter: "opt", seller: "opt", partner: "opt" } },
+  { key: "faq",        en: "Frequently asked questions", es: "Preguntas frecuentes",
+    guide: "2 or 3 short questions and answers this audience would ask before joining.",
+    roles: { client: "opt", consultant: "opt", headhunter: "opt", seller: "opt", partner: "opt" } },
+  { key: "cta",        en: "Call to action", es: "Botón de acción",
+    guide: "One closing line that invites to press the button (sign up / ask for a demo). The button itself is added by the platform.",
+    roles: { client: "on", consultant: "on", headhunter: "on", seller: "on", partner: "on" } },
+];
+
+export const blocksForRole = role => INVITE_BLOCKS.filter(b => b.roles[role]);
+
+// Facts the AI may use (editable per role): the only source of figures in the e-mail.
+export function defaultFacts(role, settings, es = true) {
+  const f = estimationFactors(settings);
+  const pct = v => Math.round((1 - Number(v)) * 100);
+  const common = es
+    ? ["Plataforma de soporte y desarrollo SAP con IA: casos, análisis, especificaciones, implementación y transportes en un solo lugar."]
+    : ["AI-assisted SAP support and development platform: cases, analysis, specifications, implementation and transports in one place."];
+  const byRole = {
+    client: es ? [
+      `Ahorro de horas: los objetos que la plataforma implementa automáticamente toman cerca de un ${pct(f.automation.auto)} % menos horas que el estándar; los semiautomáticos, cerca de un ${pct(f.automation.semi)} % menos.`,
+      "Cada caso muestra horas estándar y horas Arena antes de aprobar la especificación.",
+      "Acceso a SAP: VPN por proyecto, verificación de solo lectura, contraseñas guardadas en el servidor, revisión del código antes de escribir en SAP.",
+      "Planes de servicio por bolsa de horas con SLA.",
+    ] : [
+      `Hours saved: objects the platform implements automatically take about ${pct(f.automation.auto)}% fewer hours than standard; semi-automatic ones about ${pct(f.automation.semi)}% fewer.`,
+      "Every case shows standard and Arena hours before the specification is approved.",
+      "SAP access: per-project VPN, read-only verification, passwords kept on the server, code reviewed before it is written to SAP.",
+      "Service plans by hours bucket with SLA.",
+    ],
+    consultant: es ? [
+      "Casos de soporte y desarrollo SAP por módulo, asignados según perfil y disponibilidad.",
+      "Herramientas: especificaciones preparadas por IA, código generado y revisado antes de escribir, verificación de cobertura y verificación en SAP.",
+    ] : [
+      "SAP support and development cases by module, assigned by profile and availability.",
+      "Tools: AI-prepared specifications, generated code reviewed before writing, coverage and SAP verification.",
+    ],
+    headhunter: es ? [
+      "Comisión por colocación acordada en cada propuesta (referencia: 15 %).",
+      "Panel para invitar candidatos, presentarlos y seguir su estado hasta la colocación.",
+    ] : [
+      "Placement commission agreed in each proposal (reference: 15%).",
+      "Dashboard to invite candidates, present them and follow them until placement.",
+    ],
+    seller: es ? [
+      "Comisiones por venta según el catálogo de soluciones.",
+      "Protección de las oportunidades registradas por el vendedor.",
+    ] : [
+      "Sales commissions according to the solutions catalog.",
+      "Protection of the opportunities the seller registers.",
+    ],
+    partner: es ? [
+      "Área partner con marca propia, gestión de equipos y proyectos, y planes de servicio para sus clientes.",
+      `Las mismas herramientas de IA y el mismo ahorro de horas (cerca de un ${pct(f.automation.auto)} % en objetos automáticos).`,
+    ] : [
+      "Partner area with own brand, team and project management, and service plans for its customers.",
+      `The same AI tools and hours saved (about ${pct(f.automation.auto)}% on automatic objects).`,
+    ],
+  };
+  return [...common, ...(byRole[role] ?? [])].map(x => `- ${x}`).join("\n");
+}
+
+export function defaultTemplate(role, settings, es = true) {
+  const r = INVITE_ROLES.find(x => x.id === role);
+  return {
+    role,
+    blocks: blocksForRole(role).map(b => ({ key: b.key, on: b.roles[role] === "on" })),
+    tone: "formal",
+    lang: es ? "es" : "en",
+    sender: "",
+    extra: "",
+    facts: defaultFacts(role, settings, es),
+    subjects: [], subject: "", preheader: "", sections: [], ctaText: es ? r?.ctaEs : r?.ctaEn,
+  };
+}
+
+/** Prompt for the AI: only the selected blocks, in order, using only the facts. */
+export function buildInvitePrompt(tpl, role) {
+  const r = INVITE_ROLES.find(x => x.id === role);
+  const es = tpl.lang === "es";
+  const sel = (tpl.blocks ?? []).filter(b => b.on).map(b => INVITE_BLOCKS.find(x => x.key === b.key)).filter(Boolean);
+  return `Write a promotional invitation e-mail to join the platform.
+
+AUDIENCE: ${es ? r.audienceEs : r.audienceEn}
+GOAL: that the reader will ${es ? r.goalEs : r.goalEn}.
+LANGUAGE: ${es ? "Spanish (neutral Latin American)" : "English"}.
+TONE: ${tpl.tone === "cercano" || tpl.tone === "friendly" ? "close and friendly, still professional" : "formal and professional"}.
+${tpl.sender ? `SENDER (signs the e-mail): ${tpl.sender}\n` : ""}
+FACTS — the ONLY source of figures, percentages, commissions and claims. Never invent a number, a customer name, a certification or a promise that is not here:
+${tpl.facts || "(none)"}
+${tpl.extra ? `\nADDITIONAL INSTRUCTIONS FROM THE SENDER:\n${tpl.extra}\n` : ""}
+SECTIONS, in this exact order (one section per block; skip a block only when the facts give nothing for it):
+${sel.map((b, i) => `${i + 1}. key "${b.key}" — ${es ? b.es : b.en}: ${b.guide}`).join("\n")}
+
+Use the placeholders {nombre} and {empresa} where the reader's name or company go (they are replaced when sending). Short paragraphs; a list item starts with "- ". No HTML, no markdown headings, no emojis.
+
+Answer ONLY with this JSON:
+{"subjects":["three subject lines, under 60 characters"],"preheader":"one line under 90 characters","sections":[{"key":"block key","heading":"short heading, or empty for the greeting","body":"text"}],"ctaText":"button text, under 25 characters"}`;
+}
+
+const esc = t => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** Sections → e-mail body HTML (dark e-mail layout of buildEmailHtml). */
+export function sectionsToHtml(sections, sample = {}) {
+  const fill = t => String(t ?? "").replace(/\{nombre\}/g, sample.nombre ?? "{nombre}").replace(/\{empresa\}/g, sample.empresa ?? "{empresa}");
+  return (sections ?? []).map(s => {
+    const lines = fill(s.body).split("\n");
+    let html = "", list = [];
+    const flush = () => { if (list.length) { html += `<ul style="margin:0 0 14px;padding-left:20px;color:#cbd5e1;font-size:14px;line-height:1.7">${list.map(li => `<li>${esc(li)}</li>`).join("")}</ul>`; list = []; } };
+    for (const ln of lines) {
+      const t = ln.trim();
+      if (/^[-•]\s+/.test(t) || /^\d+[.)]\s+/.test(t)) { list.push(t.replace(/^([-•]|\d+[.)])\s+/, "")); continue; }
+      flush();
+      if (t) html += `<p style="margin:0 0 14px;color:#cbd5e1;font-size:14px;line-height:1.7">${esc(t)}</p>`;
+    }
+    flush();
+    const h = s.heading ? `<h3 style="margin:22px 0 8px;color:#ffffff;font-size:16px;font-weight:700">${esc(fill(s.heading))}</h3>` : "";
+    return h + html;
+  }).join("");
+}
