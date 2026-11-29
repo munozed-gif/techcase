@@ -239,6 +239,12 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   modification_mark_commented: '" {tag} {date} {user}: commented out, {reason}',
   modification_tag:           '{case_ref}', // {case_ref} {transport} {case_id}
   modification_check:         'block',    // 'block' | 'warn' | 'off' — before writing: replaced code that is neither kept as a comment nor still in the code, or added code without marks
+  // Technical tests (last pipeline step): read-only checks by the AI in the environment chosen
+  tech_test_model:            '',         // '' = implementation model
+  tech_test_max_tokens:       8000,
+  tech_test_max_tool_calls:   20,
+  tech_test_keep_runs:        30,         // runs kept in the history of each case
+  tech_test_instructions:     '',         // extra instructions for every technical test
   keep_prev_versions:         3,          // copies of an object's previous version in SAP kept in the blueprint before the platform overwrites it (0 = off)
   prev_version_on_fail:       'stop',     // 'stop' | 'warn' — when that previous version cannot be read before writing
   prev_version_max_chars:     150000,     // longer sources are kept cut at this length
@@ -8795,6 +8801,217 @@ const ADT_CODE_TYPES   = new Set(['table','structure','enhancement','badi']);
 
 // Pipeline step panel and section label for SapImplementationTab (module level so they
 // keep the same identity across renders).
+// ── Technical tests (last pipeline step) ─────────────────────────────────────────────────────────
+// Read-only checks, run by the AI with the SAP tools in the environment chosen (e.g. the test client):
+// the case objects are in place and active, and the minimum is there to start the tests without a
+// transport to QA. Every run is kept (system_settings.sap_tech_tests[caseId].runs) with its steps.
+const TECH_TEST_KEY = 'sap_tech_tests';
+function TechTestsPanel({ caseData, auth, environments, enrichEnv, defaultEnvId, settings, ssCtx, genModel, packageReq, transportReq }) {
+  const { lang } = useT();
+  const es = lang === 'es';
+  const L = (en, sp) => (es ? sp : en);
+  const pol = implPolicy(settings);
+  const caseId = caseData.id;
+  const stored = settings[TECH_TEST_KEY]?.[caseId] ?? {};
+  const [envId, setEnvId] = useState(stored.envId ?? defaultEnvId ?? environments[0]?.id ?? '');
+  const [notes, setNotes] = useState(stored.notes ?? '');
+  const [runs, setRuns] = useState(stored.runs ?? []);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const [open, setOpen] = useState(() => new Set(stored.runs?.[0]?.id ? [stored.runs[0].id] : []));
+  const [openStep, setOpenStep] = useState(() => new Set());
+  useEffect(() => { setRuns(settings[TECH_TEST_KEY]?.[caseId]?.runs ?? []); }, [settings[TECH_TEST_KEY]?.[caseId]?.runs?.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const env = environments.find(e => e.id === envId) ?? null;
+  const objects = (settings.sap_blueprint?.[caseId]?.objects ?? []).filter(o => o.status !== 'skipped' && !o.mergedInto);
+  const toggle = (setter, k) => setter(p => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const canRun = usePermissions(auth).can('run_sap_implementation');
+
+  async function save(nextRuns, extra = {}) {
+    const value = { ...(settings[TECH_TEST_KEY]?.[caseId] ?? {}), envId, notes, runs: nextRuns, ...extra };
+    try { await ssCtx.setSettingEntry(TECH_TEST_KEY, caseId, value); } catch (e) { setErr(L(`The run could not be saved: ${e.message}`, `No se pudo guardar la corrida: ${e.message}`)); }
+  }
+
+  async function bridgeUrl(e) {
+    const isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(e?.mcp_type);
+    if (!isAdt) return (await resolveVmUrl(e?.mcp_server_url?.trim() || settings['sap_mcp_server_url'] || '')) || e?.mcp_server_url?.trim() || settings['sap_mcp_server_url'] || '';
+    let url = e?.adt_mcp_url?.trim() || '';
+    try {
+      const { data } = await supabase.from('system_settings').select('value').eq('key', 'adt_bridge_tunnel_url').maybeSingle();
+      if (data?.value) url = String(data.value).trim();
+    } catch { /* best-effort */ }
+    return url;
+  }
+
+  async function run() {
+    setBusy(true); setErr(null);
+    const started = new Date().toISOString();
+    try {
+      if (!env?.host) throw new Error(L('Choose an SAP environment.', 'Elige un ambiente SAP.'));
+      const e = enrichEnv(env);
+      const url = String(await bridgeUrl(e) || '').replace(/\/mcp\/?$/, '').replace(/\/$/, '');
+      const isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(e?.mcp_type);
+      const cfg = { ...e, ...(isAdt ? { adt_mcp_url: url } : {}), proxyUrl: e.proxyUrl || e._vpnProxyUrl || '' };
+      const mcp = url ? await buildSapMcpConfig(cfg, url) : undefined;
+      if (!mcp?.length) throw new Error(L('No SAP MCP connection is available for this environment.', 'No hay conexión MCP de SAP para este ambiente.'));
+      const caseRef = String(caseData.case_ref || (String(caseData.title ?? '').match(/^\s*([A-Z][A-Z0-9]{0,9}-\d{1,6})\b/) ?? [])[1] || '').trim();
+      const maxCalls = Math.floor(implNum(pol, 'tech_test_max_tool_calls', 1));
+      const prompt = `Run the TECHNICAL TESTS of an SAP development case in the live system, client ${e.client ?? ''} (${e.name ?? ''}). Goal: confirm that the case's objects are in place and correct, and that everything needed to START the functional tests is there in this client WITHOUT a transport to QA (same system, other client: repository objects are client-independent; customizing and data are per client).
+Use READ-ONLY tools only (runQuery / tableContents / searchObject / objectStructure / getObjectSource / syntaxCheck / inactiveObjects / ddicElement). Never create, change, lock, activate or release anything. At most ${maxCalls} tool calls in total: prefer one query that returns many rows.
+
+Case: ${caseRef ? caseRef + ' — ' : ''}${caseData.title ?? ''}
+Package: ${packageReq || '(not set)'} · Transport request: ${transportReq || '(not set)'}
+${caseData.description ? `Case description: ${String(caseData.description).slice(0, 1500)}\n` : ''}
+OBJECTS OF THE SOLUTION (name | type | status in the platform | description):
+${objects.map(o => `${o.name} | ${o.type} | ${o.status ?? 'planned'} | ${String(o.description ?? '').replace(/\s+/g, ' ').slice(0, 400)}`).join('\n')}
+${notes.trim() ? `\nTEST DATA AND INSTRUCTIONS FROM THE CONSULTANT:\n${notes.trim()}\n` : ''}${pol.tech_test_instructions ? `\nPLATFORM INSTRUCTIONS:\n${pol.tech_test_instructions}\n` : ''}
+Plan the checks as numbered steps and run them, for example:
+1. Each repository object exists, is active (no inactive version) and has no syntax errors.
+2. Enhancements / BAdI implementations: active, implement the expected BAdI, call the expected class; no other active implementation of the same BAdI of this case that could interfere (e.g. test implementations).
+3. Key-user custom fields: exist in the DDIC of the node they extend, with the expected type and length.
+4. Customizing and layouts the solution needs exist in THIS client.
+5. Test data in THIS client: records the tests need (e.g. documents named by the consultant) exist and have the inputs the logic reads; when possible, reproduce the logic read-only (same SELECTs) and state the value the test should show.
+6. Anything else the case needs before testing (authorizations are not checked).
+For each step state the result: pass (checked and correct), fail (checked and wrong or missing), warn (works but with a risk) or skipped (could not be checked with the tools, say why).
+
+Answer ONLY with this JSON (texts in Spanish):
+{"verdict":"ready"|"ready_with_warnings"|"not_ready","summary":"two sentences",
+ "steps":[{"n":1,"title":"","objective":"what it checks","how":"tools / queries used","result":"pass"|"fail"|"warn"|"skipped","evidence":"what SAP returned (values, counts)","detail":"what to do when it is not pass"}],
+ "expected":[{"case":"test record or scenario","expected":"value the test should show"}]}`;
+      const resp = await callClaude({
+        feature: 'sap_implementation', model: pol.tech_test_model || genModel,
+        system: 'You are an SAP technical consultant who runs read-only technical tests of a development in a live system before the functional tests. You never change anything. Answer only with JSON.',
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+        max_tokens: implNum(pol, 'tech_test_max_tokens', 1000), mcp_servers: mcp,
+      });
+      const text = typeof resp === 'string' ? resp : (resp?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+      const toolCalls = Array.isArray(resp?.content) ? resp.content.filter(b => b.type === 'mcp_tool_use' || b.type === 'tool_use').length : null;
+      const m = text.match(/\{[\s\S]*"steps"[\s\S]*\}/);
+      let out = null;
+      try { out = m ? JSON.parse(m[0]) : null; } catch { out = null; }
+      if (!out) throw new Error(L(`The answer could not be read: ${text.slice(0, 200)}`, `No se pudo leer la respuesta: ${text.slice(0, 200)}`));
+      const R = ['pass', 'fail', 'warn', 'skipped'];
+      const steps = (Array.isArray(out.steps) ? out.steps : []).slice(0, 30).map((x, i) => ({
+        n: Number(x.n) || i + 1, title: String(x.title ?? '').slice(0, 200), objective: String(x.objective ?? '').slice(0, 500),
+        how: String(x.how ?? '').slice(0, 800), result: R.includes(x.result) ? x.result : 'skipped',
+        evidence: String(x.evidence ?? '').slice(0, 1500), detail: String(x.detail ?? '').slice(0, 800) }));
+      const verdict = ['ready', 'ready_with_warnings', 'not_ready'].includes(out.verdict) ? out.verdict
+        : steps.some(x => x.result === 'fail') ? 'not_ready' : steps.some(x => x.result !== 'pass') ? 'ready_with_warnings' : 'ready';
+      const r = { id: `tt_${Date.now()}`, at: started, finishedAt: new Date().toISOString(), env: e.name ?? null, client: e.client ?? null,
+        by: auth?.profile?.full_name ?? null, model: pol.tech_test_model || genModel, verdict, summary: String(out.summary ?? '').slice(0, 600),
+        steps, expected: (Array.isArray(out.expected) ? out.expected : []).slice(0, 20).map(x => ({ case: String(x.case ?? '').slice(0, 200), expected: String(x.expected ?? '').slice(0, 300) })),
+        notes: notes.trim() || null, toolCalls };
+      const next = [r, ...runs].slice(0, Math.max(1, Math.floor(implNum(pol, 'tech_test_keep_runs', 1))));
+      setRuns(next); setOpen(new Set([r.id]));
+      await save(next);
+    } catch (e2) {
+      const r = { id: `tt_${Date.now()}`, at: started, finishedAt: new Date().toISOString(), env: env?.name ?? null, client: env?.client ?? null,
+        by: auth?.profile?.full_name ?? null, verdict: 'error', summary: (e2?.message ?? String(e2)).slice(0, 400), steps: [], expected: [] };
+      const next = [r, ...runs].slice(0, Math.max(1, Math.floor(implNum(pol, 'tech_test_keep_runs', 1))));
+      setRuns(next); setErr(r.summary);
+      await save(next);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const V = {
+    ready: [L('Ready to test', 'Listo para probar'), 'text-green-700 dark:text-green-400', 'border-green-300 dark:border-green-800'],
+    ready_with_warnings: [L('Ready, with warnings', 'Listo, con advertencias'), 'text-amber-700 dark:text-amber-400', 'border-amber-300 dark:border-amber-800'],
+    not_ready: [L('Not ready', 'No está listo'), 'text-red-700 dark:text-red-400', 'border-red-300 dark:border-red-800'],
+    error: [L('Could not run', 'No se pudo ejecutar'), 'text-red-700 dark:text-red-400', 'border-red-300 dark:border-red-800'],
+  };
+  const S = { pass: ['text-green-600', CheckCircle2, L('Pass', 'Correcto')], fail: ['text-red-600', XCircle, L('Fail', 'Falla')],
+    warn: ['text-amber-600', AlertTriangle, L('Warning', 'Advertencia')], skipped: ['text-gray-400', Circle, L('Not checked', 'Sin verificar')] };
+  const count = (r, k) => (r.steps ?? []).filter(x => x.result === k).length;
+  const inp = 'w-full bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 rounded-xl px-3 py-2 text-sm text-gray-800 dark:text-white/80 focus:outline-none focus:ring-2 focus:ring-blue-500';
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 sm:grid-cols-[16rem_1fr] gap-3">
+        <label className="text-xs font-semibold text-gray-600 dark:text-white/50">{L('SAP environment of the tests', 'Ambiente SAP de las pruebas')}
+          <select value={envId} onChange={e => { setEnvId(e.target.value); }} className={`${inp} mt-1`}>
+            {environments.map(e => <option key={e.id} value={e.id}>{e.name}{e.client ? ` · ${L('client', 'mandante')} ${e.client}` : ''}</option>)}
+          </select>
+        </label>
+        <label className="text-xs font-semibold text-gray-600 dark:text-white/50">{L('Test data and instructions (optional)', 'Datos de prueba e instrucciones (opcional)')}
+          <textarea rows={3} value={notes} onChange={e => setNotes(e.target.value)} onBlur={() => save(runs)} className={`${inp} mt-1`}
+            placeholder={L('e.g. freight unit 4100000060 should show GT-GT09001; 4100000052 should stay empty', 'p. ej. la unidad de flete 4100000060 debe mostrar GT-GT09001; la 4100000052 debe quedar vacía')} />
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={run} disabled={busy || !canRun || !env}
+          className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-semibold rounded-lg">
+          {busy ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}{busy ? L('Running the tests…', 'Ejecutando las pruebas…') : L('Run technical tests', 'Ejecutar pruebas técnicas')}</button>
+        <span className="text-[11px] text-gray-500 dark:text-white/40">{L('Read-only in SAP: nothing is changed. The AI plans and runs the checks.', 'Solo lectura en SAP: no se cambia nada. La IA planifica y ejecuta los chequeos.')}</span>
+      </div>
+      {!canRun && <p className="text-xs text-amber-600">{L('Your role cannot run the SAP implementation.', 'Tu rol no puede ejecutar la implementación SAP.')}</p>}
+      {err && <p className="text-xs text-red-600">{err}</p>}
+
+      <div>
+        <p className="text-xs font-semibold text-gray-600 dark:text-white/50 uppercase tracking-wide mb-2">
+          {L('History', 'Historial')} · {runs.length} {L(runs.length === 1 ? 'run' : 'runs', runs.length === 1 ? 'corrida' : 'corridas')}
+          {runs.length > 0 && ` · ${['ready', 'ready_with_warnings', 'not_ready', 'error'].map(k => [k, runs.filter(r => r.verdict === k).length]).filter(([, n]) => n).map(([k, n]) => `${V[k][0]}: ${n}`).join(' · ')}`}
+        </p>
+        {!runs.length && <p className="text-xs text-gray-500 dark:text-white/40">{L('No technical tests yet.', 'Aún no hay pruebas técnicas.')}</p>}
+        <div className="space-y-2">
+          {runs.map((r, ri) => {
+            const isOpen = open.has(r.id);
+            const [vl, vc, vb] = V[r.verdict] ?? V.error;
+            return (
+              <div key={r.id} className={`rounded-xl border ${vb} bg-white dark:bg-gray-900`}>
+                <button type="button" onClick={() => toggle(setOpen, r.id)} className="w-full text-left px-3 py-2 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  <span className="text-xs font-semibold text-gray-800 dark:text-white/85">#{runs.length - ri} · {new Date(r.at).toLocaleString()}</span>
+                  <span className={`text-xs font-semibold ${vc}`}>{vl}</span>
+                  <span className="text-[11px] text-gray-500 dark:text-white/45">
+                    {r.env ?? ''}{r.client ? ` · ${L('client', 'mandante')} ${r.client}` : ''}{r.by ? ` · ${r.by}` : ''}
+                    {r.steps?.length ? ` · ${count(r, 'pass')}/${r.steps.length} ${L('pass', 'correctos')}${count(r, 'fail') ? ` · ${count(r, 'fail')} ${L('fail', 'fallas')}` : ''}${count(r, 'warn') ? ` · ${count(r, 'warn')} ${L('warn.', 'advert.')}` : ''}${count(r, 'skipped') ? ` · ${count(r, 'skipped')} ${L('not checked', 'sin verificar')}` : ''}` : ''}
+                  </span>
+                </button>
+                {isOpen && (
+                  <div className="px-3 pb-3 space-y-2">
+                    {r.summary && <p className="text-xs text-gray-700 dark:text-white/70">{r.summary}</p>}
+                    {r.notes && <p className="text-[11px] text-gray-500 dark:text-white/45"><span className="font-semibold">{L('Test data', 'Datos de prueba')}:</span> {r.notes}</p>}
+                    {(r.steps ?? []).map(st => {
+                      const k = `${r.id}:${st.n}`;
+                      const so = openStep.has(k);
+                      const [sc, SI, sl] = S[st.result] ?? S.skipped;
+                      return (
+                        <div key={k} className="rounded-lg border border-gray-200 dark:border-white/10">
+                          <button type="button" onClick={() => toggle(setOpenStep, k)} className="w-full text-left px-2 py-1.5 flex items-start gap-1.5">
+                            <SI size={13} className={`${sc} mt-0.5 shrink-0`} />
+                            <span className="text-xs text-gray-800 dark:text-white/80 flex-1">{st.n}. {st.title}</span>
+                            <span className={`text-[11px] font-semibold ${sc} shrink-0`}>{sl}</span>
+                            {so ? <ChevronDown size={12} className="mt-0.5 text-gray-400" /> : <ChevronRight size={12} className="mt-0.5 text-gray-400" />}
+                          </button>
+                          {so && (
+                            <div className="px-2 pb-2 pl-7 space-y-1 text-[11px] text-gray-600 dark:text-white/60">
+                              {st.objective && <p><span className="font-semibold">{L('Checks', 'Verifica')}:</span> {st.objective}</p>}
+                              {st.how && <p><span className="font-semibold">{L('How', 'Cómo')}:</span> <span className="font-mono">{st.how}</span></p>}
+                              {st.evidence && <p><span className="font-semibold">{L('Evidence', 'Evidencia')}:</span> {st.evidence}</p>}
+                              {st.detail && st.result !== 'pass' && <p className={sc}><span className="font-semibold">{L('To do', 'Qué hacer')}:</span> {st.detail}</p>}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {r.expected?.length > 0 && (
+                      <div className="rounded-lg bg-blue-50 dark:bg-blue-900/20 p-2 text-[11px] text-blue-900 dark:text-blue-200">
+                        <p className="font-semibold mb-0.5">{L('Expected results for the functional tests', 'Resultados esperados para las pruebas funcionales')}</p>
+                        {r.expected.map((x, i) => <p key={i}>{x.case}: <span className="font-mono">{x.expected}</span></p>)}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const ImplPanel = ({ icon, title, sub, children }) => (
   <div className="bg-white dark:bg-gray-900/60 rounded-2xl border border-gray-200 dark:border-white/10 shadow-sm overflow-hidden">
     <div className="px-5 py-4 border-b border-gray-100 dark:border-white/10 flex items-center gap-3">
@@ -9716,6 +9933,7 @@ FALLBACK:
     { label: 'Run',      icon: <Play size={13} /> },
     { label: 'Results',  icon: <CheckCircle2 size={13} /> },
     { label: 'Logs',     icon: <FileText size={13} /> },
+    { label: 'Tech tests', icon: <ListChecks size={13} /> },
   ];
 
   const PipelineStepper = stableComp('PipelineStepper', () => (
@@ -10805,7 +11023,18 @@ FALLBACK:
             </div>
           )}
 
-          <StepNav prev={5} />
+          <StepNav prev={5} next={7} nextLabel="Tech tests →" />
+        </Panel>
+      )}
+
+      {/* ── STEP 7: Technical tests ──────────────────────── */}
+      {implStep === 7 && (
+        <Panel icon={<ListChecks size={15} />} title="Technical tests"
+          sub="Read-only checks in the chosen SAP environment before the functional tests, without a transport to QA">
+          <TechTestsPanel caseData={caseData} auth={auth} environments={sapEnvironments} enrichEnv={enrichWithVpn}
+            defaultEnvId={sapCaseEnvMap[caseData.id] ?? sapProjectEnvMap[caseData.project_id] ?? null}
+            settings={settings} ssCtx={ssCtx} genModel={genModel} packageReq={packageReq} transportReq={transportReq} />
+          <StepNav prev={6} />
         </Panel>
       )}
     </div>
@@ -10943,6 +11172,14 @@ function SapMcpPolicyPanel({ auth }) {
         opts: [['stop', 'Stop the run'], ['warn', 'Warn only'], ['off', 'Off']] },
       { key: 'existing_detect_max_tokens', kind: 'number', min: 1000, label: 'Detection max tokens', desc: 'Maximum output tokens of one detection.' },
       { key: 'existing_detect_max_age_min', kind: 'number', min: 0, label: 'Detect again after (minutes)', desc: 'A run — of one object or of all — detects again first when the last detection is older than this, or when the blueprint changed. 0 = before every run.' },
+    ]},
+    { title: 'Technical tests', fields: [
+      { key: 'tech_test_model', kind: 'select', label: 'Technical tests model', desc: 'Model that plans and runs the read-only technical tests (last step of the pipeline).',
+        opts: [['', 'Same as the implementation model'], ['claude-haiku-5-5', 'Claude Haiku 5.5'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5'], ['claude-opus-5-5', 'Claude Opus 5.5']] },
+      { key: 'tech_test_max_tool_calls', kind: 'number', min: 3, label: 'Maximum SAP tool calls', desc: 'Read-only SAP tool calls the AI may make in one run of the technical tests.' },
+      { key: 'tech_test_max_tokens', kind: 'number', min: 2000, label: 'Technical tests max tokens', desc: 'Maximum output tokens of one run.' },
+      { key: 'tech_test_keep_runs', kind: 'number', min: 1, label: 'Runs kept per case', desc: 'Older runs are removed from the history.' },
+      { key: 'tech_test_instructions', kind: 'text', label: 'Extra instructions', desc: 'Added to every technical test (e.g. checks your organization always wants).' },
     ]},
     { title: 'Changes to existing code', fields: [
       { key: 'modification_rules', kind: 'select', label: 'Mark the changes', desc: 'When the platform revises an object that already exists in SAP, the model must put every added block between BEGIN / END comment lines of the case and, for code it replaces, leave the old code commented out with its own comment line instead of deleting it.',
