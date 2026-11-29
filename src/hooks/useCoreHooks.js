@@ -390,11 +390,14 @@ function useTimeEntries(caseId = null) {
       .insert({ ...data, consultant_id: user.id }).select().single();
     if (error) throw error;
     await fetchEntries();
-    // Notify manager: someone logged time
-    const { data: me } = await supabase.from("users").select("full_name").eq("id", user.id).single().catch(() => ({ data: null }));
-    const who = me?.full_name ?? "A consultant";
-    const hrs = Number(data.hours).toFixed(1);
-    notifyCaseParticipants(caseId, user.id, "Time logged", `${who} logged ${hrs}h${data.description ? ` — ${data.description}` : ""}.`, { case_id: caseId, event_type: "time_log" });
+    // Notify manager: someone logged time. The entry is already saved: a failure here must not look like
+    // a failed save (Supabase query builders have no .catch, so errors are read from the result).
+    try {
+      const { data: me } = await supabase.from("users").select("full_name").eq("id", user.id).maybeSingle();
+      const who = me?.full_name ?? "A consultant";
+      const hrs = Number(data.hours).toFixed(1);
+      await notifyCaseParticipants(caseId, user.id, "Time logged", `${who} logged ${hrs}h${data.description ? ` — ${data.description}` : ""}.`, { case_id: caseId, event_type: "time_log" });
+    } catch { /* notification only */ }
     return row;
   }
 
