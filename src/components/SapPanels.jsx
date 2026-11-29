@@ -238,7 +238,7 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   modification_mark_end:      '" END {tag}',
   modification_mark_commented: '" {tag} {date} {user}: commented out, {reason}',
   modification_tag:           '{case_ref}', // {case_ref} {transport} {case_id}
-  modification_check:         'warn',     // 'block' | 'warn' | 'off' — before writing: replaced code that is neither kept as a comment nor still in the code, or added code without marks
+  modification_check:         'block',    // 'block' | 'warn' | 'off' — before writing: replaced code that is neither kept as a comment nor still in the code, or added code without marks
   keep_prev_versions:         3,          // copies of an object's previous version in SAP kept in the blueprint before the platform overwrites it (0 = off)
   prev_version_on_fail:       'stop',     // 'stop' | 'warn' — when that previous version cannot be read before writing
   prev_version_max_chars:     150000,     // longer sources are kept cut at this length
@@ -10822,7 +10822,7 @@ function SapMcpPolicyPanel({ auth }) {
       { key: 'modification_mark_end', kind: 'text', label: 'End of added code', desc: 'Comment line after each added block. Placeholders: {tag} {date} {user}.' },
       { key: 'modification_mark_commented', kind: 'text', label: 'Before commented-out code', desc: 'Comment line before the old code left commented out. Placeholders: {tag} {date} {user} {reason}.' },
       { key: 'modification_check', kind: 'select', label: 'Check of changes to existing code', desc: 'Before writing (and in the review): previous code lines that are neither in the new code nor left commented out, and added code with no BEGIN mark of the case. Block = the object is not written. Warn = shown in the review and the log.',
-        opts: [['warn', 'Warn'], ['block', 'Block the write'], ['off', 'Off']] },
+        opts: [['block', 'Block the write'], ['warn', 'Warn'], ['off', 'Off']] },
     ]},
     { title: 'Package check before the release', fields: [
       { key: 'package_check', kind: 'select', label: 'Check the package of the objects in SAP', desc: 'Adds "Package in SAP" to Results and to Transports → Release: a read-only search in SAP (no AI) reads the package of each blueprint object (key-user fields by their generated objects) and flags the ones in a local package, which cannot be transported.',
