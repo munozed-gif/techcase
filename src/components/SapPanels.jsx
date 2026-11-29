@@ -258,7 +258,8 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   autoconfig_packages:        'block',
   existing_detect:            'on',       // 'on' | 'off' — Setup step "Existing objects in SAP": match the case's objects already in SAP to the blueprint
   existing_detect_before_run: 'stop',     // 'stop' | 'warn' | 'off' — at the start of a run, when blueprint objects have an unconfirmed counterpart in SAP
-  existing_detect_max_tokens: 6000,    // 'block' | 'allow' — SPRO / BCset / Auto Config on package objects (repository, created in ADT / SE21)
+  existing_detect_max_tokens: 6000,
+  existing_detect_max_age_min: 60,        // a run (of one object or all) detects again when the last detection is older than this    // 'block' | 'allow' — SPRO / BCset / Auto Config on package objects (repository, created in ADT / SE21)
 };
 
 function implPolicy(settings) {
@@ -6360,11 +6361,7 @@ verdict = ok only when no item is partial or missing.`;
     // Contents shown when a step is unfolded.
     const box = 'mt-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 px-3 py-2 text-xs text-gray-700 dark:text-white/70';
     const bodies = {
-      existing: (match || chk?.summary) ? (
-        <div className={box}>
-          {match && <p><span className="font-mono">{match.blueprintName}</span> → <span className="font-mono font-semibold">{match.sapName}</span> · {match.reason}</p>}
-          {chk?.summary && <p className={match ? 'mt-1 text-gray-500 dark:text-white/45' : ''}>{chk.summary}</p>}
-        </div>) : null,
+      existing: implPolicy(settings).existing_detect !== 'off' ? existingPanel({ inStep: true }) : null,
       desc: o.description ? <div className={`${box} whitespace-pre-line text-sm`}>{o.description}</div> : null,
       pkgtr: (
         <div className={box}>
@@ -6731,18 +6728,18 @@ Answer ONLY with this JSON (texts in the language of the descriptions):
     const chk = existingCheckRef.current;
     saveExistingCheck({ ...chk, matches: (chk?.matches ?? []).map(x => (x.blueprintId === m.blueprintId && x.sapName === m.sapName) ? { ...x, state: 'dismissed' } : x) });
   }
-  function existingPanel() {
+  function existingPanel({ inStep = false } = {}) {
     const chk = existingCheck;
-    const folded = existingFolded ?? !!(chk?.at && !pendingMatches(chk).length);
+    const folded = inStep ? false : (existingFolded ?? !!(chk?.at && !pendingMatches(chk).length));
     const pend = pendingMatches(chk);
     const matchedSap = new Set((chk?.matches ?? []).map(x => x.sapName));
     const others = (chk?.found ?? []).filter(f => !matchedSap.has(f.name));
     const conf = { high: 'text-green-700 dark:text-green-300', medium: 'text-amber-700 dark:text-amber-300', low: 'text-gray-500 dark:text-white/40' };
     return (
-      <div className="rounded-xl border border-gray-200 dark:border-white/10 p-3 space-y-2">
+      <div className={inStep ? 'mt-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 px-3 py-2 space-y-2' : 'rounded-xl border border-gray-200 dark:border-white/10 p-3 space-y-2'}>
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div className="min-w-0">
-            <button type="button" onClick={() => setExistingFolded(!folded)} className="text-sm font-semibold text-gray-800 dark:text-white/85 flex items-center gap-1.5 text-left">
+            <button type="button" onClick={() => !inStep && setExistingFolded(!folded)} className="text-sm font-semibold text-gray-800 dark:text-white/85 flex items-center gap-1.5 text-left">
               <ChevronDown size={14} className={`transition-transform ${folded ? '-rotate-90' : ''}`} />
               {L('Existing objects in SAP', 'Objetos existentes en SAP')}
               {chk?.at && <span className="text-xs font-normal text-gray-500 dark:text-white/45">· {(chk.matches ?? []).length} {L('matched', 'emparejados')}{pendingMatches(chk).length ? ` · ${pendingMatches(chk).length} ${L('to confirm', 'por confirmar')}` : ''}</span>}
@@ -7002,7 +6999,8 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
       const mode = ipol.existing_detect === 'off' ? 'off' : (['stop', 'warn', 'off'].includes(ipol.existing_detect_before_run) ? ipol.existing_detect_before_run : 'stop');
       if (mode !== 'off' && autoImplEnabled && sapConfig?.host) {
         let chk = existingCheckRef.current;
-        if (!chk?.at || chk.sig !== bpSig(objectsRef.current.map(liveObj))) {
+        const ageMin = chk?.at ? (Date.now() - new Date(chk.at).getTime()) / 60000 : Infinity;
+        if (!chk?.at || chk.sig !== bpSig(objectsRef.current.map(liveObj)) || ageMin > implNum(ipol, 'existing_detect_max_age_min', 0)) {
           addLog('Looking in SAP for objects of this case that already exist under another name…', 'info');
           chk = await detectExistingObjects({ mcpUrl: freshMcpUrl });
         }
@@ -7670,7 +7668,6 @@ Output ONLY the ABAP source code, no explanations.`;
   return (
     <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
       {/* "Existing objects in SAP" is shown in the pipeline Setup (its slot), but lives here with the blueprint state */}
-      {existingSlot && implPolicy(settings).existing_detect !== 'off' && createPortal(existingPanel(), existingSlot)}
       {/* Run step: the checklist of each unfolded object row (its slot), from this canvas' live state */}
       {Object.entries(checklistSlots ?? {}).map(([id, el]) => {
         if (!el) return null;
@@ -9715,11 +9712,6 @@ FALLBACK:
             </div>
           </div>
 
-          {implPolicy(settings).existing_detect !== 'off' && (<>
-            <SectionLabel>{L('Existing objects in SAP', 'Objetos existentes en SAP')}</SectionLabel>
-            <div ref={setExistingSlot} />
-          </>)}
-
           <SectionLabel>{L('Notifications', 'Notificaciones')}</SectionLabel>
           <div className="space-y-2">
             <ToggleRow label="Notify Reviewer on Complete" desc="Email the case's blueprint reviewer (and notify the managers) with the result when an implementation run finishes" value={notifyOnComplete} onChange={setNotifyOnComplete} />
@@ -10636,6 +10628,7 @@ function SapMcpPolicyPanel({ auth }) {
       { key: 'existing_detect_before_run', kind: 'select', label: 'Before a run', desc: 'When the blueprint changed since the last detection, the run detects again first. Stop = nothing is written while a blueprint object has an unconfirmed counterpart in SAP (accept or dismiss it in the Setup). Warn = log it and continue. Off = no check.',
         opts: [['stop', 'Stop the run'], ['warn', 'Warn only'], ['off', 'Off']] },
       { key: 'existing_detect_max_tokens', kind: 'number', min: 1000, label: 'Detection max tokens', desc: 'Maximum output tokens of one detection.' },
+      { key: 'existing_detect_max_age_min', kind: 'number', min: 0, label: 'Detect again after (minutes)', desc: 'A run — of one object or of all — detects again first when the last detection is older than this, or when the blueprint changed. 0 = before every run.' },
     ]},
     { title: 'Manual objects — verification in SAP', fields: [
       { key: 'manual_verify', kind: 'select', label: 'Verify manual objects in SAP', desc: 'Adds "Verify in SAP" to manual objects (custom fields, customizing, BAdI implementations, packages): the AI reads SAP with read-only tools and confirms the object exists with the expected type, length and package. Automatic objects then wait until the manual objects they depend on are verified. Off = "Mark done (manual)" only, as before.',
