@@ -10,6 +10,8 @@ import { useSystemSettings, usePermissions } from "../hooks/useSystemSettings.js
 import { bridgeAuthHeaders } from "../lib/bridgeAuth.js";
 import { resolvePolicies } from "../lib/validationPolicies.js";
 import { TRANSPORT_ENV_DEFAULTS } from "../lib/sapPipelineDefaults.js";
+import { packageCheckPolicy, packageCheckTargets } from "../lib/sapPackageCheck.js";
+import { PackageCheckCard, runPackageCheck } from "./PackageCheckCard.jsx";
 
 // ── Release a transport in SAP (ADT CTS) through the ADT bridge ─────────
 // Importing into QA/PRD is not possible through ADT (it needs STMS/tp on the target
@@ -619,6 +621,9 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
       ?? sapEnvironments[0] ?? null;
   })();
 
+  // Cases whose blueprint objects get the "Package in SAP" check (the case, or the cases of the project's requests).
+  const pkgCheckCaseIds = [...new Set([caseId, ...requests.map(r => r.case_id)].filter(Boolean))];
+
   async function releaseOne(req) {
     if (!canRelease) { alert('Your role is not allowed to release transports (Settings → Roles & Perms).'); return false; }
     const _relPol = resolvePolicies(settings, { partnerId, clientId, projectId }).transport_release_requires_approval;
@@ -627,14 +632,35 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
       setImportField(req.id, { status: 'error', log: [msg] });
       return false;
     }
-    setImportField(req.id, { status: 'importing', log: [`Releasing ${req.request_number} in ${releaseEnv?.name ?? 'SAP'}…`] });
+    // Package check (Settings → SAP MCP ADT Policy → Package check): objects of the case still in a local
+    // package ($TMP, TEST_YY_KEY_USER_LOCAL…) cannot travel with the transport.
+    const _pkgPol = packageCheckPolicy(settings);
+    const _pkgCase = req.case_id ?? caseId;
+    const _pkgWarn = [];
+    if (_pkgPol.on && _pkgPol.onRelease !== 'off' && _pkgCase && releaseEnv?.host
+        && packageCheckTargets(settings['sap_blueprint']?.[_pkgCase]?.objects).length) {
+      setImportField(req.id, { status: 'importing', log: ['Checking the package of the case objects in SAP…'] });
+      let chk = null;
+      try { chk = await runPackageCheck({ env: releaseEnv, caseId: _pkgCase, settings, ssCtx }); }
+      catch (e) { _pkgWarn.push(`! Package check could not run: ${e.message}`); }
+      const local = (chk?.results ?? []).filter(x => x.status === 'local');
+      if (local.length) {
+        const list = local.map(x => `${x.name} (${x.packages.join(', ')})`).join(', ');
+        if (_pkgPol.onRelease === 'block') {
+          setImportField(req.id, { status: 'error', log: [`✗ Validation: ${local.length} object(s) of the case are in a local package and cannot be transported: ${list}. Move them (key-user fields: "Register Extensions for Transport") and check again, or change the rule in Settings → SAP MCP ADT Policy → Package check.`] });
+          return false;
+        }
+        _pkgWarn.push(`! ${local.length} object(s) in a local package (not transported): ${list}`);
+      }
+    }
+    setImportField(req.id, { status: 'importing', log: [..._pkgWarn, `Releasing ${req.request_number} in ${releaseEnv?.name ?? 'SAP'}…`] });
     let result;
     try {
       result = releaseEnv?.host ? await sapReleaseTransport(releaseEnv, req.request_number, { caseId: req.case_id ?? caseId, projectId: req.project_id ?? projectId, timeoutS: settings['sap_impl_policy']?.write_timeout_s })
         : { ok: false, error: 'No SAP environment configured for this case' };
     } catch (e) { result = { ok: false, error: e.message }; }
     const msgs = (result.messages ?? []).map(m => `${m.type ? m.type + ': ' : ''}${m.text}`);
-    const log = [result.ok ? `✓ ${req.request_number} released` : `✗ ${result.error ?? 'Release failed'}`, ...msgs].join('\n');
+    const log = [..._pkgWarn, result.ok ? `✓ ${req.request_number} released` : `✗ ${result.error ?? 'Release failed'}`, ...msgs].join('\n');
     setImportField(req.id, { status: result.ok ? 'done' : 'error', log: log.split('\n') });
     const { data: { user } } = await supabase.auth.getUser();
     await supabase.from('case_transport_requests').update({
@@ -1151,6 +1177,10 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                   style={{ width: totalCount ? `${Math.round(requests.filter(r => r.released_at).length / totalCount * 100)}%` : '0%' }} />
               </div>
 
+              {pkgCheckCaseIds.map(cid => (
+                <PackageCheckCard key={cid} env={releaseEnv} caseId={cid} settings={settings} ssCtx={ssCtx}
+                  suffix={pkgCheckCaseIds.length > 1 ? (projectCases.find(c => c.id === cid)?.title ?? cid) : undefined} />
+              ))}
               <TrToggleRow label="Stop on Error" desc="Stop if a release fails" value={stopOnError} onChange={setStopOnError} />
 
               <button onClick={runImport} disabled={!canRelease || requests.length === 0 || requests.every(r => r.released_at) || !releaseEnv}
@@ -1330,6 +1360,10 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
               </p>
             </div>
 
+            {pkgCheckCaseIds.map(cid => (
+              <PackageCheckCard key={cid} env={releaseEnv} caseId={cid} settings={settings} ssCtx={ssCtx}
+                suffix={pkgCheckCaseIds.length > 1 ? (projectCases.find(c => c.id === cid)?.title ?? cid) : undefined} />
+            ))}
             {sorted.length === 0 ? (
               <p className="text-sm text-gray-500 dark:text-white/40 text-center py-6">No transport requests for this {caseId ? 'case' : 'project'} yet.</p>
             ) : STAGES.map((stage, idx) => {

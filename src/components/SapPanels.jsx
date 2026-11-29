@@ -24,6 +24,7 @@ import { callClaude, logEvent, notify, notifyManagers, sendEmail, buildEmailHtml
 import { Badge, Spinner } from "../components/ProfileComponents.jsx";
 import { Input, Modal, Select, Textarea } from "../components/ui.jsx";
 import { fmtDate, fmt } from "../lib/uiUtils.jsx";
+import { PackageCheckCard } from "./PackageCheckCard.jsx";
 
 function useClientProfile(userId) {
   const [profile, setProfile] = useState(null);
@@ -259,6 +260,10 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   existing_detect:            'on',       // 'on' | 'off' — Setup step "Existing objects in SAP": match the case's objects already in SAP to the blueprint
   existing_detect_before_run: 'stop',     // 'stop' | 'warn' | 'off' — at the start of a run, when blueprint objects have an unconfirmed counterpart in SAP
   existing_detect_max_tokens: 6000,
+  // Package check (read-only, no AI): the package of each blueprint object in SAP, before releasing the transport
+  package_check:              'on',       // 'on' | 'off' — "Package in SAP" card in Results and in Transports → Release
+  package_check_on_release:   'block',    // 'block' | 'warn' | 'off' — releasing the case's transport while an object is in a local package
+  package_check_local_packages: '$TMP, TEST_YY_KEY_USER_LOCAL', // besides any package starting with $
   existing_detect_max_age_min: 60,        // a run (of one object or all) detects again when the last detection is older than this    // 'block' | 'allow' — SPRO / BCset / Auto Config on package objects (repository, created in ADT / SE21)
 };
 
@@ -10101,6 +10106,8 @@ FALLBACK:
               <span>Run again regenerates the ticked objects: the AI gets this feedback and each object's previous code, then the new version is written to SAP (overwriting it), activated and verified. Unticked objects are left as they are. The feedback is kept for later runs too.</span>
             </p>
           </div>
+          {/* Package of each object in SAP: local packages ($TMP, TEST_YY_KEY_USER_LOCAL…) cannot be transported */}
+          <PackageCheckCard env={enrichedSapConfig} caseId={caseData.id} settings={settings} ssCtx={ssCtx} />
           <div className="flex flex-wrap gap-2 pt-2">
             <button onClick={() => setImplStep(4)} className="px-4 py-2 text-xs font-semibold border border-gray-300 dark:border-white/15 rounded-lg hover:bg-gray-50 dark:hover:bg-white/5 text-gray-600 dark:text-white/60 transition-colors">← Back</button>
             <button onClick={() => setImplStep(6)} className="px-4 py-2 text-xs font-semibold border border-gray-300 dark:border-white/15 rounded-lg hover:bg-gray-50 dark:hover:bg-white/5 text-gray-600 dark:text-white/60 transition-colors">View Logs →</button>
@@ -10628,6 +10635,13 @@ function SapMcpPolicyPanel({ auth }) {
         opts: [['stop', 'Stop the run'], ['warn', 'Warn only'], ['off', 'Off']] },
       { key: 'existing_detect_max_tokens', kind: 'number', min: 1000, label: 'Detection max tokens', desc: 'Maximum output tokens of one detection.' },
       { key: 'existing_detect_max_age_min', kind: 'number', min: 0, label: 'Detect again after (minutes)', desc: 'A run — of one object or of all — detects again first when the last detection is older than this, or when the blueprint changed. 0 = before every run.' },
+    ]},
+    { title: 'Package check before the release', fields: [
+      { key: 'package_check', kind: 'select', label: 'Check the package of the objects in SAP', desc: 'Adds "Package in SAP" to Results and to Transports → Release: a read-only search in SAP (no AI) reads the package of each blueprint object (key-user fields by their generated objects) and flags the ones in a local package, which cannot be transported.',
+        opts: [['on', 'On'], ['off', 'Off']] },
+      { key: 'package_check_on_release', kind: 'select', label: 'Releasing with objects in a local package', desc: 'When the case\'s transport is released, the check runs first. Block = the release stops while an object is in a local package. Warn = log it and release. Off = no check at release.',
+        opts: [['block', 'Block the release'], ['warn', 'Warn only'], ['off', 'Off']] },
+      { key: 'package_check_local_packages', kind: 'text', label: 'Local packages', desc: 'Packages that cannot be transported, separated by commas. Packages that start with $ are always local.' },
     ]},
     { title: 'Manual objects — verification in SAP', fields: [
       { key: 'manual_verify', kind: 'select', label: 'Verify manual objects in SAP', desc: 'Adds "Verify in SAP" to manual objects (custom fields, customizing, BAdI implementations, packages): the AI reads SAP with read-only tools and confirms the object exists with the expected type, length and package. Automatic objects then wait until the manual objects they depend on are verified. Off = "Mark done (manual)" only, as before.',
