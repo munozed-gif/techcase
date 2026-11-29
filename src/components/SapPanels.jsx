@@ -7160,7 +7160,12 @@ Output ONLY the ABAP source code, no explanations.`;
         const reviewNotes = String(obj.reviewNotesAll ?? obj.reviewNote ?? '').trim();
         const prevProposal = String(obj.reviewPrevProposal ?? '').trim();
         if (reviewNotes) addLog(`${obj.name}: applying your review notes${obj.reviewRounds > 1 ? ` (all ${obj.reviewRounds} rounds)` : ''}.`, 'generating');
-        const prompt = basePrompt + existingBlock + stagePromptExtras(settings, 'implement')
+        // ABAP Cloud / Clean Core: only released objects may be used — a typing on an SAP data element that is
+        // not released fails activation ("The use of Data Element … is not permitted").
+        const abapCloudRule = /abap cloud|clean core|released|liberad/i.test(`${obj.description ?? ''}\n${existingBlock}`)
+          ? `\n\nABAP CLOUD (language version "ABAP for Cloud Development"): use only RELEASED objects. Never type a variable, field or parameter with an SAP data element, domain, structure or table that is not released (e.g. /SCMTMS/SEQ_NUM, /SCMTMS/LOCATION_ID, /SCMTMS/VDM_TOR_DB_KEY are NOT allowed). Type them with the components of the released interfaces and CDS views instead (e.g. TYPE /scmtms/if_tor_badi_ext_types=>ty_s_transp_order_stage-transpordstagesequence, TYPE i_address_2-country), or with whole released structures (… TYPE /scmtms/if_tor_badi_ext_types=>ty_s_transp_order_stage), or with built-in types (string, i, abap_bool).`
+          : '';
+        const prompt = basePrompt + existingBlock + abapCloudRule + stagePromptExtras(settings, 'implement')
           + (prevProposal ? `\n\nYOUR PREVIOUS PROPOSAL (start from it: keep everything the notes do not ask to change — every earlier fix must stay):\n${prevProposal}` : '')
           + (reviewNotes ? `\n\nREVIEWER NOTES — apply ALL of them (earlier rounds still apply):\n${reviewNotes}` : '')
           + (runFeedback ? `\n\nFEEDBACK FROM PREVIOUS RUNS — apply it to this object where relevant:\n${runFeedback}` : '')
