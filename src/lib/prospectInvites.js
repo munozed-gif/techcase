@@ -174,3 +174,69 @@ export function sectionsToHtml(sections, sample = {}) {
     return h + html;
   }).join("");
 }
+
+// ── Phase 2: recipients, personal links, sign-up attribution ─────────────────
+
+// Parses pasted text or a CSV file: one recipient per line, separated by comma, semicolon or tab.
+// A first line with column names (email/correo, nombre/first name, apellido/last name, empresa/company)
+// sets the order; without one the order is: email, first name, last name, company.
+export function parseRecipients(text) {
+  const lines = String(text ?? "").replace(/\r/g, "").split("\n").map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return [];
+  const sep = [";", "\t", ","].find(s => lines[0].includes(s)) ?? ",";
+  const split = l => l.split(sep).map(c => c.trim().replace(/^"(.*)"$/, "$1").trim());
+  const norm = h => h.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z]/g, "");
+  const COLS = {
+    email: ["email", "correo", "mail", "correoelectronico", "emailaddress"],
+    first_name: ["nombre", "firstname", "first", "name", "nombres"],
+    last_name: ["apellido", "apellidos", "lastname", "last", "surname"],
+    company: ["empresa", "company", "compania", "organizacion", "organization"],
+  };
+  let order = ["email", "first_name", "last_name", "company"];
+  const head = split(lines[0]).map(norm);
+  const mapped = head.map(h => Object.keys(COLS).find(k => COLS[k].includes(h)) ?? null);
+  let start = 0;
+  if (mapped.includes("email") && !lines[0].includes("@")) { order = mapped; start = 1; }
+  const out = [];
+  for (const l of lines.slice(start)) {
+    const cells = split(l);
+    const r = { email: "", first_name: "", last_name: "", company: "" };
+    order.forEach((k, i) => { if (k) r[k] = cells[i] ?? ""; });
+    // Lines without columns that still contain an address: take the address.
+    if (!/^[^@\s]+@[^@\s]+$/.test(r.email)) {
+      const m = (r.email.includes("@") ? r.email : l).match(/[^\s<>,;"]+@[^\s<>,;"]+/);
+      if (m) r.email = m[0];
+    }
+    r.email = r.email.toLowerCase();
+    r.valid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.email);
+    out.push(r);
+  }
+  return out;
+}
+
+// The invitation link stores the invite here, so the sign-up screen can prefill it and link the account.
+export const PENDING_INVITE_KEY = "arena_prospect_invite";
+export function readPendingInvite() {
+  try { const v = JSON.parse(localStorage.getItem(PENDING_INVITE_KEY) ?? "null"); return v?.token ? v : null; } catch { return null; }
+}
+export function clearPendingInvite() { try { localStorage.removeItem(PENDING_INVITE_KEY); } catch { /* ignore */ } }
+// Invitation role → sign-up role and option.
+export function signupRoleFor(role) {
+  if (role === "seller") return { role: "consultant", seller: true };
+  if (role === "partner") return { role: "consultant", partner: true };
+  return { role };
+}
+
+export const SKIP_REASONS = {
+  invalid: ["Invalid address", "Correo inválido"],
+  duplicate: ["Repeated in the list", "Repetido en la lista"],
+  unsubscribed: ["Unsubscribed", "Se dio de baja"],
+  has_account: ["Already has an account", "Ya tiene cuenta"],
+  recent_invite: ["Invited recently", "Invitado hace poco"],
+  daily_limit: ["Daily limit reached", "Límite diario alcanzado"],
+};
+export const INVITE_STATUS = {
+  queued: ["Queued", "En cola", "gray"], sent: ["Sent", "Enviado", "blue"], failed: ["Failed", "Falló", "red"],
+  clicked: ["Opened the link", "Abrió el enlace", "amber"], registered: ["Signed up", "Se registró", "green"],
+  unsubscribed: ["Unsubscribed", "Se dio de baja", "gray"],
+};

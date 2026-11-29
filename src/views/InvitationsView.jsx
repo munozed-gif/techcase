@@ -1,11 +1,13 @@
 // Invitaciones: promotional invitation e-mails to prospects, one tab per role.
 // Phase 1: content blocks, AI generation from platform facts, editable preview, template per role.
+// Phase 2: recipients (paste / CSV), test e-mail, sending with personal links and unsubscribe, history.
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, CheckCircle2, Loader2, Mail, Monitor, RotateCcw, Save, Smartphone, Sparkles, Users } from "lucide-react";
 import { useT } from "../i18n/index.jsx";
 import { useSystemSettings, usePermissions } from "../hooks/useSystemSettings.jsx";
-import { callClaude, buildEmailHtml } from "../lib/utils.js";
-import { INVITE_ROLES, INVITE_BLOCKS, blocksForRole, defaultFacts, defaultTemplate, buildInvitePrompt, sectionsToHtml } from "../lib/prospectInvites.js";
+import { callClaude } from "../lib/utils.js";
+import { InviteRecipients, buildInviteEmail } from "../components/InviteRecipients.jsx";
+import { INVITE_ROLES, INVITE_BLOCKS, blocksForRole, defaultFacts, defaultTemplate, buildInvitePrompt } from "../lib/prospectInvites.js";
 
 const KEY = "prospect_invite_templates";
 const inp = "w-full border border-gray-200 dark:border-white/15 rounded-lg px-2.5 py-1.5 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-400";
@@ -89,15 +91,10 @@ export function InvitationsView({ auth }) {
     }
   }
 
-  const previewHtml = tpl.sections?.length ? buildEmailHtml({
-    title: tpl.subject || "",
-    preheader: tpl.preheader || "",
-    bodyHtml: sectionsToHtml(tpl.sections, { nombre: "María", empresa: L("Example Corp.", "Empresa Ejemplo") }),
-    ctaText: tpl.ctaText || (es ? r.ctaEs : r.ctaEn),
-    ctaUrl: "#",
-    footerNote: L("You receive this invitation because we think the platform can help you. Unsubscribe: link added when sending.",
-      "Recibes esta invitación porque creemos que la plataforma te puede ayudar. Darse de baja: enlace que se agrega al enviar."),
-  }) : "";
+  // Same e-mail that is sent, with sample data in place of each recipient's.
+  const previewHtml = tpl.sections?.length ? buildInviteEmail(tpl, role, tpl.lang !== "en")
+    .replace(/\{nombre\}/g, "María").replace(/\{empresa\}/g, L("Example Corp.", "Empresa Ejemplo"))
+    .replace(/\{\{invite_url\}\}|\{\{unsubscribe_url\}\}/g, "#") : "";
   const blockLabel = key => { const b = INVITE_BLOCKS.find(x => x.key === key); return b ? (es ? b.es : b.en) : key; };
 
   return (
@@ -235,10 +232,7 @@ export function InvitationsView({ auth }) {
             </div>
           </>)}
 
-          <div className={`${card} text-xs text-gray-500 dark:text-white/45`}>
-            <p className="font-semibold text-gray-600 dark:text-white/60">{L("Recipients and sending", "Destinatarios y envío")}</p>
-            <p className="mt-0.5">{L("Next phase: name, last name and e-mail (or CSV), personal sign-up link with the role preselected, and unsubscribe.", "Próxima fase: nombre, apellido y correo (o CSV), enlace de registro personal con el rol preseleccionado, y baja.")}</p>
-          </div>
+          <InviteRecipients role={role} tpl={tpl} dirty={dirty} es={es} settings={settings} ssCtx={ssCtx} auth={auth} />
         </div>
       </div>
     </div>

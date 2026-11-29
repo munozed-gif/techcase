@@ -143,6 +143,7 @@ import ProjectShareView from "./src/views/ProjectShareView.jsx";
 import ApprovalView from "./src/views/ApprovalView.jsx";
 import CustomerSpecReviewView from "./src/views/CustomerSpecReviewView.jsx";
 import HHInviteView from "./src/views/HHInviteView.jsx";
+import ProspectInviteView from "./src/views/ProspectInviteView.jsx";
 import ProposalReviewView, { ProposalPreviewPage } from "./src/views/ProposalReviewView.jsx";
 import { LegalPage, LegalGate, LegalFooter } from "./src/components/Legal.jsx";
 import DocViewerPage from "./src/views/DocViewerPage.jsx";
@@ -725,6 +726,9 @@ const _legalMatch = typeof window !== 'undefined' && window.location.pathname.ma
 // Intercept /hh-invite/:token and /hh/:code — headhunter candidate invitation / personal link
 const _hhInviteMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/hh-invite\/([^/?#]+)/);
 const _hhRefMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/hh\/([^/?#]+)/);
+// Intercept /i/:token and /unsubscribe/:token — prospect invitation link / stop invitations
+const _prospectInviteMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/i\/([a-f0-9]+)\/?$/);
+const _unsubscribeMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/unsubscribe\/([a-f0-9]+)\/?$/);
 
 // Renders children only when the role permission matrix allows `cap` (inside the settings provider).
 function PermGate({ auth, cap, fallback = null, children }) {
@@ -890,6 +894,9 @@ export default function App() {
   // /hh-invite/:token, /hh/:code — consultant accepts a headhunter's representation
   if (_hhInviteMatch) return <HHInviteView token={_hhInviteMatch[1]} />;
   if (_hhRefMatch) return <HHInviteView code={_hhRefMatch[1]} />;
+  // /i/:token, /unsubscribe/:token — prospect invitation e-mails
+  if (_prospectInviteMatch) return withLegal(<ProspectInviteView token={_prospectInviteMatch[1]} />);
+  if (_unsubscribeMatch) return withLegal(<ProspectInviteView token={_unsubscribeMatch[1]} unsubscribe />);
 
   // /join/:token — show branded join screen before any auth check
   if (_joinMatch) {

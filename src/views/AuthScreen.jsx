@@ -13,6 +13,7 @@ import { ROLE_PERMISSIONS_DEFAULTS } from "../lib/constants.js";
 import { NovaLandingMark } from "./LandingView.jsx";
 import { Tm } from "../components/BrandMark.jsx";
 import { useLegalCurrent, LegalCheckbox } from "../components/Legal.jsx";
+import { readPendingInvite, clearPendingInvite, signupRoleFor } from "../lib/prospectInvites.js";
 import { isRememberedDevice, setRememberDevice, peekSignOutReason, clearSignOutReason } from "../lib/sessionSecurity.js";
 
 // AuthScreen — sign-in, sign-up wizard, password reset
@@ -43,9 +44,11 @@ function emailDomainSuggestion(email) {
 function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
   const { t, lang } = useT();
   const branding = usePlatformBranding();
-  const [mode, setMode]         = useState(resumeUser ? "signup" : "signin");
+  // Opened from a prospect invitation link (/i/:token): e-mail, name, company and role come prefilled.
+  const [invite] = useState(() => (resumeUser ? null : readPendingInvite()));
+  const [mode, setMode]         = useState(resumeUser ? "signup" : invite ? (invite.account_exists ? "signin" : "signup") : "signin");
   // Sign-in fields
-  const [siEmail, setSiEmail]   = useState("");
+  const [siEmail, setSiEmail]   = useState(invite?.email ?? "");
   const [siPass,  setSiPass]    = useState("");
   const [remember, setRemember] = useState(() => isRememberedDevice());
   // Why the last session ended (inactivity / ended by an admin) — shown once.
@@ -53,11 +56,11 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
   useEffect(() => { clearSignOutReason(); }, []);
   // Sign-up wizard
   const [step, setStep]         = useState(0);
-  const [email, setEmail]       = useState(resumeUser?.email ?? "");
+  const [email, setEmail]       = useState(resumeUser?.email ?? invite?.email ?? "");
   const [codeSent, setCodeSent] = useState(false);
   const [code, setCode]         = useState("");
   const [role, setRole]         = useState("");
-  const [name, setName]         = useState("");
+  const [name, setName]         = useState(invite ? [invite.first_name, invite.last_name].filter(Boolean).join(" ") : "");
   const [password, setPass]     = useState("");
   const [confirmPass, setConf]  = useState("");
   // Consultant-specific
@@ -78,7 +81,7 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
   const [hourlyRate, setHourly]       = useState("");
   const [expertiseLevel, setExpertise]= useState("mid");
   // Client-specific
-  const [companyName, setCompany]     = useState("");
+  const [companyName, setCompany]     = useState(invite?.company ?? "");
   const [industry, setIndustry]       = useState("");
   // Key-user detection (set after email lookup)
   const [keyUserCompany, setKeyUserCompany] = useState(null);
@@ -138,6 +141,12 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
     : [{ id: "setup", label: "Setup" }, { id: "profile", label: "Profile" }];
   const displayStep = needsOTP ? step : (step === 2 ? 1 : 0);
 
+  // Links the account to its invitation (by token; the database also matches the e-mail).
+  async function claimInvite() {
+    try { await supabase.rpc("prospect_invite_claim", { p_token: invite?.token ?? null }); clearPendingInvite(); } catch { /* attribution only */ }
+  }
+  const invitedAs = invite ? signupRoleFor(invite.role) : null;
+
   function switchMode(m) {
     setMode(m); setError(""); setEmailTaken(false); setMagicSent(false); setStep(0);
     setCodeSent(false); setCode(""); setRole(""); setOtpVerified(!!resumeUser); setApprovalDone(false);
@@ -168,7 +177,7 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
     if (loading) return;
     setError(""); setLoad(true);
     setRememberDevice(remember);
-    try { await auth.signIn(siEmail, siPass); onAuth(null); }
+    try { await auth.signIn(siEmail, siPass); if (invite) await claimInvite(); onAuth(null); }
     catch (e) { setError(e.message); }
     setLoad(false);
   }
@@ -394,6 +403,7 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
           ).onConflict("case_id,user_id").ignore();
         }
       }
+      await claimInvite();
       onAuth(role);
     } catch (e) { setError(e.message); }
     setLoad(false);
@@ -660,6 +670,15 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
                     generalRoles.push({ role: "consultant", seller: true, Icon: TrendingUp, label: "Seller",
                       desc: "Bring SAP opportunities, protect them and earn a commission on what is delivered" });
                   }
+                  if (invitedAs?.partner && !generalRoles.some(o => o.partner)) generalRoles.push({ role: "consultant", partner: true, Icon: Handshake, label: "Partner",
+                    desc: "Consulting firm or independent consultant running your own customers and projects" });
+                  if (invitedAs?.seller && !generalRoles.some(o => o.seller)) generalRoles.push({ role: "consultant", seller: true, Icon: TrendingUp, label: "Seller",
+                    desc: "Bring SAP opportunities, protect them and earn a commission on what is delivered" });
+                  if (invitedAs && !invitedAs.partner && !invitedAs.seller && !generalRoles.some(o => o.role === invitedAs.role && !o.partner && !o.seller)) {
+                    const base = { consultant: [Briefcase, t("auth.build_consultant"), t("auth.help_clients")], client: [Building2, t("auth.build_client"), t("auth.tell_consultants")], headhunter: [Crosshair, t("auth.build_headhunter"), t("auth.help_headhunter")] }[invitedAs.role];
+                    if (base) generalRoles.push({ role: invitedAs.role, Icon: base[0], label: base[1], desc: base[2] });
+                  }
+                  generalRoles.forEach(o => { o.invited = !!invitedAs && o.role === invitedAs.role && !!o.partner === !!invitedAs.partner && !!o.seller === !!invitedAs.seller; });
                   const isLinkedToTeam = !!(keyUserCompany || finalUserClient || internalConsultantClient || projectManagerClient);
                   return generalRoles.length > 0 ? (
                     <div className={`grid gap-3 ${generalRoles.length === 1 ? "grid-cols-1" : generalRoles.length === 2 || generalRoles.length === 4 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3"}`}>
@@ -668,10 +687,11 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
                           className={`flex flex-col items-center gap-2 p-4 border-2 rounded-2xl transition-all text-center group
                             ${isLinkedToTeam
                               ? "border-gray-100 bg-gray-50 opacity-40 cursor-not-allowed"
-                              : "border-gray-200 hover:border-blue-400 hover:bg-blue-50 cursor-pointer"}`}>
+                              : opt.invited ? "border-blue-500 bg-blue-50 cursor-pointer" : "border-gray-200 hover:border-blue-400 hover:bg-blue-50 cursor-pointer"}`}>
                           <opt.Icon className={`w-7 h-7 ${isLinkedToTeam ? "text-gray-400" : "text-blue-600 group-hover:text-blue-700"}`} />
                           <span className={`font-semibold text-sm ${isLinkedToTeam ? "text-gray-400" : "text-gray-900 group-hover:text-blue-700"}`}>{opt.label}</span>
                           <span className="text-xs text-gray-400 leading-snug">{opt.desc}</span>
+                          {opt.invited && <span className="text-[10px] font-semibold text-blue-700">{lang === "es" ? "Tu invitación" : "Your invitation"}</span>}
                         </button>
                       ))}
                     </div>

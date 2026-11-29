@@ -1,8 +1,8 @@
 /**
  * Supabase Edge Function — Send Queued Emails
  *
- * Sends the rows waiting in public.email_outbox (e.g. SLA alerts) through Resend, with the Arena
- * branded template. Called every minute by the pg_cron job "send-queued-emails" when mail is
+ * Sends the rows waiting in public.email_outbox (e.g. SLA alerts, prospect invitations) through Resend,
+ * with the Arena branded template, or the row's own complete e-mail (html_full) and headers. Called every minute by the pg_cron job "send-queued-emails" when mail is
  * waiting. Takes no input: calling it only processes what the database already queued, so it needs
  * no caller authentication. It uses the service role to claim rows and record the result
  * (retries: up to 3 attempts with back-off, then "failed").
@@ -60,7 +60,12 @@ Deno.serve(async () => {
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ from, to: [r.to_email], subject: r.subject, html: buildEmailHtml(r.title ?? r.subject, r.body_html, r.cta_text ?? "", r.cta_url ?? "") }),
+        body: JSON.stringify({
+          from, to: [r.to_email], subject: r.subject,
+          // html_full: a complete e-mail built in the app (e.g. prospect invitations); otherwise the SLA template.
+          html: r.html_full || buildEmailHtml(r.title ?? r.subject, r.body_html, r.cta_text ?? "", r.cta_url ?? ""),
+          ...(r.headers && typeof r.headers === "object" ? { headers: r.headers } : {}),
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.message ?? `Resend error ${res.status}`);

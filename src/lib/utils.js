@@ -37,7 +37,7 @@ async function notifyCaseParticipants(caseId, excludeUserId, title, body, opts =
   } catch (_) {}
 }
 // ── Email helpers ─────────────────────────────────────────────
-function buildEmailHtml({ title, preheader = '', bodyHtml, ctaText, ctaUrl, footerNote = '', platformName = 'Arena Solutions Platform' }) {
+function buildEmailHtml({ title, preheader = '', bodyHtml, ctaText, ctaUrl, footerNote = '', platformName = 'Arena Solutions Platform', bottomNote = '' }) {
   const cta = ctaText && ctaUrl
     ? `<table width="100%" cellpadding="0" cellspacing="0" style="margin:28px 0 20px">
          <tr><td align="center">
@@ -89,7 +89,7 @@ ${preheaderHtml}
       </td></tr>
       <tr><td style="background:#080d16;border-top:1px solid rgba(79,110,247,0.15);padding:16px 36px;text-align:center">
         <p style="margin:0;font-size:12px;color:#334155;font-family:'Plus Jakarta Sans',Arial,sans-serif">
-          You received this because you have an account on <span style="color:#4F6EF7">${platformName}</span>.
+          ${bottomNote || `You received this because you have an account on <span style="color:#4F6EF7">${platformName}</span>.`}
         </p>
       </td></tr>
     </table>
