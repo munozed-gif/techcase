@@ -230,6 +230,9 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   code_max_tokens:            8000,       // max_tokens of ABAP / DDL source generation
   previous_code_chars:        12000,      // characters of the previous version sent when regenerating
   revise_existing:            'on',       // 'on' | 'off' — an object that already exists in SAP is revised from its current source, not rewritten from scratch
+  keep_prev_versions:         3,          // copies of an object's previous version in SAP kept in the blueprint before the platform overwrites it (0 = off)
+  prev_version_on_fail:       'stop',     // 'stop' | 'warn' — when that previous version cannot be read before writing
+  prev_version_max_chars:     150000,     // longer sources are kept cut at this length
   existing_object_chars:      40000,
   review_before_write:        'existing',
   coverage_check:             'auto',     // 'auto' (after generating) | 'manual' (button) | 'off' — AI check of the code against the requirement before writing
@@ -5937,6 +5940,36 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
     });
   }
 
+  // Before the platform overwrites an object that already exists in SAP: read its current source and keep a
+  // copy in the blueprint (sapPrevVersions, newest first, the last keep_prev_versions). Returns false when the
+  // write must not go ahead (the current version could not be read and prev_version_on_fail = stop).
+  async function keepSapPrevVersion(obj, cfg, newCode) {
+    const pol = implPolicy(settings);
+    const keep = Math.min(20, Math.floor(implNum(pol, 'keep_prev_versions', 0)));
+    if (!keep || !newCode || !obj?.name) return true;
+    const r = await sapFetchSourceDetail(cfg, obj.type, obj.name);
+    if (r.notFound) return true;                      // new object: nothing to keep
+    if (r.error || r.source == null) {
+      if (pol.prev_version_on_fail === 'warn') { addLog(`${obj.name}: ! its current version in SAP could not be read (${r.error ?? 'no source'}) — written without keeping a copy.`, 'warn'); return true; }
+      updateObj(obj.id, { status: 'error', error: `Its current version in SAP could not be read (${r.error ?? 'no source'}), so no copy could be kept and it was not written. Check the SAP connection and try again (or set "When the previous version cannot be read" to Warn).` });
+      addLog(`${obj.name}: ✗ could not read its current version in SAP (${r.error ?? 'no source'}) — not written, so the previous version is not lost.`, 'error');
+      return false;
+    }
+    const src = String(r.source);
+    if (!src.trim()) return true;
+    const hash = codeHash(src);
+    if (hash === codeHash(newCode)) return true;      // SAP already has this code
+    const prev = (liveRef.current[obj.id]?.sapPrevVersions ?? obj.sapPrevVersions ?? []);
+    if (prev[0]?.hash === hash) return true;          // this version is already kept
+    const max = Math.floor(implNum(pol, 'prev_version_max_chars', 1000));
+    const entry = { at: new Date().toISOString(), by: auth?.profile?.full_name ?? auth?.user?.email ?? null,
+      env: cfg?.name ?? null, transport: obj.appliedTransport ?? obj.transport ?? null, hash, chars: src.length,
+      truncated: src.length > max, source: src.slice(0, max) };
+    updateObj(obj.id, { sapPrevVersions: [entry, ...prev].slice(0, keep) });
+    addLog(`${obj.name}: previous version in SAP kept (${src.length} characters) before writing.`, 'info');
+    return true;
+  }
+
   function submitForReview(id) {
     updateObj(id, { approval_status: 'pending_review' });
   }
@@ -6272,6 +6305,50 @@ verdict = ok only when no item is partial or missing.`;
                     </div>
     );
   }
+  // Previous versions in SAP kept before the platform overwrote the object (keep_prev_versions).
+  function prevVersionsPanel(o) {
+    const list = o.sapPrevVersions ?? [];
+    if (!list.length) return null;
+    const key = `${o.id}:prevver`;
+    const open = openSteps.has(key);
+    return (
+      <div className="mt-1.5 rounded-lg border border-gray-200 dark:border-white/10">
+        <button type="button" onClick={() => toggleStep(key)} className="w-full text-left px-2 py-1 text-xs font-semibold text-gray-600 dark:text-white/60 flex items-center gap-1">
+          <History size={11} /> {L(`Previous versions in SAP (${list.length})`, `Versiones anteriores en SAP (${list.length})`)}
+        </button>
+        {open && (
+          <div className="px-2 pb-2 space-y-1.5">
+            {list.map((v, i) => {
+              const dk = `${o.id}:prevdiff:${i}`;
+              const showDiff = openSteps.has(dk);
+              const diff = showDiff ? lineDiff(v.source, o.generatedCode) : null;
+              return (
+                <div key={v.hash + i} className="text-[11px]">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-gray-600 dark:text-white/60">
+                    <span className="font-mono">{new Date(v.at).toLocaleString()}</span>
+                    {v.by && <span>· {L('before the write by', 'antes de la escritura de')} {v.by}</span>}
+                    {v.env && <span>· {v.env}</span>}
+                    <span>· {v.chars} {L('characters', 'caracteres')}{v.truncated ? ` (${L('cut', 'recortada')})` : ''}</span>
+                    <button type="button" onClick={() => toggleStep(dk)} className="text-blue-600 dark:text-blue-400 hover:underline">{showDiff ? L('Hide differences', 'Ocultar diferencias') : L('Differences with the code written', 'Diferencias con el código escrito')}</button>
+                    <button type="button" onClick={() => navigator.clipboard?.writeText(v.source)} className="text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-0.5"><Copy size={10} />{L('Copy', 'Copiar')}</button>
+                  </div>
+                  {showDiff && (diff ? (
+                    <pre className="mt-1 max-h-80 overflow-auto rounded bg-gray-50 dark:bg-black/30 p-1.5 font-mono text-[10px] leading-4">
+                      {diff.map((d, k) => (
+                        <div key={k} className={d.t === '+' ? 'bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-300' : d.t === '-' ? 'bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300' : 'text-gray-500'}>{d.t} {d.l}</div>
+                      ))}
+                    </pre>
+                  ) : <p className="text-gray-400 mt-1">{L('Too large to compare here: copy it and compare it in ADT.', 'Demasiado grande para comparar aquí: cópiala y compárala en ADT.')}</p>)}
+                </div>
+              );
+            })}
+            <p className="text-[10px] text-gray-400">{L('Red: lines of the previous version that are not in the code written; green: new lines.', 'Rojo: líneas de la versión anterior que no están en el código escrito; verde: líneas nuevas.')}</p>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   function stepWriteDetail(o) {
     if (!o.appliedAt) return null;
     return (
@@ -6311,6 +6388,7 @@ verdict = ok only when no item is partial or missing.`;
                       {o.appliedActivateError && (
                         <p className="text-xs text-amber-600">{L('Activation warning', 'Aviso de activación')}: {o.appliedActivateError}</p>
                       )}
+                      {prevVersionsPanel(o)}
                     </div>
                   );
   }
@@ -7395,6 +7473,7 @@ Output ONLY the ABAP source code, no explanations.`;
             : 'custom MCP';
           addLog(`${obj.name}: applying via ${applyVia ? `ADT bridge [${mcpTypeLabel}] | tunnel: ${freshMcpUrl} → ${sapConfig.host}` : `browser → ${sapConfig.host}`}`, 'applying');
           const _writeSrc = (src) => sapWriteSourceDetail(applyCfg, obj.type, obj.name, src, obj.transport || runTransport || undefined, obj.package || packageReq || undefined, obj.description || undefined, writePolicy, sapCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings) });
+          if (!(await keepSapPrevVersion(obj, applyCfg, code))) { if (stopOnError) { addLog('Stopped on error.', 'error'); break; } continue; }
           let result = await _writeSrc(code);
           // Settings → SAP MCP ADT Policy → Implementation → "Auto-fix syntax errors": ask the
           // implementation model to fix the code with SAP's error text and write it again.
@@ -7575,6 +7654,7 @@ Output ONLY the ABAP source code, no explanations.`;
     const applyPolicy = { ...SAP_ADT_WRITE_POLICY_DEFAULTS, ...(ssCtx.settings['sap_adt_write_policy'] ?? {}),
       requirePackage: resolvePolicies(ssCtx.settings, caseValidationScope(caseData)).sap_require_package.mode === 'block' };
     const applyCaps   = { ...SAP_ADT_CAPABILITIES_DEFAULTS, ...(ssCtx.settings['sap_adt_capabilities'] ?? {}) };
+    if (!(await keepSapPrevVersion(obj, applyCfg, code))) return;
     const result = await sapWriteSourceDetail(applyCfg, obj.type, obj.name, code, obj.transport || transportReq || undefined, obj.package || packageReq || undefined, obj.description || undefined, applyPolicy, applyCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings) });
     if (result.ok) {
       const usedTransport = result.transport || obj.transport || transportReq || null;
@@ -10600,6 +10680,10 @@ function SapMcpPolicyPanel({ auth }) {
       { key: 'previous_code_chars',        kind: 'number', min: 0,   label: 'Previous version characters', desc: 'Characters of the previous version sent when an object is regenerated with feedback.' },
       { key: 'revise_existing', kind: 'select', label: 'Objects that already exist in SAP', desc: 'Revise = before generating, the run reads the object\'s current source in SAP (e.g. written by a previous consultant) and the model revises it to meet the spec, keeping what already complies. Rewrite = generate it from scratch and overwrite it, as before.',
         opts: [['on', 'Revise the current version'], ['off', 'Rewrite from scratch']] },
+      { key: 'keep_prev_versions', kind: 'number', min: 0, label: 'Keep previous versions in SAP', desc: 'Before the platform writes an object that already exists in SAP, it reads its current source and keeps a copy in the blueprint (the last N copies per object), with who and when. The Write step of the object shows them, with the differences to the code written. 0 = do not keep copies.' },
+      { key: 'prev_version_on_fail', kind: 'select', label: 'When the previous version cannot be read', desc: 'Stop = the object is not written (its current version in SAP could not be read, so it could not be kept). Warn = log it and write anyway.',
+        opts: [['stop', 'Do not write'], ['warn', 'Warn and write']] },
+      { key: 'prev_version_max_chars', kind: 'number', min: 1000, label: 'Previous version max characters', desc: 'Longer sources are kept cut at this length (the blueprint is stored in the platform settings).' },
       { key: 'review_before_write', kind: 'select', label: 'Review before writing to SAP', desc: 'The run generates the code, stops on that object and shows the changes against the version in SAP (line by line). Nothing is written until you press "Write to SAP"; you can also discard it or regenerate it with notes. Objects that already exist = only objects already in SAP (e.g. a previous consultant\'s class); new objects are written directly.',
         opts: [['existing', 'Objects that already exist in SAP'], ['all', 'Every object'], ['off', 'Never (write right after generating)']] },
       { key: 'coverage_check', kind: 'select', label: 'Coverage check before writing', desc: 'The AI compares the generated code with the object description, the review notes and the in-scope requirements of the case (REQ-xx) and lists each point as covered, partial or missing. Automatic = right after generating; Manual = with the "Check coverage" button of the review card.',
