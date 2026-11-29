@@ -6242,6 +6242,73 @@ verdict = ok only when no item is partial or missing.`;
     handleApplyOne(o);
   }
 
+  // Contents of the checklist steps (unfolded with the step).
+  function stepVerifyDetail(o) {
+    if (!o.sapVerify) return null;
+    return (
+                    <div className={`mt-2 rounded-lg border px-2.5 py-2 text-xs ${o.sapVerify.result === 'ok' ? 'border-green-200 bg-green-50 text-green-800 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300' : o.sapVerify.result === 'unverifiable' ? 'border-amber-200 bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300' : 'border-red-200 bg-red-50 text-red-800 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300'}`}>
+                      <p className="font-semibold flex items-center gap-1">
+                        {o.sapVerify.result === 'ok' ? <CheckCircle2 size={11} /> : <AlertTriangle size={11} />}
+                        {L('SAP verification', 'Verificación en SAP')}: {(uiLang === 'es' ? { ok: 'correcto', missing: 'no encontrado', mismatch: 'encontrado con diferencias', unverifiable: 'no se pudo leer' } : { ok: 'in place', missing: 'not found', mismatch: 'found with differences', unverifiable: 'could not be read' })[o.sapVerify.result] ?? o.sapVerify.result}
+                        <span className="font-normal opacity-70">· {new Date(o.sapVerify.at).toLocaleString()}{o.sapVerify.env ? ` · ${o.sapVerify.env}` : ''}</span>
+                      </p>
+                      {o.sapVerify.summary && <p className="mt-0.5">{o.sapVerify.summary}</p>}
+                      {(o.sapVerify.checks ?? []).length > 0 && (
+                        <ul className="mt-1 space-y-0.5">
+                          {o.sapVerify.checks.map((c, i) => (
+                            <li key={i} className="flex gap-1.5">
+                              <span className={`mt-0.5 flex-shrink-0 ${c.ok === true ? 'text-green-600' : c.ok === false ? 'text-red-600' : 'text-gray-400'}`}>{c.ok === true ? <Check size={11} /> : c.ok === false ? <X size={11} /> : <span className="inline-block w-[11px] text-center">-</span>}</span>
+                              <span><span className="font-medium">{c.check}</span>{c.evidence ? <span className="opacity-80"> — <span className="font-mono">{c.evidence}</span></span> : null}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+    );
+  }
+  function stepWriteDetail(o) {
+    if (!o.appliedAt) return null;
+    return (
+                    <div className="mt-1 space-y-0.5">
+                      <p className={`text-xs ${o.status === 'done' ? 'text-green-600' : 'text-amber-600'}`}>{L('Applied', 'Aplicado')}: {new Date(o.appliedAt).toLocaleString()}</p>
+                      {o.sapSteps && (
+                        <p className="text-xs font-mono flex flex-wrap gap-x-2">
+                          {[
+                            [o.sapSteps.created ? L('Created', 'Creado') : o.sapSteps.existed ? L('Already in SAP', 'Ya en SAP') : L('Updated', 'Actualizado'),
+                             o.sapSteps.created ?? (o.sapSteps.existed ? true : o.sapSteps.updated)],
+                            [L('Unlocked', 'Desbloqueado'), o.sapSteps.unlocked],
+                            [L('Activated', 'Activado'), o.sapSteps.activated],
+                            [L('Verified', 'Verificado'), o.sapSteps.verified],
+                          ].filter(([, v]) => v !== null && v !== undefined).map(([label, v]) => (
+                            <span key={label} className={v ? 'text-green-600' : 'text-red-500'}>{label} {v ? '✓' : '✗'}</span>
+                          ))}
+                        </p>
+                      )}
+                      {SAP_OUTCOME_HINT[o.status] && (
+                        <p className="text-xs text-amber-600"><Ico i={_LAlertTriangle} />{SAP_OUTCOME_HINT[o.status]}</p>
+                      )}
+                      {o.status === 'inactive' && o.appliedActivateError && (
+                        <p className="text-xs text-red-600 dark:text-red-400 font-mono break-words">SAP: {o.appliedActivateError}</p>
+                      )}
+                      {o.appliedPackage && (
+                        <p className="text-xs text-gray-500 dark:text-gray-400 font-mono">{L('Package', 'Paquete')}: {o.appliedPackage}</p>
+                      )}
+                      {o.appliedTransport && (
+                        <p className="text-xs text-gray-500 dark:text-gray-400 font-mono">{L('Transport', 'Orden')}: {o.appliedTransport}</p>
+                      )}
+                      {o.appliedCreated === false && (
+                        <p className="text-xs text-amber-600"><Ico i={_LAlertTriangle} />{L('Object already existed in SAP (not re-created)', 'El objeto ya existía en SAP (no se volvió a crear)')}</p>
+                      )}
+                      {o.appliedNote && (
+                        <p className="text-xs text-blue-600 dark:text-blue-400">{o.appliedNote}</p>
+                      )}
+                      {o.appliedActivateError && (
+                        <p className="text-xs text-amber-600">{L('Activation warning', 'Aviso de activación')}: {o.appliedActivateError}</p>
+                      )}
+                    </div>
+                  );
+  }
+
   // ── Implementation checklist of an object (review card) ──
   function implChecklist(o, { standalone = false } = {}) {
     if (!o) return null;
@@ -6290,6 +6357,33 @@ verdict = ok only when no item is partial or missing.`;
         note: o.status === 'done' ? (o.appliedTransport || '') : o.status === 'review' ? L('waiting for your approval', 'esperando tu aprobación') : '' },
       ]),
     ];
+    // Contents shown when a step is unfolded.
+    const box = 'mt-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 px-3 py-2 text-xs text-gray-700 dark:text-white/70';
+    const bodies = {
+      existing: (match || chk?.summary) ? (
+        <div className={box}>
+          {match && <p><span className="font-mono">{match.blueprintName}</span> → <span className="font-mono font-semibold">{match.sapName}</span> · {match.reason}</p>}
+          {chk?.summary && <p className={match ? 'mt-1 text-gray-500 dark:text-white/45' : ''}>{chk.summary}</p>}
+        </div>) : null,
+      desc: o.description ? <div className={`${box} whitespace-pre-line text-sm`}>{o.description}</div> : null,
+      pkgtr: (
+        <div className={box}>
+          <p>{L('Package', 'Paquete')}: <span className="font-mono">{packageReq || '—'}</span></p>
+          <p>{L('Transport request', 'Orden de transporte')}: <span className="font-mono">{transportReq || L('a new one will be created', 'se creará una nueva')}</span></p>
+          <p>{L('Request description', 'Descripción de la orden')}: {caseTransportDescription(caseData, settings)}</p>
+        </div>),
+      deps: deps.length ? (
+        <ul className={`${box} space-y-0.5`}>
+          {deps.map(d => <li key={d.id}><span className="font-mono">{d.name}</span> · {(uiLang === 'es' ? { planned: 'planificado', manual: 'manual', done: 'listo', skipped: 'excluido', review: 'en revisión', error: 'error', inactive: 'inactivo', blocked: 'bloqueado' } : {})[d.status] ?? d.status}{d.sapVerify ? ` · ${L('SAP', 'SAP')}: ${d.sapVerify.result}` : ''}</li>)}
+        </ul>) : null,
+      verify: stepVerifyDetail(o),
+      gen: o.status === 'review' && o.generatedCode ? <div className="mt-2">{reviewPanel(o)}</div>
+        : o.generatedCode ? <pre className="mt-2 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-black/40 text-green-700 dark:text-green-300 text-xs p-3 overflow-auto max-h-[32rem] leading-relaxed">{o.generatedCode}</pre> : null,
+      cov: null,   // rendered below (detail of the check)
+      write: stepWriteDetail(o),
+    };
+    // A step under review (code generation) starts unfolded; clicking toggles it either way.
+    const isStepOpen = k => openSteps.has(`${o.id}:${k}`) !== (k === 'gen' && o.status === 'review');
     const icon = st => st === 'run' ? <Loader2 size={14} className="animate-spin text-blue-600 dark:text-blue-400" />
       : st === 'done' ? <CheckCircle2 size={14} className="text-green-500" />
       : st === 'warn' ? <AlertTriangle size={14} className="text-amber-600 dark:text-amber-400" />
@@ -6320,7 +6414,8 @@ verdict = ok only when no item is partial or missing.`;
         <div className="space-y-1">
           {steps.map((st, i) => (
             <div key={st.k} className={`rounded-lg border transition-colors ${bg(st.state)}`}>
-              <div className="flex items-start gap-2.5 px-3 py-2">
+              <div className={`flex items-start gap-2.5 px-3 py-2 ${(bodies[st.k] || (st.k === 'cov' && cov)) ? 'cursor-pointer' : ''}`}
+                onClick={e => { if (e.target.closest('button,summary,a,textarea,input')) return; if (bodies[st.k] || (st.k === 'cov' && cov)) toggleStep(`${o.id}:${st.k}`); }}>
                 <div className="shrink-0 mt-0.5">{icon(st.state)}</div>
                 <span className="shrink-0 mt-0.5 w-4 h-4 rounded-full bg-gray-100 dark:bg-gray-700 text-[9px] font-bold text-gray-500 dark:text-gray-400 flex items-center justify-center leading-none">{i + 1}</span>
                 <div className="flex-1 min-w-0">
@@ -6339,9 +6434,10 @@ verdict = ok only when no item is partial or missing.`;
                     )}
                   </div>
                   {st.note && <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 leading-snug break-words">{st.note}</p>}
-                  {st.k === 'cov' && cov && (cov.items.length > 0 || cov.risks.length > 0) && (
-                    <details className="mt-1.5 text-xs" open={cov.verdict !== 'ok'}>
-                      <summary className="cursor-pointer text-gray-600 dark:text-white/60">{cov.summary || L('Coverage detail', 'Detalle de la cobertura')}</summary>
+                  {isStepOpen(st.k) && st.k !== 'cov' && bodies[st.k]}
+                  {isStepOpen(st.k) && st.k === 'cov' && cov && (cov.items.length > 0 || cov.risks.length > 0) && (
+                    <div className={box}>
+                      <p className="text-gray-600 dark:text-white/60">{cov.summary || L('Coverage detail', 'Detalle de la cobertura')}</p>
                       <ul className="mt-1 space-y-0.5">
                         {cov.items.map((x, n) => (
                           <li key={n} className="flex gap-2">
@@ -6357,9 +6453,12 @@ verdict = ok only when no item is partial or missing.`;
                           <ul className="list-disc pl-5 text-gray-700 dark:text-white/70">{cov.risks.map((r, n) => <li key={n}>{r}</li>)}</ul>
                         </div>
                       )}
-                    </details>
+                    </div>
                   )}
                 </div>
+                {(bodies[st.k] || (st.k === 'cov' && cov)) && (
+                  <ChevronDown size={14} className={`shrink-0 mt-0.5 text-gray-400 transition-transform ${isStepOpen(st.k) ? '' : '-rotate-90'}`} />
+                )}
               </div>
             </div>
           ))}
@@ -6371,7 +6470,9 @@ verdict = ok only when no item is partial or missing.`;
   // ── Review before writing ──
   const [reviewNoteDraft, setReviewNoteDraft] = useState('');
   const [descOpenId, setDescOpenId] = useState(null);
-  const [codeOpenId, setCodeOpenId] = useState(null);    // object whose generated code card is unfolded   // object whose full description is unfolded
+  const [codeOpenId, setCodeOpenId] = useState(null);    // object whose generated code card is unfolded
+  const [openSteps, setOpenSteps] = useState(() => new Set());   // unfolded checklist steps: "<objectId>:<step>"
+  const toggleStep = key => setOpenSteps(p => { const n = new Set(p); if (n.has(key)) n.delete(key); else n.add(key); return n; });   // object whose full description is unfolded
   const [reviewShowAll, setReviewShowAll] = useState(false);
   const [reviewFolded, setReviewFolded] = useState(false);   // diff of the review card folded (the actions stay visible)
   function reviewPanel(o) {
@@ -7851,86 +7952,13 @@ Output ONLY the ABAP source code, no explanations.`;
                   <p className="font-mono font-bold text-gray-900">{selectedObj.name}</p>
                   <p className="flex items-center gap-1 text-xs text-gray-500 mt-0.5">{BP_TYPES[selectedObj.type]?.label ?? selectedObj.type} · {selectedObj.phase} · {selectedObj.aiCapable ? <><Sparkles size={10} /> AI-capable</> : <><Settings size={10} /> Manual</>}</p>
                   <div className="mt-3">{implChecklist(liveObj(selectedObj), { standalone: true })}</div>
-                  {selectedObj.description && (() => {
-                    // Card: the description carries the spec / compiled-context detail. Folded: two-line preview.
-                    const open = descOpenId === selectedObj.id;
-                    return (
-                      <div className="mt-2 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 overflow-hidden">
-                        <button type="button" onClick={() => setDescOpenId(open ? null : selectedObj.id)}
-                          className="w-full px-3 py-2 flex items-center gap-1.5 text-left text-xs font-semibold text-gray-700 dark:text-white/75 hover:bg-gray-50 dark:hover:bg-white/5">
-                          <ChevronDown size={13} className={`transition-transform ${open ? '' : '-rotate-90'}`} />
-                          <FileText size={12} /> {L('Description (spec and compiled context)', 'Descripción (spec y contexto compilado)')}
-                        </button>
-                        {open && <p className="px-3 pb-2.5 text-sm text-gray-600 dark:text-white/60 whitespace-pre-line">{selectedObj.description}</p>}
-                      </div>
-                    );
-                  })()}
                   {selectedObj.error && (
                     <p className="text-xs text-red-600 mt-1 flex items-center gap-1">
                       <AlertTriangle size={11} />{selectedObj.error}
                     </p>
                   )}
-                  {selectedObj.sapVerify && (
-                    <div className={`mt-2 rounded-lg border px-2.5 py-2 text-xs ${selectedObj.sapVerify.result === 'ok' ? 'border-green-200 bg-green-50 text-green-800 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300' : selectedObj.sapVerify.result === 'unverifiable' ? 'border-amber-200 bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300' : 'border-red-200 bg-red-50 text-red-800 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300'}`}>
-                      <p className="font-semibold flex items-center gap-1">
-                        {selectedObj.sapVerify.result === 'ok' ? <CheckCircle2 size={11} /> : <AlertTriangle size={11} />}
-                        {L('SAP verification', 'Verificación en SAP')}: {(uiLang === 'es' ? { ok: 'correcto', missing: 'no encontrado', mismatch: 'encontrado con diferencias', unverifiable: 'no se pudo leer' } : { ok: 'in place', missing: 'not found', mismatch: 'found with differences', unverifiable: 'could not be read' })[selectedObj.sapVerify.result] ?? selectedObj.sapVerify.result}
-                        <span className="font-normal opacity-70">· {new Date(selectedObj.sapVerify.at).toLocaleString()}{selectedObj.sapVerify.env ? ` · ${selectedObj.sapVerify.env}` : ''}</span>
-                      </p>
-                      {selectedObj.sapVerify.summary && <p className="mt-0.5">{selectedObj.sapVerify.summary}</p>}
-                      {(selectedObj.sapVerify.checks ?? []).length > 0 && (
-                        <ul className="mt-1 space-y-0.5">
-                          {selectedObj.sapVerify.checks.map((c, i) => (
-                            <li key={i} className="flex gap-1.5">
-                              <span className={`mt-0.5 flex-shrink-0 ${c.ok === true ? 'text-green-600' : c.ok === false ? 'text-red-600' : 'text-gray-400'}`}>{c.ok === true ? <Check size={11} /> : c.ok === false ? <X size={11} /> : <span className="inline-block w-[11px] text-center">-</span>}</span>
-                              <span><span className="font-medium">{c.check}</span>{c.evidence ? <span className="opacity-80"> — <span className="font-mono">{c.evidence}</span></span> : null}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  )}
                   {selectedObj.status === 'applying' && selectedObj.stage && (
                     <p className="text-xs text-amber-600 mt-1">Applying — {selectedObj.stage === 'creating' ? 'creating in SAP' : 'updating in SAP'}…</p>
-                  )}
-                  {selectedObj.appliedAt && (
-                    <div className="mt-1 space-y-0.5">
-                      <p className={`text-xs ${selectedObj.status === 'done' ? 'text-green-600' : 'text-amber-600'}`}>Applied: {new Date(selectedObj.appliedAt).toLocaleString()}</p>
-                      {selectedObj.sapSteps && (
-                        <p className="text-xs font-mono flex flex-wrap gap-x-2">
-                          {[
-                            [selectedObj.sapSteps.created ? 'Created' : selectedObj.sapSteps.existed ? 'Already in SAP' : 'Updated',
-                             selectedObj.sapSteps.created ?? (selectedObj.sapSteps.existed ? true : selectedObj.sapSteps.updated)],
-                            ['Unlocked', selectedObj.sapSteps.unlocked],
-                            ['Activated', selectedObj.sapSteps.activated],
-                            ['Verified', selectedObj.sapSteps.verified],
-                          ].filter(([, v]) => v !== null && v !== undefined).map(([label, v]) => (
-                            <span key={label} className={v ? 'text-green-600' : 'text-red-500'}>{label} {v ? '✓' : '✗'}</span>
-                          ))}
-                        </p>
-                      )}
-                      {SAP_OUTCOME_HINT[selectedObj.status] && (
-                        <p className="text-xs text-amber-600"><Ico i={_LAlertTriangle} />{SAP_OUTCOME_HINT[selectedObj.status]}</p>
-                      )}
-                      {selectedObj.status === 'inactive' && selectedObj.appliedActivateError && (
-                        <p className="text-xs text-red-600 dark:text-red-400 font-mono break-words">SAP: {selectedObj.appliedActivateError}</p>
-                      )}
-                      {selectedObj.appliedPackage && (
-                        <p className="text-xs text-gray-500 dark:text-gray-400 font-mono">Package: {selectedObj.appliedPackage}</p>
-                      )}
-                      {selectedObj.appliedTransport && (
-                        <p className="text-xs text-gray-500 dark:text-gray-400 font-mono">Transport: {selectedObj.appliedTransport}</p>
-                      )}
-                      {selectedObj.appliedCreated === false && (
-                        <p className="text-xs text-amber-600"><Ico i={_LAlertTriangle} />Object already existed in SAP (not re-created)</p>
-                      )}
-                      {selectedObj.appliedNote && (
-                        <p className="text-xs text-blue-600 dark:text-blue-400">{selectedObj.appliedNote}</p>
-                      )}
-                      {selectedObj.appliedActivateError && (
-                        <p className="text-xs text-amber-600">Activation warning: {selectedObj.appliedActivateError}</p>
-                      )}
-                    </div>
                   )}
                 </div>
                 <div className="order-first flex items-center justify-end gap-2 flex-wrap">
@@ -8029,22 +8057,6 @@ Output ONLY the ABAP source code, no explanations.`;
                 )}
               </div>
 
-              {selectedObj.generatedCode && selectedObj.status !== 'review' && (
-                <div className="mt-3 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 overflow-hidden">
-                  <button type="button" onClick={() => setCodeOpenId(codeOpenId === selectedObj.id ? null : selectedObj.id)}
-                    className="w-full px-3 py-2 flex items-center gap-1.5 text-left text-xs font-semibold text-gray-700 dark:text-white/75 hover:bg-gray-50 dark:hover:bg-white/5">
-                    <ChevronDown size={13} className={`transition-transform ${codeOpenId === selectedObj.id ? '' : '-rotate-90'}`} />
-                    <Code2 size={12} /> {L('Generated ABAP code', 'Código ABAP generado')}
-                    <span className="font-normal text-gray-400">· {String(selectedObj.generatedCode).split('\n').length} {L('lines', 'líneas')}</span>
-                  </button>
-                  {codeOpenId === selectedObj.id && (
-                    <pre className="bg-gray-50 dark:bg-black/40 text-green-700 dark:text-green-300 text-xs p-3 overflow-auto max-h-[32rem] leading-relaxed border-t border-gray-100 dark:border-white/10">
-                      {selectedObj.generatedCode}
-                    </pre>
-                  )}
-                </div>
-              )}
-
               {/* Non-config object tools — Creation Guide + ADT Code (manual only) or pending note (AI-capable) */}
               {selectedObj.type !== 'config' && configOps && (() => {
                 const { manualSpecs, setManualSpecs, onGenerateCreationGuide, onGenerateAdtCode } = configOps;
@@ -8125,7 +8137,6 @@ Output ONLY the ABAP source code, no explanations.`;
                 );
               })()}
 
-              {selectedObj.status === 'review' && selectedObj.generatedCode && reviewPanel(selectedObj)}
 
               {/* Config object tools — SPRO Guide, BCset, Auto Config */}
               {selectedObj.type === 'config' && configOps && (() => {
@@ -8277,14 +8288,14 @@ Output ONLY the ABAP source code, no explanations.`;
 
           {/* Run log */}
           {runLog.length > 0 && (
-            <div className="border-t border-gray-100 p-3 max-h-64 overflow-y-auto bg-gray-950"
+            <div className="border-t border-gray-100 dark:border-white/10 p-3 max-h-64 overflow-y-auto bg-gray-50 dark:bg-gray-900"
               ref={el => { if (el) el.scrollTop = el.scrollHeight; }}>
-              <p className="text-[10px] font-semibold text-gray-500 uppercase tracking-wide mb-1.5">Run Log</p>
+              <p className="text-[10px] font-semibold text-gray-500 uppercase tracking-wide mb-1.5">{L('Run log', 'Log de la corrida')}</p>
               <div className="space-y-0.5">
                 {runLog.map((entry, i) => (
                   <div key={i} className="flex items-start gap-2 text-[10px]">
-                    <span className="text-gray-600 flex-shrink-0 font-mono">{entry.ts}</span>
-                    <span className={`break-words min-w-0 ${entry.status === 'error' ? 'text-red-600 dark:text-red-400' : entry.status === 'done' ? 'text-green-600 dark:text-green-400' : entry.status === 'blocked' ? 'text-gray-500' : 'text-gray-300'}`}>
+                    <span className="text-gray-400 dark:text-white/35 flex-shrink-0 font-mono">{entry.ts}</span>
+                    <span className={`break-words min-w-0 ${entry.status === 'error' ? 'text-red-600 dark:text-red-400' : entry.status === 'done' ? 'text-green-700 dark:text-green-400' : entry.status === 'warn' ? 'text-amber-700 dark:text-amber-300' : entry.status === 'blocked' ? 'text-gray-500' : 'text-gray-700 dark:text-white/70'}`}>
                       {entry.msg}
                     </span>
                   </div>
