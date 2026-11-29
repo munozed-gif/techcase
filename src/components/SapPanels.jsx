@@ -1123,6 +1123,51 @@ async function sapFetchSourceDetail(config, objectType, objectName) {
   }
 }
 
+// Version history of an object in SAP (ADT "Revision History": the versions in the version database,
+// e.g. one per released transport task). Read-only. Returns [{ uri, version, title, date, author }].
+async function sapFetchRevisions(config, objectType, objectName) {
+  const objUrl = sapObjectUrl(objectType, objectName);
+  if (!objUrl) return { error: 'no ADT URL for this object type' };
+  try {
+    const st = await sapApiRequest(config, objUrl, { headers: { Accept: 'application/*' }, signal: AbortSignal.timeout(60000) });
+    if (!st.ok) return { error: `HTTP ${st.status}` };
+    const doc = new DOMParser().parseFromString(await st.text(), 'application/xml');
+    const REL = 'http://www.sap.com/adt/relations/versions';
+    const links = [...doc.getElementsByTagNameNS('*', 'link')].filter(l => l.getAttribute('rel') === REL);
+    // A class has one link per include: take the main include's.
+    const main = links.find(l => (l.parentNode?.getAttribute?.('class:includeType') ?? '') === 'main') ?? links[0];
+    if (!main) return { versions: [] };
+    const href = main.getAttribute('href');
+    const versionsUrl = href.startsWith('/') ? href : `${objUrl.replace(/\/$/, '')}/${href.replace(/^\.\//, '')}`;
+    const res = await sapApiRequest(config, versionsUrl, { headers: { Accept: 'application/atom+xml;type=feed' }, signal: AbortSignal.timeout(60000) });
+    if (!res.ok) return { error: `HTTP ${res.status}` };
+    const feed = new DOMParser().parseFromString(await res.text(), 'application/xml');
+    const versions = [...feed.getElementsByTagNameNS('*', 'entry')].map(e => {
+      const q = tag => e.getElementsByTagNameNS('*', tag)[0];
+      const vlink = [...e.getElementsByTagNameNS('*', 'link')].find(l => l.getAttribute('adtcore:name'));
+      return {
+        uri: q('content')?.getAttribute('src') ?? '',
+        version: vlink?.getAttribute('adtcore:name') ?? q('id')?.textContent ?? '',
+        title: q('title')?.textContent ?? '',
+        date: q('updated')?.textContent ?? '',
+        author: q('author')?.getElementsByTagNameNS('*', 'name')[0]?.textContent ?? '',
+      };
+    }).filter(v => v.uri);
+    return { versions };
+  } catch (e) {
+    return { error: (e?.name === 'TimeoutError' ? 'timed out' : e?.message) || 'request failed' };
+  }
+}
+async function sapFetchRevisionSource(config, uri) {
+  try {
+    const res = await sapApiRequest(config, uri, { headers: { Accept: 'text/plain, */*' }, signal: AbortSignal.timeout(60000) });
+    if (!res.ok) return { error: `HTTP ${res.status}` };
+    return { source: await res.text() };
+  } catch (e) {
+    return { error: e?.message || 'request failed' };
+  }
+}
+
 async function sapFetchSource(config, objectType, objectName) {
   const path = sapObjectPath(objectType, objectName);
   const res = await sapApiRequest(config, path, {
@@ -6028,8 +6073,9 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
     const src = String(r.source);
     if (!src.trim()) return true;
     // Changes to existing code: replaced code kept as a comment, added code marked (modification_check)
-    const _mc = modificationCheck(src, newCode, pol, modificationVals(pol, { caseData, transport: obj.transport || transportReq || '', user: auth?.profile?.full_name ?? '' }));
-    if (_mc.problems.length && codeHash(src) !== codeHash(newCode)) {
+    const _mcBase = (liveRef.current[obj.id]?.rebuildBase ?? obj.rebuildBase)?.source ?? src;
+    const _mc = modificationCheck(_mcBase, newCode, pol, modificationVals(pol, { caseData, transport: obj.transport || transportReq || '', user: auth?.profile?.full_name ?? '' }));
+    if (_mc.problems.length && codeHash(_mcBase) !== codeHash(newCode)) {
       const _txt = modificationProblemText(_mc.problems);
       if (pol.modification_check === 'block') {
         updateObj(obj.id, { status: 'error', error: `Changes to existing code: ${_txt}. Not written — regenerate it (the rules are in the prompt) or set "Check of changes to existing code" to Warn.` });
@@ -6387,6 +6433,83 @@ verdict = ok only when no item is partial or missing.`;
                     </div>
     );
   }
+  // "Rebuild from a previous version": pick a version from the object's SAP history (or paste one) as the base;
+  // the next generation rebuilds the object from it with the rules for changing existing code.
+  const [revState, setRevState] = useState({});   // objectId → { loading, error, versions, pasting, paste }
+  async function loadRevisions(o) {
+    setRevState(p => ({ ...p, [o.id]: { ...(p[o.id] ?? {}), loading: true, error: null } }));
+    const r = await sapFetchRevisions(sapConfig, o.type, o.name);
+    setRevState(p => ({ ...p, [o.id]: { ...(p[o.id] ?? {}), loading: false, error: r.error ?? null, versions: r.versions ?? [] } }));
+  }
+  async function useRevisionAsBase(o, v) {
+    setRevState(p => ({ ...p, [o.id]: { ...(p[o.id] ?? {}), loading: true, error: null } }));
+    const r = await sapFetchRevisionSource(sapConfig, v.uri);
+    if (r.error || !r.source?.trim()) { setRevState(p => ({ ...p, [o.id]: { ...(p[o.id] ?? {}), loading: false, error: r.error ?? L('Empty version', 'Versión vacía') } })); return; }
+    setRevState(p => ({ ...p, [o.id]: { ...(p[o.id] ?? {}), loading: false } }));
+    updateObj(o.id, { rebuildBase: { source: r.source, label: `SAP ${v.version || ''} ${v.title || ''} ${v.author || ''} ${v.date ? new Date(v.date).toLocaleString() : ''}`.replace(/\s+/g, ' ').trim(), at: new Date().toISOString(), by: auth?.profile?.full_name ?? null } });
+  }
+  function rebuildNow(o) {
+    const patch = { status: 'planned', generatedCode: null, error: null, reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null };
+    updateObj(o.id, patch);
+    confirmAndRun([{ ...o, ...patch }]);
+  }
+  function rebuildPanel(o) {
+    if (!sapObjectUrl(o.type, o.name) || !(o.aiCapable ?? BP_TYPES[o.type]?.ai ?? true)) return null;
+    const key = `${o.id}:rebuild`;
+    const open = openSteps.has(key);
+    const rs = revState[o.id] ?? {};
+    const base = o.rebuildBase;
+    return (
+      <div className="mt-1.5 rounded-lg border border-gray-200 dark:border-white/10">
+        <button type="button" onClick={() => toggleStep(key)} className="w-full text-left px-2 py-1 text-xs font-semibold text-gray-600 dark:text-white/60 flex items-center gap-1">
+          <RotateCcw size={11} /> {L('Rebuild from a previous version', 'Reconstruir desde una versión anterior')}
+          {base && <span className="font-normal text-violet-600 dark:text-violet-300">· {L('base chosen', 'base elegida')}</span>}
+        </button>
+        {open && (
+          <div className="px-2 pb-2 space-y-1.5 text-[11px]">
+            <p className="text-gray-500 dark:text-white/45">{L('Choose the version that existed before (e.g. the previous consultant\'s) as the base: the next generation keeps its code, comments out what must be replaced and marks what it adds, following the rules for changing existing code. Nothing is written until you review it.', 'Elige como base la versión que existía antes (p. ej. la del consultor anterior): la próxima generación conserva su código, comenta lo que deba reemplazar y marca lo que agregue, según las reglas de cambios al código existente. No se escribe nada hasta que lo revises.')}</p>
+            {base && (
+              <div className="rounded bg-violet-50 dark:bg-violet-900/20 p-1.5 text-violet-800 dark:text-violet-200">
+                <p><span className="font-semibold">{L('Base', 'Base')}:</span> {base.label} · {String(base.source).split('\n').length} {L('lines', 'líneas')}</p>
+                <div className="flex flex-wrap gap-2 mt-1">
+                  {canDevelop && <button type="button" onClick={() => rebuildNow(o)} disabled={!autoImplEnabled || running} className="px-2 py-1 rounded-lg bg-violet-600 text-white font-semibold disabled:opacity-50">{L('Rebuild from this base', 'Reconstruir desde esta base')}</button>}
+                  <button type="button" onClick={() => navigator.clipboard?.writeText(base.source)} className="underline">{L('Copy', 'Copiar')}</button>
+                  <button type="button" onClick={() => updateObj(o.id, { rebuildBase: null })} className="underline">{L('Remove base', 'Quitar base')}</button>
+                </div>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => loadRevisions(o)} disabled={rs.loading || !sapConfig?.host} className="px-2 py-1 rounded-lg border border-gray-200 dark:border-white/15 text-gray-600 dark:text-white/70 disabled:opacity-50 flex items-center gap-1">
+                {rs.loading ? <Loader2 size={11} className="animate-spin" /> : <History size={11} />}{L('Version history in SAP', 'Historial de versiones en SAP')}</button>
+              <button type="button" onClick={() => setRevState(p => ({ ...p, [o.id]: { ...rs, pasting: !rs.pasting } }))} className="px-2 py-1 rounded-lg border border-gray-200 dark:border-white/15 text-gray-600 dark:text-white/70">{L('Paste a version', 'Pegar una versión')}</button>
+            </div>
+            {rs.error && <p className="text-red-600">{rs.error}</p>}
+            {rs.versions && (rs.versions.length ? (
+              <div className="space-y-0.5">
+                {rs.versions.map((v, i) => (
+                  <div key={v.uri + i} className="flex flex-wrap items-center gap-x-2 text-gray-600 dark:text-white/60">
+                    <span className="font-mono">{v.version || '—'}</span>
+                    <span>{v.title}</span>
+                    {v.author && <span>· {v.author}</span>}
+                    {v.date && <span>· {new Date(v.date).toLocaleString()}</span>}
+                    <button type="button" onClick={() => useRevisionAsBase(o, v)} disabled={rs.loading} className="text-blue-600 dark:text-blue-400 hover:underline">{L('Use as base', 'Usar como base')}</button>
+                  </div>
+                ))}
+              </div>
+            ) : <p className="text-gray-500">{L('SAP has no stored versions of this object (versions are usually kept when a transport task is released). Paste the version instead if you have it (e.g. from ADT or a backup).', 'SAP no tiene versiones guardadas de este objeto (normalmente se guardan al liberar una tarea de la orden). Pega la versión si la tienes (p. ej. desde ADT o un respaldo).')}</p>)}
+            {rs.pasting && (
+              <div>
+                <textarea rows={6} value={rs.paste ?? ''} onChange={e => setRevState(p => ({ ...p, [o.id]: { ...rs, paste: e.target.value } }))} className="w-full font-mono text-[10px] rounded border border-gray-200 dark:border-white/15 bg-white dark:bg-gray-800 p-1.5" placeholder={L('Paste the complete source of the version to rebuild from', 'Pega el código completo de la versión desde la que reconstruir')} />
+                <button type="button" disabled={!(rs.paste ?? '').trim()} onClick={() => { updateObj(o.id, { rebuildBase: { source: rs.paste, label: L('pasted version', 'versión pegada'), at: new Date().toISOString(), by: auth?.profile?.full_name ?? null } }); setRevState(p => ({ ...p, [o.id]: { ...rs, pasting: false, paste: '' } })); }}
+                  className="mt-1 px-2 py-1 rounded-lg bg-blue-600 text-white font-semibold disabled:opacity-40">{L('Use as base', 'Usar como base')}</button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   // Previous versions in SAP kept before the platform overwrote the object (keep_prev_versions).
   function prevVersionsPanel(o) {
     const list = o.sapPrevVersions ?? [];
@@ -6471,6 +6594,7 @@ verdict = ok only when no item is partial or missing.`;
                         <p className="text-xs text-amber-600">{L('Activation warning', 'Aviso de activación')}: {o.appliedActivateError}</p>
                       )}
                       {prevVersionsPanel(o)}
+                      {rebuildPanel(o)}
                     </div>
                   );
   }
@@ -7409,7 +7533,9 @@ Output ONLY the ABAP source code, no explanations.`;
         const _reviseFromSap = !obj.previousCode || !!obj.appliedAt || !!obj.existingInSap;
         if (implPol.revise_existing !== 'off' && !ddicPrompt && _reviseFromSap && sapConfig?.host) {
           const _via = freshMcpUrl ? `${freshMcpUrl}/sap-proxy` : null;
-          const _rd = await sapFetchSourceDetail(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, obj.type, obj.name);
+          // "Rebuild from a previous version": the chosen version (SAP history or pasted) is the base, not the current one.
+          const _base = obj.rebuildBase?.source ? String(obj.rebuildBase.source) : null;
+          const _rd = _base ? { source: _base } : await sapFetchSourceDetail(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, obj.type, obj.name);
           const _cur = _rd.source ?? null;
           // Never overwrite an object whose current version could not be read: it may exist (e.g. a
           // previous consultant's class) and a version written from scratch would replace it.
@@ -7480,7 +7606,10 @@ Output ONLY the ABAP source code, no explanations.`;
               }
             }
             addLog(`${obj.name}: already in SAP — revising its current version (${_cur.length} characters) instead of writing a new one.`, 'generating');
-            existingBlock = `\n\nCURRENT VERSION IN SAP OF ${obj.name} — this object already exists (developed earlier for this case). Revise it so it meets the description: keep its structure, names, signatures and everything that already complies; change only what is missing or wrong; do not remove methods other objects may use. Output the complete revised source.\n${_cur}`;
+            existingBlock = _base
+              ? `\n\nBASE VERSION OF ${obj.name} TO REBUILD FROM (${obj.rebuildBase.label ?? 'chosen version'}) — this is the version that existed before the platform changed the object; the version now in SAP was written without the rules for changing existing code. Rebuild the object FROM THIS BASE so it meets the description: keep this base code; following the rules below, comment out what must be replaced and add what is missing between the BEGIN / END marks. Output the complete source.\n${_cur}`
+              : `\n\nCURRENT VERSION IN SAP OF ${obj.name} — this object already exists (developed earlier for this case). Revise it so it meets the description: keep its structure, names, signatures and everything that already complies; change only what is missing or wrong; do not remove methods other objects may use. Output the complete revised source.\n${_cur}`;
+            if (_base) addLog(`${obj.name}: rebuilding from the base version ${obj.rebuildBase.label ?? ''} (${_cur.length} characters), not from the current one in SAP.`, 'generating');
             existingBlock += modificationRulesText(implPol, modificationVals(implPol, { caseData, transport: obj.transport || runTransport || transportReq || '', user: auth?.profile?.full_name ?? '' }));
             existingBlock += interfaceBlock;
             if (interfaceBlock) updateObj(obj.id, { interfaceContext: interfaceBlock.slice(0, 30000) });
@@ -7597,7 +7726,7 @@ Output ONLY the ABAP source code, no explanations.`;
             if (!obj.transport) adoptTransport(result.transport, result.transportSource);
             const usedPackage   = result.package   || obj.package   || packageReq   || null;
             const _out = sapApplyOutcome(result, obj.type);
-            updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, appliedAt: new Date().toISOString(), appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
+            updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, rebuildBase: null, appliedAt: new Date().toISOString(), appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
             recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
             if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${result?.activateError ? ` SAP: ${result.activateError}` : ''}`, 'warn');
             if (result.createOnly) {
@@ -7756,7 +7885,7 @@ Output ONLY the ABAP source code, no explanations.`;
       if (!obj.transport && !transportReq && result.transport && (!result.transportSource || result.transportSource === 'created')) onTransportCreated?.(result.transport);
       const usedPackage   = result.package   || obj.package   || packageReq   || null;
       const _out = sapApplyOutcome(result, obj.type);
-      updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, appliedAt: new Date().toISOString(), error: null, appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
+      updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, rebuildBase: null, appliedAt: new Date().toISOString(), error: null, appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
       recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
       if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${result?.activateError ? ` SAP: ${result.activateError}` : ''}`, 'warn');
       if (result.createOnly) {
