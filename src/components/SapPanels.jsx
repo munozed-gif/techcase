@@ -25,6 +25,8 @@ import { Badge, Spinner } from "../components/ProfileComponents.jsx";
 import { Input, Modal, Select, Textarea } from "../components/ui.jsx";
 import { fmtDate, fmt } from "../lib/uiUtils.jsx";
 import { PackageCheckCard } from "./PackageCheckCard.jsx";
+import { getLifecycleStages, withProposalStage } from "../lib/businessConstants.js";
+import { useLifecycleTemplates } from "../hooks/useLifecycleHooks.js";
 
 function useClientProfile(userId) {
   const [profile, setProfile] = useState(null);
@@ -9085,6 +9087,10 @@ function TechReportSection({ caseData, auth, settings, runs, objects, genModel, 
   const [extra, setExtra] = useState([]);           // manual recipients [{ name, email }]
   const [open, setOpen] = useState(false);
   const inp = 'w-full bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-sm text-gray-800 dark:text-white/80 focus:outline-none focus:ring-2 focus:ring-blue-500';
+  // Lifecycle of the case (its stages in order), kept in the report for the status roadmap of the customer page.
+  const { templates: lcTemplates } = useLifecycleTemplates();
+  const roadmapStages = () => withProposalStage(getLifecycleStages(caseData.case_lifecycle ?? null, lcTemplates), caseData.status)
+    .filter(st => st.key !== 'cancelled').map(st => ({ key: st.key, label: st.label }));
 
   async function loadReports() {
     const { data } = await supabase.from('tech_test_reports').select('*').eq('case_id', caseId).order('created_at', { ascending: false }).limit(20);
@@ -9172,7 +9178,7 @@ Answer ONLY with JSON:
   const setAlt = (i, patch) => setC({ alternatives: draft.content.alternatives.map((a, k) => k === i ? { ...a, ...patch } : (patch.recommended ? { ...a, recommended: false } : a)) });
 
   async function saveDraft() {
-    const content = { ...draft.content, runs_count: runs.length,
+    const content = { ...draft.content, runs_count: runs.length, roadmap: roadmapStages(),
       run: last ? { id: last.id, at: last.at, env: last.env, client: last.client, model: last.model, verdict: last.verdict, runtime: last.runtime ?? null, notes: last.notes ?? null, expected: last.expected ?? [], steps: last.steps ?? [] } : null };
     const platform = { name: settings['platform_name'] || 'Arena Solutions Platform' };
     if (draft.id) {

@@ -2,8 +2,9 @@
 // alternatives to choose from (the case waits on standby until the decision), pending items and the detail of
 // the last run. ?full=1 opens every step. A draft is shown as a preview without the decision form.
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Circle, Loader2, XCircle } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Loader2, PauseCircle, XCircle } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
+import { NovaLandingMark } from "./LandingView.jsx";
 
 const BG = { minHeight: "100dvh", background: "#0B0F1A", color: "#e5e7eb" };
 const card = "rounded-2xl border border-white/10 bg-[#111827] p-4 mb-3";
@@ -15,6 +16,15 @@ const PILL = {
   skipped: ["Sin verificar", "bg-slate-500/20 text-slate-300"],
 };
 const Pill = ({ k }) => { const [l, c] = PILL[k] ?? PILL.pending; return <span className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${c}`}>{l}</span>; };
+// Case statuses in Spanish (the stages of the case lifecycle; the label kept in the report is the fallback).
+const STATUS_ES = {
+  open: "Abierto", estimated: "Estimado", proposal_pending: "Propuesta pendiente", confirmed: "Confirmado", assigned: "Asignado",
+  in_progress: "En progreso", technical_test: "Prueba técnica", tech_test: "Prueba técnica", functional_test: "Prueba funcional",
+  user_test: "Prueba de usuario (UAT)", transport_pending: "Transporte pendiente", completed: "Completado",
+  standby: "En espera", on_hold: "En espera", cancelled: "Cancelado",
+};
+const PRIORITY_ES = { low: "Baja", medium: "Media", high: "Alta", critical: "Crítica", urgent: "Urgente" };
+const DEFAULT_ROADMAP = ["open", "estimated", "assigned", "in_progress", "functional_test", "user_test", "completed"].map(key => ({ key, label: key }));
 const VERDICT = {
   ready: ["Listo para las pruebas funcionales", "bg-green-500/15 text-green-300"],
   ready_with_warnings: ["Listo, con advertencias", "bg-amber-500/15 text-amber-300"],
@@ -22,7 +32,7 @@ const VERDICT = {
 };
 
 export default function TechReportView({ token }) {
-  const full = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("full") === "1";
+  const wantFull = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("full") === "1";
   const [r, setR] = useState(undefined);
   const [err, setErr] = useState(null);
   const [alt, setAlt] = useState("");
@@ -45,6 +55,8 @@ export default function TechReportView({ token }) {
   if (r === undefined) return <div style={BG} className="flex items-center justify-center"><Loader2 className="animate-spin text-slate-400" /></div>;
   if (!r) return <div style={BG} className="flex items-center justify-center p-6 text-sm text-slate-300"><AlertTriangle size={16} className="text-amber-400 mr-2" />Este enlace no es válido.</div>;
 
+  // Only admins and the case's owner (creator / manager), signed in, see the full run detail.
+  const full = wantFull && !!r.can_full;
   const c = r.content ?? {};
   const run = c.run ?? {};
   const alts = c.alternatives ?? [];
@@ -53,6 +65,11 @@ export default function TechReportView({ token }) {
   const toggle = k => setOpen(p => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const [vl, vc] = VERDICT[c.verdict] ?? VERDICT.not_ready;
   const counts = k => (run.steps ?? []).filter(s => s.result === k).length;
+  const stLabel = (key, fallback) => STATUS_ES[key] ?? fallback ?? key;
+  const roadmap = (c.roadmap?.length ? c.roadmap : DEFAULT_ROADMAP);
+  const onHold = r.case_status === "standby" || r.case_status === "on_hold";
+  const curKey = onHold ? (r.prev_case_status ?? r.case_status) : r.case_status;
+  const curIdx = Math.max(0, roadmap.findIndex(st => st.key === curKey));
 
   async function decide() {
     setBusy(true); setErr(null);
@@ -65,10 +82,47 @@ export default function TechReportView({ token }) {
   return (
     <div style={BG}>
       <div className="max-w-3xl mx-auto px-4 py-6">
-        <div className="flex items-baseline gap-2 mb-4"><span className="text-xl font-extrabold text-[#4F6EF7] tracking-tight">{r.platform?.name?.split(" ")[0] ?? "Arena"}</span><span className="text-xs text-slate-400">{r.platform?.name?.split(" ").slice(1).join(" ") || "Solutions Platform"}</span></div>
+        <div className="flex items-center gap-3 mb-4">
+          <div style={{ position: "relative", zIndex: 0, isolation: "isolate" }}><NovaLandingMark size={56} /></div>
+          <div className="flex items-baseline gap-2"><span className="text-xl font-extrabold text-[#4F6EF7] tracking-tight">{r.platform?.name?.split(" ")[0] ?? "Arena"}</span><span className="text-xs text-slate-400">{r.platform?.name?.split(" ").slice(1).join(" ") || "Solutions Platform"}</span></div>
+        </div>
         {isDraft && <div className="mb-3 rounded-xl border border-dashed border-slate-500 bg-slate-800/60 px-3 py-2 text-xs text-slate-300">VISTA PREVIA — el informe todavía no se ha enviado; el cliente verá esta misma página.</div>}
         <h1 className="text-xl font-bold">Informe de pruebas técnicas{r.case_ref ? ` — ${r.case_ref}` : ""}</h1>
         <p className="text-sm text-slate-400 mb-4">{r.case_title}{r.project ? ` · Proyecto ${r.project}` : ""}{run.env ? ` · ${run.env}${run.client ? ` (mandante ${run.client})` : ""}` : ""}{r.creator_name ? ` · Preparado por ${r.creator_name}` : ""}</p>
+
+        <div className={card}>
+          <H2>Información del caso</H2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
+            {[["Caso", `${r.case_ref ? r.case_ref + " — " : ""}${r.case_title ?? ""}`], ["Proyecto", r.project], ["Estado", stLabel(r.case_status) + (r.case_status === "standby" && r.prev_case_status ? ` (desde ${stLabel(r.prev_case_status)})` : "")],
+              ["Prioridad", PRIORITY_ES[r.priority] ?? r.priority], ["Área SAP", r.area_sap], ["Consultor(es)", (r.consultants ?? []).join(", ") || r.creator_name],
+              ["Ambiente de las pruebas", run.env ? `${run.env}${run.client ? ` · mandante ${run.client}` : ""}` : null], ["Fecha del informe", r.sent_at ? new Date(r.sent_at).toLocaleDateString("es") : null]]
+              .filter(([, v]) => v).map(([l, v]) => (
+                <div key={l}><span className="text-slate-400 text-xs block">{l}</span><span className="text-slate-100">{v}</span></div>
+              ))}
+          </div>
+        </div>
+
+        <div className={card}>
+          <H2>Recorrido de la solicitud</H2>
+          <div className="flex flex-wrap items-start gap-y-3">
+            {roadmap.map((st, i) => {
+              const state = i < curIdx ? "done" : i === curIdx ? "current" : "next";
+              return (
+                <div key={st.key} className="flex items-start">
+                  <div className="flex flex-col items-center w-[84px] text-center">
+                    <div className={`w-7 h-7 rounded-full flex items-center justify-center border-2 ${state === "done" ? "border-green-500 bg-green-500/20 text-green-300" : state === "current" ? (onHold ? "border-amber-400 bg-amber-400/20 text-amber-300" : "border-[#4F6EF7] bg-[#4F6EF7]/20 text-blue-200") : "border-slate-600 text-slate-500"}`}>
+                      {state === "done" ? <Check size={13} /> : state === "current" && onHold ? <PauseCircle size={13} /> : <span className="text-[11px] font-bold">{i + 1}</span>}
+                    </div>
+                    <span className={`text-[11px] mt-1 leading-tight ${state === "current" ? "text-slate-100 font-semibold" : state === "done" ? "text-green-300" : "text-slate-500"}`}>{stLabel(st.key, st.label)}</span>
+                    {state === "current" && onHold && <span className="text-[10px] text-amber-300 font-semibold">En espera</span>}
+                  </div>
+                  {i < roadmap.length - 1 && <div className={`h-0.5 w-4 mt-3.5 ${i < curIdx ? "bg-green-500" : "bg-slate-700"}`} />}
+                </div>
+              );
+            })}
+          </div>
+          {onHold && <p className="text-xs text-amber-300 mt-2">La solicitud está en espera de su decisión sobre las alternativas de este informe para activar o continuar el caso.</p>}
+        </div>
 
         <div className={card}>
           <H2>Resumen</H2>
@@ -77,7 +131,12 @@ export default function TechReportView({ token }) {
             {alts.length > 0 && !decided && <span className="rounded-full px-2.5 py-0.5 text-xs font-bold bg-amber-500/15 text-amber-300">En espera de su decisión</span>}
             {decided && <span className="rounded-full px-2.5 py-0.5 text-xs font-bold bg-blue-500/15 text-blue-300">Decisión recibida</span>}
           </div>
-          {c.headline && <p className="text-sm font-semibold text-slate-100">{c.headline}</p>}
+          {c.headline && (
+            <div className="rounded-xl border border-[#4F6EF7]/40 bg-[#4F6EF7]/10 p-3 mb-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300 mb-0.5">Estado en breve</p>
+              <p className="text-sm font-semibold text-slate-100">{c.headline}</p>
+            </div>
+          )}
           {String(c.summary ?? "").split("\n").filter(Boolean).map((p, i) => <p key={i} className="text-sm text-slate-300 mt-1.5">{p}</p>)}
           {run.steps?.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
@@ -149,7 +208,7 @@ export default function TechReportView({ token }) {
             <H2>Detalle de la última corrida</H2>
             <p className="text-xs text-slate-400 mb-2">
               {run.at ? new Date(run.at).toLocaleString("es") : ""}{run.env ? ` · ${run.env}` : ""} · Solo lectura en SAP
-              {!full && <> · <a href="?full=1" target="_blank" rel="noreferrer" className="text-blue-300 underline">Ver el detalle completo en otra página</a></>}
+              {r.can_full && !full && <> · <a href="?full=1" target="_blank" rel="noreferrer" className="text-blue-300 underline">Ver el detalle completo en otra página</a></>}
             </p>
             {run.notes && (
               <div className="rounded-xl border border-white/10 p-2 mb-2">
