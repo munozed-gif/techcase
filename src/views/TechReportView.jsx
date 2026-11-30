@@ -2,7 +2,7 @@
 // alternatives to choose from (the case waits on standby until the decision), pending items and the detail of
 // the last run. ?full=1 opens every step. A draft is shown as a preview without the decision form.
 import { useEffect, useState } from "react";
-import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Loader2, PauseCircle, XCircle } from "lucide-react";
+import { AlertTriangle, Archive, BarChart2, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Code2, Flag, Inbox, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, Star, Target, UserCheck, Users, X, XCircle } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
 
@@ -21,8 +21,23 @@ const STATUS_ES = {
   open: "Abierto", estimated: "Estimado", proposal_pending: "Propuesta pendiente", confirmed: "Confirmado", assigned: "Asignado",
   in_progress: "En progreso", technical_test: "Prueba técnica", tech_test: "Prueba técnica", functional_test: "Prueba funcional",
   user_test: "Prueba de usuario (UAT)", transport_pending: "Transporte pendiente", completed: "Completado",
-  standby: "En espera", on_hold: "En espera", cancelled: "Cancelado",
+  standby: "En espera", on_hold: "En espera", cancelled: "Cancelado", returned: "Devuelto", adjustments: "Ajustes",
+  approved: "Aprobado", terminated: "Terminado", new: "Nuevo",
 };
+// Roadmap drawn like the case's lifecycle track: icon and colour per stage, the flow line, and the final statuses apart.
+const STAGE_ICON = {
+  new: Inbox, open: Inbox, confirmed: CheckCircle2, returned: RotateCcw, estimated: BarChart2, assigned: UserCheck,
+  in_progress: Play, standby: Pause, on_hold: Pause, technical_test: Code2, tech_test: Code2, functional_test: Target,
+  user_test: Users, adjustments: SlidersHorizontal, approved: Star, completed: CheckCircle2, terminated: Archive, cancelled: X,
+};
+const STAGE_COLOR = {
+  open: "#6366f1", confirmed: "#0ea5e9", returned: "#f97316", estimated: "#8b5cf6", assigned: "#06b6d4", in_progress: "#3b82f6",
+  standby: "#f59e0b", on_hold: "#f59e0b", technical_test: "#14b8a6", functional_test: "#10b981", user_test: "#22c55e",
+  adjustments: "#eab308", approved: "#84cc16", completed: "#16a34a", terminated: "#64748b", cancelled: "#ef4444",
+};
+const TERMINAL_KEYS = ["completed", "terminated", "cancelled"];
+// Detour stages: shown only when the case went through them (or is in them now).
+const DETOUR_KEYS = ["returned", "standby", "on_hold"];
 const PRIORITY_ES = { low: "Baja", medium: "Media", high: "Alta", critical: "Crítica", urgent: "Urgente" };
 const DEFAULT_ROADMAP = ["open", "estimated", "assigned", "in_progress", "functional_test", "user_test", "completed"].map(key => ({ key, label: key }));
 const VERDICT = {
@@ -68,10 +83,18 @@ export default function TechReportView({ token }) {
   // Sections chosen by the consultant (case information and summary are always shown).
   const sec = { roadmap: true, dev_status: true, alternatives_detail: true, pending: true, run: true, ...(c.sections ?? {}) };
   const stLabel = (key, fallback) => STATUS_ES[key] ?? fallback ?? key;
-  const roadmap = (c.roadmap?.length ? c.roadmap : DEFAULT_ROADMAP);
+  const visited = new Set([...(r.visited_statuses ?? []), r.case_status, r.prev_case_status].filter(Boolean));
+  const stages = (c.roadmap?.length ? c.roadmap : DEFAULT_ROADMAP)
+    .map(st => ({ ...st, color: st.color || STAGE_COLOR[st.key] || "#4F6EF7", is_terminal: st.is_terminal ?? TERMINAL_KEYS.includes(st.key) }))
+    .filter(st => !DETOUR_KEYS.includes(st.key) || visited.has(st.key));
+  const flow = stages.filter(st => !st.is_terminal);
+  const terminals = stages.filter(st => st.is_terminal);
   const onHold = r.case_status === "standby" || r.case_status === "on_hold";
-  const curKey = onHold ? (r.prev_case_status ?? r.case_status) : r.case_status;
-  const curIdx = Math.max(0, roadmap.findIndex(st => st.key === curKey));
+  const curIsTerminal = terminals.some(st => st.key === r.case_status);
+  // A status outside the flow (e.g. standby not in this lifecycle): the stage before it stays current.
+  const curKey = flow.some(st => st.key === r.case_status) ? r.case_status : (r.prev_case_status ?? r.case_status);
+  const curIdx = Math.max(0, flow.findIndex(st => st.key === curKey));
+  const progressPct = curIsTerminal ? 100 : flow.length <= 1 ? 0 : (curIdx / (flow.length - 1)) * 100;
 
   async function decide() {
     setBusy(true); setErr(null);
@@ -106,23 +129,42 @@ export default function TechReportView({ token }) {
 
         {sec.roadmap && <div className={card}>
           <H2>Recorrido de la solicitud</H2>
-          <div className="flex flex-wrap items-start gap-y-3">
-            {roadmap.map((st, i) => {
-              const state = i < curIdx ? "done" : i === curIdx ? "current" : "next";
-              return (
-                <div key={st.key} className="flex items-start">
-                  <div className="flex flex-col items-center w-[84px] text-center">
-                    <div className={`w-7 h-7 rounded-full flex items-center justify-center border-2 ${state === "done" ? "border-green-500 bg-green-500/20 text-green-300" : state === "current" ? (onHold ? "border-amber-400 bg-amber-400/20 text-amber-300" : "border-[#4F6EF7] bg-[#4F6EF7]/20 text-blue-200") : "border-slate-600 text-slate-500"}`}>
-                      {state === "done" ? <Check size={13} /> : state === "current" && onHold ? <PauseCircle size={13} /> : <span className="text-[11px] font-bold">{i + 1}</span>}
+          <div className="overflow-x-auto -mx-1 px-1">
+            <div className="relative flex items-start justify-between" style={{ minWidth: Math.max(480, flow.length * 72) }}>
+              <div className="absolute top-4 left-4 right-4 h-0.5 z-0"
+                style={{ background: `linear-gradient(to right, #4F6EF7 ${progressPct}%, #334155 ${progressPct}%)` }} />
+              {flow.map((st, i) => {
+                const done = curIsTerminal || i < curIdx;
+                const active = !curIsTerminal && i === curIdx;
+                const Icon = STAGE_ICON[st.key] ?? Flag;
+                return (
+                  <div key={st.key} className="relative z-10 flex flex-col items-center flex-1 gap-1.5">
+                    <div className="w-8 h-8 rounded-full flex items-center justify-center"
+                      style={{ background: done || active ? st.color : "#111827", border: done || active ? "none" : "2px solid #334155",
+                               boxShadow: active ? `0 0 0 4px ${st.color}40` : undefined }}>
+                      {done ? <Check size={13} color="#fff" /> : <Icon size={13} color={active ? "#fff" : "#64748b"} />}
                     </div>
-                    <span className={`text-[11px] mt-1 leading-tight ${state === "current" ? "text-slate-100 font-semibold" : state === "done" ? "text-green-300" : "text-slate-500"}`}>{stLabel(st.key, st.label)}</span>
-                    {state === "current" && onHold && <span className="text-[10px] text-amber-300 font-semibold">En espera</span>}
+                    <span className="text-[10.5px] leading-tight font-semibold text-center px-0.5"
+                      style={{ color: active ? st.color : done ? "#cbd5e1" : "#64748b" }}>{stLabel(st.key, st.label)}</span>
                   </div>
-                  {i < roadmap.length - 1 && <div className={`h-0.5 w-4 mt-3.5 ${i < curIdx ? "bg-green-500" : "bg-slate-700"}`} />}
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
+          {terminals.length > 0 && (
+            <div className="flex items-center gap-2 pt-3 mt-3 border-t border-white/10 flex-wrap">
+              <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">Estados finales</span>
+              {terminals.map(st => {
+                const isCur = st.key === r.case_status;
+                return (
+                  <span key={st.key} className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
+                    style={{ background: isCur ? st.color : st.color + "22", border: `1.5px solid ${isCur ? st.color : st.color + "66"}`, color: isCur ? "#fff" : st.color }}>
+                    {isCur ? "● " : ""}{stLabel(st.key, st.label)}
+                  </span>
+                );
+              })}
+            </div>
+          )}
           {onHold && <p className="text-xs text-amber-300 mt-2">La solicitud está en espera de su decisión sobre las alternativas de este informe para activar o continuar el caso.</p>}
         </div>}
 

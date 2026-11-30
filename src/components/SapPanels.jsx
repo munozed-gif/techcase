@@ -9118,7 +9118,7 @@ function TechReportSection({ caseData, auth, settings, runs, objects, genModel, 
   // Lifecycle of the case (its stages in order), kept in the report for the status roadmap of the customer page.
   const { templates: lcTemplates } = useLifecycleTemplates();
   const roadmapStages = () => withProposalStage(getLifecycleStages(caseData.case_lifecycle ?? null, lcTemplates), caseData.status)
-    .filter(st => st.key !== 'cancelled').map(st => ({ key: st.key, label: st.label }));
+    .filter(st => st.key !== 'cancelled').map(st => ({ key: st.key, label: st.label, color: st.color ?? null, is_terminal: !!st.is_terminal }));
 
   async function loadReports() {
     const { data } = await supabase.from('tech_test_reports').select('*').eq('case_id', caseId).order('created_at', { ascending: false }).limit(20);
