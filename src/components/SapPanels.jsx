@@ -242,7 +242,7 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   // Technical tests (last pipeline step): read-only checks by the AI in the environment chosen
   tech_test_model:            '',         // '' = implementation model
   tech_test_max_tokens:       8000,
-  tech_test_max_tool_calls:   30,
+  tech_test_max_tool_calls:   40,
   tech_test_keep_runs:        30,         // runs kept in the history of each case
   tech_test_instructions:     '',         // extra instructions for every technical test
   keep_prev_versions:         3,          // copies of an object's previous version in SAP kept in the blueprint before the platform overwrites it (0 = off)
@@ -8867,15 +8867,18 @@ ${notes.trim() ? `\nTEST DATA AND INSTRUCTIONS FROM THE CONSULTANT (priority: ke
 Plan the checks as numbered steps and run them, for example:
 1. Each repository object exists, is active (no inactive version) and has no syntax errors.
 2. Enhancements / BAdI implementations: active, implement the expected BAdI, call the expected class; no other active implementation of the same BAdI of this case that could interfere (e.g. test implementations).
+2b. MANDATORY when the solution uses an enhancement point (BAdI, enhancement, exit): IS IT CALLED by the standard? An active, correct implementation proves nothing if the standard never calls the BAdI. Find the call sites: where-used of the BAdI definition and of its interface (e.g. runQuery on WBCROSSGT / CROSS for the interface name, or usageReferences), including adapter / factory classes the standard may call it through; read the source of each call site and check that the call (GET BADI / CALL BADI / the adapter's method call) is NOT commented out (lines starting with * or ") and is reached for the document type of the case (e.g. freight units, not only freight orders). Result: pass = active call found for this document type; fail = every call found is commented out or excluded for this document type; warn = no static call found (it could be dynamic) or it could not be read.
 3. Key-user custom fields: exist in the DDIC of the node they extend, with the expected type and length.
 4. Customizing and layouts the solution needs exist in THIS client.
 5. Test data in THIS client: records the tests need (e.g. documents named by the consultant) exist and have the inputs the logic reads; when possible, reproduce the logic read-only (same SELECTs) and state the value the test should show.
 6. Anything else the case needs before testing (authorizations are not checked).
 For each step state the result: pass (checked and correct), fail (checked and wrong or missing), warn (works but with a risk) or skipped (could not be checked with the tools, say why).
-Limits of the read tools — do not report them as failures of the solution: (a) the query tool reads CDS views WITHOUT privileged access, so a view with access control (e.g. @AccessControl.authorizationCheck #MANDATORY / #PRIVILEGED_ONLY, such as I_Address_2) can return no rows to the tool while the code, which reads it WITH PRIVILEGED ACCESS, gets them: read the underlying tables (e.g. ADRC) to check the data and mark the step warn, not fail, when only the view is empty. (b) Fields filled by an enhancement (BAdI) stay empty in the database until the document is processed (saved / planned) after the enhancement was activated: empty values on documents not changed since then are expected, not a failure.
+Limits of the read tools — do not report them as failures of the solution: (a) the query tool reads CDS views WITHOUT privileged access, so a view with access control (e.g. @AccessControl.authorizationCheck #MANDATORY / #PRIVILEGED_ONLY, such as I_Address_2) can return no rows to the tool while the code, which reads it WITH PRIVILEGED ACCESS, gets them: read the underlying tables (e.g. ADRC) to check the data and mark the step warn, not fail, when only the view is empty. (b) Fields filled by an enhancement (BAdI) stay empty in the database until the document is processed (saved / planned) after the enhancement was activated. Compare the document's last change (e.g. CHANGED_ON / timestamp) with the last activation of the implementing class (e.g. REPOSRC UDAT / UTIME of its class pool): when the document was NOT changed since then, empty values are expected (warn, say it must be saved again); when it WAS changed after the activation and the field the logic should fill is still empty while the inputs give a value, that is a FAIL: the enhancement did not run.
+
+RUNTIME EVIDENCE: these tests only read; they never run the process. Reproducing the logic with SELECTs shows the logic is right, NOT that the standard executes it. Report separately whether the enhancement is executed: "runtime":{"called":"yes"|"no"|"unknown","evidence":"..."} — yes only with an active call site for this document type (2b) or a document saved after the activation whose fields were filled by the logic; no when the call is commented out / excluded or a document saved after the activation was not filled; unknown otherwise. The verdict can be "ready" only when called = yes; with unknown it is at most "ready_with_warnings"; with no it is "not_ready".
 
 Answer ONLY with this JSON (texts in Spanish):
-{"verdict":"ready"|"ready_with_warnings"|"not_ready","summary":"two sentences",
+{"verdict":"ready"|"ready_with_warnings"|"not_ready","summary":"two sentences","runtime":{"called":"yes"|"no"|"unknown","evidence":"how it was established"},
  "steps":[{"n":1,"title":"","objective":"what it checks","how":"tools / queries used","result":"pass"|"fail"|"warn"|"skipped","evidence":"what SAP returned (values, counts)","detail":"what to do when it is not pass"}],
  "expected":[{"case":"test record or scenario","expected":"value the test should show"}]}`;
       const resp = await callClaude({
@@ -8895,11 +8898,16 @@ Answer ONLY with this JSON (texts in Spanish):
         n: Number(x.n) || i + 1, title: String(x.title ?? '').slice(0, 200), objective: String(x.objective ?? '').slice(0, 500),
         how: String(x.how ?? '').slice(0, 800), result: R.includes(x.result) ? x.result : 'skipped',
         evidence: String(x.evidence ?? '').slice(0, 1500), detail: String(x.detail ?? '').slice(0, 800) }));
-      const verdict = ['ready', 'ready_with_warnings', 'not_ready'].includes(out.verdict) ? out.verdict
+      let verdict = ['ready', 'ready_with_warnings', 'not_ready'].includes(out.verdict) ? out.verdict
         : steps.some(x => x.result === 'fail') ? 'not_ready' : steps.some(x => x.result !== 'pass') ? 'ready_with_warnings' : 'ready';
+      // Read-only tests cannot run the process: "ready" needs evidence that the enhancement is executed.
+      const runtime = { called: ['yes', 'no', 'unknown'].includes(out.runtime?.called) ? out.runtime.called : 'unknown', evidence: String(out.runtime?.evidence ?? '').slice(0, 800) };
+      if (runtime.called === 'no') verdict = 'not_ready';
+      else if (runtime.called === 'unknown' && verdict === 'ready') verdict = 'ready_with_warnings';
+      if (steps.some(x => x.result === 'fail')) verdict = 'not_ready';
       const r = { id: `tt_${Date.now()}`, at: started, finishedAt: new Date().toISOString(), env: e.name ?? null, client: e.client ?? null,
         by: auth?.profile?.full_name ?? null, model: pol.tech_test_model || genModel, verdict, summary: String(out.summary ?? '').slice(0, 600),
-        steps, expected: (Array.isArray(out.expected) ? out.expected : []).slice(0, 20).map(x => ({ case: String(x.case ?? '').slice(0, 200), expected: String(x.expected ?? '').slice(0, 300) })),
+        runtime, steps, expected: (Array.isArray(out.expected) ? out.expected : []).slice(0, 20).map(x => ({ case: String(x.case ?? '').slice(0, 200), expected: String(x.expected ?? '').slice(0, 300) })),
         notes: notes.trim() || null, toolCalls };
       const next = [r, ...runs].slice(0, Math.max(1, Math.floor(implNum(pol, 'tech_test_keep_runs', 1))));
       setRuns(next); setOpen(new Set([r.id]));
@@ -8972,6 +8980,12 @@ Answer ONLY with this JSON (texts in Spanish):
                 {isOpen && (
                   <div className="px-3 pb-3 space-y-2">
                     {r.summary && <p className="text-xs text-gray-700 dark:text-white/70">{r.summary}</p>}
+                    {r.runtime && (
+                      <p className={`text-xs font-semibold ${r.runtime.called === 'yes' ? 'text-green-700 dark:text-green-400' : r.runtime.called === 'no' ? 'text-red-700 dark:text-red-400' : 'text-amber-700 dark:text-amber-400'}`}>
+                        {L('Executed by the standard', 'Ejecución por el estándar')}: {r.runtime.called === 'yes' ? L('confirmed', 'confirmada') : r.runtime.called === 'no' ? L('NOT executed', 'NO se ejecuta') : L('not confirmed (read-only tests do not run the process)', 'no confirmada (las pruebas de solo lectura no ejecutan el proceso)')}
+                        {r.runtime.evidence && <span className="font-normal text-gray-600 dark:text-white/55"> · {r.runtime.evidence}</span>}
+                      </p>
+                    )}
                     {r.notes && <p className="text-[11px] text-gray-500 dark:text-white/45"><span className="font-semibold">{L('Test data', 'Datos de prueba')}:</span> {r.notes}</p>}
                     {(r.steps ?? []).map(st => {
                       const k = `${r.id}:${st.n}`;
