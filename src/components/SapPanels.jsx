@@ -8851,6 +8851,27 @@ function TechTestsPanel({ caseData, auth, environments, enrichEnv, defaultEnvId,
     return url;
   }
 
+  // Read-only AI call with the SAP tools of the chosen environment (used by the report's investigation of alternatives).
+  async function aiWithSap(prompt, { maxTokens = 8000, system } = {}) {
+    if (!env?.host) throw new Error(L('Choose an SAP environment.', 'Elige un ambiente SAP.'));
+    const e = enrichEnv(env);
+    const url = String(await bridgeUrl(e) || '').replace(/\/mcp\/?$/, '').replace(/\/$/, '');
+    const isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(e?.mcp_type);
+    const cfg = { ...e, ...(isAdt ? { adt_mcp_url: url } : {}), proxyUrl: e.proxyUrl || e._vpnProxyUrl || '' };
+    const mcp = url ? await buildSapMcpConfig(cfg, url) : undefined;
+    if (!mcp?.length) throw new Error(L('No SAP MCP connection is available for this environment.', 'No hay conexión MCP de SAP para este ambiente.'));
+    const resp = await callClaude({ feature: 'sap_implementation', model: pol.tech_test_model || genModel,
+      system: system ?? 'You are an SAP technical consultant who investigates a live system with read-only tools. You never change anything. Answer only with JSON.',
+      messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], max_tokens: maxTokens, mcp_servers: mcp });
+    return typeof resp === 'string' ? resp : (resp?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+  }
+  function moduleHintsFor(objs) {
+    const caseText = [caseData.title, caseData.description, caseData.area_sap, ...objs.map(o => `${o.name} ${o.description ?? ''}`)].join(' ').toLowerCase();
+    const hs = (Array.isArray(pol.tech_test_module_hints) ? pol.tech_test_module_hints : [])
+      .filter(h => String(h?.hint ?? '').trim() && String(h?.match ?? '').split(',').map(t => t.trim().toLowerCase()).filter(Boolean).some(t => caseText.includes(t)));
+    return hs.length ? `\nHINTS FOR THE MODULE OF THIS CASE:\n${hs.map(h => `[${h.name || 'module'}] ${String(h.hint).trim()}`).join('\n')}\n` : '';
+  }
+
   async function run() {
     setBusy(true); setErr(null);
     const started = new Date().toISOString();
@@ -9060,7 +9081,8 @@ Answer ONLY with this JSON (texts in Spanish):
           })}
         </div>
       </div>
-      <TechReportSection caseData={caseData} auth={auth} settings={settings} runs={runs} objects={objects} genModel={genModel} packageReq={packageReq} transportReq={transportReq} />
+      <TechReportSection caseData={caseData} auth={auth} settings={settings} runs={runs} objects={objects} genModel={genModel} packageReq={packageReq} transportReq={transportReq}
+        aiWithSap={aiWithSap} moduleHints={moduleHintsFor(objects)} envName={env?.name ?? ''} />
     </div>
   );
 }
@@ -9073,7 +9095,7 @@ const CLIENT_SIDE_ROLES = ['client', 'key_user', 'final_user', 'project_manager'
 // Sections of the report the consultant can include or leave out (case information and summary are always shown;
 // with alternatives the customer always sees their titles to choose one).
 const REPORT_SECTION_DEFAULTS = { roadmap: true, dev_status: true, alternatives_detail: true, pending: true, run: true };
-function TechReportSection({ caseData, auth, settings, runs, objects, genModel, packageReq, transportReq }) {
+function TechReportSection({ caseData, auth, settings, runs, objects, genModel, packageReq, transportReq, aiWithSap, moduleHints = '', envName = '' }) {
   const { lang } = useT();
   const es = lang === 'es';
   const L = (en, sp) => (es ? sp : en);
@@ -9083,6 +9105,7 @@ function TechReportSection({ caseData, auth, settings, runs, objects, genModel, 
   const [reports, setReports] = useState(null);
   const [draft, setDraft] = useState(null);         // { id?, token?, content }
   const [context, setContext] = useState('');
+  const [investigation, setInvestigation] = useState(null);   // { at, env, summary, options: [...] }
   const [busy, setBusy] = useState(null);           // 'ai' | 'save' | 'send'
   const [err, setErr] = useState(null);
   const [msg, setMsg] = useState(null);
@@ -9135,6 +9158,38 @@ function TechReportSection({ caseData, auth, settings, runs, objects, genModel, 
     return out;
   }
 
+  // Optional: investigate in SAP (read-only) the real options before writing the alternatives — extension points the
+  // standard actually calls, their release state, standard fields / configuration, key-user logic — with evidence.
+  async function investigate() {
+    if (!last || !aiWithSap) return;
+    setBusy('inv'); setErr(null); setMsg(null);
+    try {
+      const calls = Math.max(10, Math.floor(implNum(pol, 'tech_test_max_tool_calls', 1) / 2));
+      const prompt = `INVESTIGATE THE ALTERNATIVES of an SAP development case in the live system (READ-ONLY tools only: runQuery / tableContents / searchObject / objectStructure / getObjectSource; never change anything; at most ${calls} tool calls).
+Case: ${caseData.title ?? ''}${caseData.description ? `\nDescription: ${String(caseData.description).slice(0, 1500)}` : ''}
+Objects of the current solution: ${objects.map(o => `${o.name} (${o.type}): ${String(o.description ?? '').replace(/\s+/g, ' ').slice(0, 200)}`).join('; ')}
+Last technical test: verdict ${last.verdict}; runtime ${JSON.stringify(last.runtime ?? {})}; failed / warning steps: ${JSON.stringify((last.steps ?? []).filter(x => x.result !== 'pass').map(x => ({ title: x.title, evidence: String(x.evidence ?? '').slice(0, 400) })))}
+${moduleHints}${context.trim() ? `\nCONSULTANT CONTEXT (claims to CHECK in the system, not to trust):\n${context.trim()}\n` : ''}
+Goal: find which ways REALLY exist in THIS system to meet the requirement, and check each one with evidence:
+1. Standard fields / configuration that already give the result without development (e.g. fields of the screen's structures or field catalog, customizing).
+2. Released extension points (BAdIs with release contract C1 in ARS_W_API_STATE): do they exist, and does the standard call them for the document type of the case (call site active, not commented out)?
+3. Key-user logic (Custom Logic business contexts): which BAdI each context uses, and whether that BAdI is called.
+4. Classic extension points (classic BAdIs, BOPF determinations / enhancements, enhancement objects already in the case's package): do they exist and are they reached? They are not Clean Core level 1.
+5. An SAP incident / note when the released way exists but is not called.
+Verify every name before listing it: never list a BAdI, class or field that the tools did not return; when a claim of the consultant context is not found, say so.
+Answer ONLY with JSON (texts in Spanish):
+{"summary":"two sentences","options":[{"name":"","kind":"standard"|"released_badi"|"key_user_logic"|"classic_badi"|"bopf"|"incident"|"other","exists":"yes"|"no"|"unknown","called":"yes"|"no"|"unknown"|"n/a","clean_core":"Nivel 1"|"Nivel 2"|"Nivel 3"|"No","fits":"yes"|"partial"|"no","evidence":"what the tools returned","notes":"limits, what it needs"}]}`;
+      const text = await aiWithSap(prompt, { maxTokens: 8000 });
+      const m = text.match(/\{[\s\S]*"options"[\s\S]*\}/);
+      const out = m ? JSON.parse(m[0]) : null;
+      if (!out) throw new Error(L(`The answer could not be read: ${text.slice(0, 160)}`, `No se pudo leer la respuesta: ${text.slice(0, 160)}`));
+      setInvestigation({ at: new Date().toISOString(), env: envName, summary: String(out.summary ?? ''),
+        options: (out.options ?? []).slice(0, 15).map(o => ({ name: String(o.name ?? ''), kind: String(o.kind ?? 'other'), exists: String(o.exists ?? 'unknown'), called: String(o.called ?? 'unknown'),
+          clean_core: String(o.clean_core ?? ''), fits: String(o.fits ?? ''), evidence: String(o.evidence ?? '').slice(0, 1000), notes: String(o.notes ?? '').slice(0, 500) })) });
+    } catch (e) { setErr(e?.message ?? String(e)); }
+    setBusy(null);
+  }
+
   async function prepare() {
     if (!last) return;
     setBusy('ai'); setErr(null); setMsg(null);
@@ -9151,12 +9206,12 @@ Steps: ${JSON.stringify((last.steps ?? []).map(s => ({ n: s.n, title: s.title, r
 Expected results: ${JSON.stringify(last.expected ?? [])}
 Test data: ${last.notes ?? '-'}
 PENDING ITEMS ALREADY KNOWN (keep them, reworded for the customer; add others the run shows): ${JSON.stringify(pend)}
-${context.trim() ? `CONSULTANT CONTEXT (conclusions, alternatives already analysed — use them as the source of the alternatives):\n${context.trim()}` : ''}
+${investigation ? `INVESTIGATION IN THE SYSTEM (${investigation.at}) — the alternatives must come from these verified options; give each alternative its evidence; never offer an option the investigation found does not exist or is not called, unless it is the SAP incident:\n${JSON.stringify(investigation.options)}\n` : ''}${context.trim() ? `CONSULTANT CONTEXT (conclusions, alternatives already analysed${investigation ? '; trust the investigation over this text when they disagree' : ' — use them as the source of the alternatives'}):\n${context.trim()}` : ''}
 When the solution cannot go on as built (verdict not ready for a reason the team cannot fix alone), give the ALTERNATIVES for the customer to choose from, each with a short description, whether it follows Clean Core and what it involves (objects, configuration, approvals), and mark one as recommended; list the discarded ones with their reason. Do NOT estimate effort, hours, cost or time frame: the effort of the chosen alternative is estimated later, when the specification is regenerated with it and checked against the system. When it is ready, give no alternatives.
 Answer ONLY with JSON:
 {"headline":"one sentence","summary":"2-4 short paragraphs separated by \\n","verdict":"ready"|"ready_with_warnings"|"not_ready",
  "dev_status":[{"item":"","status":"ok"|"fail"|"partial"|"pending","comment":""}],
- "alternatives":[{"id":"a1","title":"","description":"","clean_core":"Sí"|"No"|"Parcial","recommended":true}],
+ "alternatives":[{"id":"a1","title":"","description":"","clean_core":"Sí"|"No"|"Parcial","evidence":"what the system showed (when investigated)","recommended":true}],
  "discarded":[{"title":"","reason":""}],
  "pending":["…"]}`;
       const resp = await callClaude({ feature: 'sap_implementation', model: pol.tech_test_model || genModel,
@@ -9169,7 +9224,7 @@ Answer ONLY with JSON:
       setDraft({ content: {
         headline: String(out.headline ?? ''), summary: String(out.summary ?? ''), verdict: last.verdict,
         dev_status: (out.dev_status ?? []).slice(0, 20), discarded: (out.discarded ?? []).slice(0, 10),
-        alternatives: (out.alternatives ?? []).slice(0, 6).map((a, i) => ({ id: String(a.id || `a${i + 1}`), title: String(a.title ?? ''), description: String(a.description ?? ''), clean_core: String(a.clean_core ?? ''), effort: '', timeline: '', recommended: !!a.recommended })),
+        alternatives: (out.alternatives ?? []).slice(0, 6).map((a, i) => ({ id: String(a.id || `a${i + 1}`), title: String(a.title ?? ''), description: String(a.description ?? ''), clean_core: String(a.clean_core ?? ''), evidence: String(a.evidence ?? '').slice(0, 800), effort: '', timeline: '', recommended: !!a.recommended })),
         pending: (out.pending ?? pend).map(String).slice(0, 30),
         sections: { ...REPORT_SECTION_DEFAULTS, ...(draft?.content?.sections ?? {}) },
       } });
@@ -9182,7 +9237,7 @@ Answer ONLY with JSON:
   const setAlt = (i, patch) => setC({ alternatives: draft.content.alternatives.map((a, k) => k === i ? { ...a, ...patch } : (patch.recommended ? { ...a, recommended: false } : a)) });
 
   async function saveDraft() {
-    const content = { ...draft.content, runs_count: runs.length, roadmap: roadmapStages(),
+    const content = { ...draft.content, runs_count: runs.length, roadmap: roadmapStages(), investigation: investigation ?? draft.content.investigation ?? null,
       run: last ? { id: last.id, at: last.at, env: last.env, client: last.client, model: last.model, verdict: last.verdict, runtime: last.runtime ?? null, notes: last.notes ?? null, expected: last.expected ?? [], steps: last.steps ?? [] } : null };
     const platform = { name: settings['platform_name'] || 'Arena Solutions Platform' };
     if (draft.id) {
@@ -9247,6 +9302,31 @@ Answer ONLY with JSON:
       </div>
       {!last && <p className="text-xs text-gray-500">{L('Run the technical tests first.', 'Primero ejecute las pruebas técnicas.')}</p>}
       {last && (
+        <div className="rounded-xl border border-gray-200 dark:border-white/10 p-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs text-gray-600 dark:text-white/60 flex-1">{L('Optional: investigate the real options in SAP (read-only) before writing the alternatives — extension points the standard calls, release state, standard fields, key-user logic — with evidence.', 'Opcional: investigar en SAP (solo lectura) las opciones reales antes de redactar las alternativas — puntos de extensión que el estándar llama, estado de liberación, campos estándar, lógica de key user — con evidencia.')}</p>
+            <button type="button" disabled={!!busy} onClick={investigate} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-violet-300 dark:border-violet-700 text-violet-700 dark:text-violet-300 disabled:opacity-40 flex items-center gap-1">
+              {busy === 'inv' ? <Loader2 size={12} className="animate-spin" /> : <Activity size={12} />}{investigation ? L('Investigate again', 'Volver a investigar') : L('Investigate alternatives in the system', 'Investigar alternativas en el sistema')}</button>
+          </div>
+          {investigation && (
+            <div className="mt-2 space-y-1 text-[11px]">
+              <p className="text-gray-700 dark:text-white/70">{investigation.summary} <span className="text-gray-400">· {investigation.env} · {new Date(investigation.at).toLocaleString()}</span></p>
+              {investigation.options.map((o, i) => (
+                <details key={i} className="rounded border border-gray-100 dark:border-white/10 px-2 py-1">
+                  <summary className="cursor-pointer">
+                    <span className="font-semibold text-gray-800 dark:text-white/80">{o.name}</span>
+                    <span className="text-gray-500"> · {o.kind} · {L('exists', 'existe')}: {o.exists} · {L('called', 'se llama')}: {o.called} · Clean Core: {o.clean_core} · {L('fits', 'sirve')}: {o.fits}</span>
+                  </summary>
+                  <p className="text-gray-600 dark:text-white/55 mt-1"><span className="font-semibold">{L('Evidence', 'Evidencia')}:</span> {o.evidence}</p>
+                  {o.notes && <p className="text-gray-600 dark:text-white/55">{o.notes}</p>}
+                </details>
+              ))}
+              <p className="text-gray-400">{L('"Prepare report" takes the alternatives from these verified options.', '"Preparar informe" toma las alternativas de estas opciones verificadas.')}</p>
+            </div>
+          )}
+        </div>
+      )}
+      {last && (
         <label className="block text-xs text-gray-600 dark:text-white/55">{L('Context for the report (conclusions, alternatives already analysed) — optional', 'Contexto para el informe (conclusiones, alternativas ya analizadas) — opcional')}
           <textarea rows={3} value={context} onChange={e => setContext(e.target.value)} className={`${inp} mt-1`} placeholder={L('e.g. paste your analysis of the alternatives', 'p. ej. pegue su análisis de alternativas')} />
         </label>
@@ -9296,6 +9376,7 @@ Answer ONLY with JSON:
                   <button type="button" onClick={() => setC({ alternatives: draft.content.alternatives.filter((_, k) => k !== i) })} className="text-gray-400 hover:text-red-600 px-1"><X size={12} /></button>
                 </div>
                 <textarea rows={2} value={a.description} onChange={e => setAlt(i, { description: e.target.value })} className={inp} />
+                <input value={a.evidence ?? ''} onChange={e => setAlt(i, { evidence: e.target.value })} placeholder={L('Evidence in the system', 'Evidencia en el sistema')} className={inp} />
                 <div className="grid grid-cols-3 gap-1">
                   <input value={a.clean_core} onChange={e => setAlt(i, { clean_core: e.target.value })} placeholder="Clean Core" className={inp} />
                   <input value={a.effort} onChange={e => setAlt(i, { effort: e.target.value })} placeholder={L('Effort (empty = estimated with the updated spec)', 'Esfuerzo (vacío = se estima con la especificación actualizada)')} className={inp} />

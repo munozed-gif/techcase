@@ -175,6 +175,7 @@ export default function TechReportView({ token }) {
                   <div>
                     <p className="font-semibold text-slate-100">{a.title}{a.recommended && <span className="ml-2 text-[11px] font-semibold text-blue-300">Recomendada</span>}</p>
                     {sec.alternatives_detail && a.description && <p className="text-sm text-slate-300 mt-0.5">{a.description}</p>}
+                    {sec.alternatives_detail && a.evidence && <p className="text-xs text-slate-400 mt-0.5"><span className="text-slate-300">Verificado en el sistema:</span> {a.evidence}</p>}
                     {sec.alternatives_detail && <p className="text-xs text-slate-400 mt-1">{[a.clean_core && `Clean Core: ${a.clean_core}`, `Esfuerzo: ${a.effort || "se estimará al actualizar la especificación"}`, a.timeline && `Plazo: ${a.timeline}`].filter(Boolean).join(" · ")}</p>}
                   </div>
                 </label>
