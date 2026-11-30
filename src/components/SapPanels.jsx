@@ -8886,7 +8886,7 @@ Answer ONLY with this JSON (texts in Spanish):
       const half = Math.max(3, Math.ceil(maxCalls / 2));
       const PHASES = [
         { key: 'A', scope: 'THIS CALL COVERS ONLY steps 1, 2, 2b and 3 (objects, enhancement implementation, whether the standard calls it, custom fields). Do not check customizing, test data or the logic: another call does that.' },
-        { key: 'B', scope: 'THIS CALL COVERS ONLY steps 4, 5 and 6 (customizing / layouts, test data, reproduction of the logic, runtime evidence from documents changed after the activation, other prerequisites). Do not re-check object existence, syntax or the BAdI call sites: another call did that. Number your steps from 4.' },
+        { key: 'B', scope: 'THIS CALL COVERS ONLY steps 4, 5 and 6 (customizing / layouts, test data, reproduction of the logic, runtime evidence from documents changed after the activation, other prerequisites). Do not re-check object existence, syntax, the BAdI implementation and call sites, the custom fields in the DDIC or the package: another call did that. Check that the test documents are usable (not deleted / cancelled, e.g. a deletion or cancellation indicator, life-cycle status) and report it. Number your steps from 4.' },
       ];
       const outs = [];
       let toolCalls = 0;
