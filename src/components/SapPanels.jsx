@@ -8855,7 +8855,7 @@ function TechTestsPanel({ caseData, auth, environments, enrichEnv, defaultEnvId,
       if (!mcp?.length) throw new Error(L('No SAP MCP connection is available for this environment.', 'No hay conexión MCP de SAP para este ambiente.'));
       const caseRef = String(caseData.case_ref || (String(caseData.title ?? '').match(/^\s*([A-Z][A-Z0-9]{0,9}-\d{1,6})\b/) ?? [])[1] || '').trim();
       const maxCalls = Math.floor(implNum(pol, 'tech_test_max_tool_calls', 1));
-      const prompt = `Run the TECHNICAL TESTS of an SAP development case in the live system, client ${e.client ?? ''} (${e.name ?? ''}). Goal: confirm that the case's objects are in place and correct, and that everything needed to START the functional tests is there in this client WITHOUT a transport to QA (same system, other client: repository objects are client-independent; customizing and data are per client).
+      const fullPrompt = `Run the TECHNICAL TESTS of an SAP development case in the live system, client ${e.client ?? ''} (${e.name ?? ''}). Goal: confirm that the case's objects are in place and correct, and that everything needed to START the functional tests is there in this client WITHOUT a transport to QA (same system, other client: repository objects are client-independent; customizing and data are per client).
 Use READ-ONLY tools only (runQuery / tableContents / searchObject / objectStructure / getObjectSource / syntaxCheck / inactiveObjects / ddicElement). Never create, change, lock, activate or release anything. At most ${maxCalls} tool calls in total: prefer one query that returns many rows.
 
 Case: ${caseRef ? caseRef + ' — ' : ''}${caseData.title ?? ''}
@@ -8881,18 +8881,40 @@ Answer ONLY with this JSON (texts in Spanish):
 {"verdict":"ready"|"ready_with_warnings"|"not_ready","summary":"two sentences","runtime":{"called":"yes"|"no"|"unknown","evidence":"how it was established"},
  "steps":[{"n":1,"title":"","objective":"what it checks","how":"tools / queries used","result":"pass"|"fail"|"warn"|"skipped","evidence":"what SAP returned (values, counts)","detail":"what to do when it is not pass"}],
  "expected":[{"case":"test record or scenario","expected":"value the test should show"}]}`;
-      const resp = await callClaude({
-        feature: 'sap_implementation', model: pol.tech_test_model || genModel,
-        system: 'You are an SAP technical consultant who runs read-only technical tests of a development in a live system before the functional tests. You never change anything. Answer only with JSON.',
-        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
-        max_tokens: implNum(pol, 'tech_test_max_tokens', 1000), mcp_servers: mcp,
-      });
-      const text = typeof resp === 'string' ? resp : (resp?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
-      const toolCalls = Array.isArray(resp?.content) ? resp.content.filter(b => b.type === 'mcp_tool_use' || b.type === 'tool_use').length : null;
-      const m = text.match(/\{[\s\S]*"steps"[\s\S]*\}/);
-      let out = null;
-      try { out = m ? JSON.parse(m[0]) : null; } catch { out = null; }
-      if (!out) throw new Error(L(`The answer could not be read: ${text.slice(0, 200)}`, `No se pudo leer la respuesta: ${text.slice(0, 200)}`));
+      // Two calls (each one must finish within the AI server's time limit): A = objects and the call of the
+      // enhancement point, B = customizing, test data, logic and runtime evidence. Their answers are merged.
+      const half = Math.max(3, Math.ceil(maxCalls / 2));
+      const PHASES = [
+        { key: 'A', scope: 'THIS CALL COVERS ONLY steps 1, 2, 2b and 3 (objects, enhancement implementation, whether the standard calls it, custom fields). Do not check customizing, test data or the logic: another call does that.' },
+        { key: 'B', scope: 'THIS CALL COVERS ONLY steps 4, 5 and 6 (customizing / layouts, test data, reproduction of the logic, runtime evidence from documents changed after the activation, other prerequisites). Do not re-check object existence, syntax or the BAdI call sites: another call did that. Number your steps from 4.' },
+      ];
+      const outs = [];
+      let toolCalls = 0;
+      for (const ph of PHASES) {
+        const prompt = fullPrompt.replace(`At most ${maxCalls} tool calls in total`, `At most ${half} tool calls in total`) + `\n\nSCOPE OF THIS CALL: ${ph.scope}`;
+        const resp = await callClaude({
+          feature: 'sap_implementation', model: pol.tech_test_model || genModel,
+          system: 'You are an SAP technical consultant who runs read-only technical tests of a development in a live system before the functional tests. You never change anything. Answer only with JSON.',
+          messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+          max_tokens: implNum(pol, 'tech_test_max_tokens', 1000), mcp_servers: mcp,
+        });
+        const text = typeof resp === 'string' ? resp : (resp?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+        if (Array.isArray(resp?.content)) toolCalls += resp.content.filter(b => b.type === 'mcp_tool_use' || b.type === 'tool_use').length;
+        const m = text.match(/\{[\s\S]*"steps"[\s\S]*\}/);
+        let o = null;
+        try { o = m ? JSON.parse(m[0]) : null; } catch { o = null; }
+        if (!o) throw new Error(L(`The answer (part ${ph.key}) could not be read: ${text.slice(0, 200)}`, `No se pudo leer la respuesta (parte ${ph.key}): ${text.slice(0, 200)}`));
+        outs.push(o);
+      }
+      const rank = { no: 2, yes: 1, unknown: 0 };
+      const rts = outs.map(o => o.runtime).filter(x => x && rank[x.called] != null);
+      const out = {
+        summary: outs.map(o => String(o.summary ?? '').trim()).filter(Boolean).join(' '),
+        steps: outs.flatMap(o => Array.isArray(o.steps) ? o.steps : []).map((x, i) => ({ ...x, n: i + 1 })),
+        expected: outs.flatMap(o => Array.isArray(o.expected) ? o.expected : []),
+        runtime: rts.length ? rts.reduce((a, b) => (rank[b.called] > rank[a.called] ? b : a)) : null,
+        verdict: outs.some(o => o.verdict === 'not_ready') ? 'not_ready' : outs.some(o => o.verdict === 'ready_with_warnings') ? 'ready_with_warnings' : outs.every(o => o.verdict === 'ready') ? 'ready' : undefined,
+      };
       const R = ['pass', 'fail', 'warn', 'skipped'];
       const steps = (Array.isArray(out.steps) ? out.steps : []).slice(0, 30).map((x, i) => ({
         n: Number(x.n) || i + 1, title: String(x.title ?? '').slice(0, 200), objective: String(x.objective ?? '').slice(0, 500),
@@ -8908,7 +8930,7 @@ Answer ONLY with this JSON (texts in Spanish):
       const r = { id: `tt_${Date.now()}`, at: started, finishedAt: new Date().toISOString(), env: e.name ?? null, client: e.client ?? null,
         by: auth?.profile?.full_name ?? null, model: pol.tech_test_model || genModel, verdict, summary: String(out.summary ?? '').slice(0, 600),
         runtime, steps, expected: (Array.isArray(out.expected) ? out.expected : []).slice(0, 20).map(x => ({ case: String(x.case ?? '').slice(0, 200), expected: String(x.expected ?? '').slice(0, 300) })),
-        notes: notes.trim() || null, toolCalls };
+        notes: notes.trim() || null, toolCalls: toolCalls || null };
       const next = [r, ...runs].slice(0, Math.max(1, Math.floor(implNum(pol, 'tech_test_keep_runs', 1))));
       setRuns(next); setOpen(new Set([r.id]));
       await save(next);
