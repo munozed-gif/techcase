@@ -81,7 +81,7 @@ export default function TechReportView({ token }) {
   const [vl, vc] = VERDICT[c.verdict] ?? VERDICT.not_ready;
   const counts = k => (run.steps ?? []).filter(s => s.result === k).length;
   // Sections chosen by the consultant (case information and summary are always shown).
-  const sec = { roadmap: true, dev_status: true, alternatives_detail: true, pending: true, run: true, ...(c.sections ?? {}) };
+  const sec = { roadmap: true, dev_status: true, alternatives_detail: true, discarded: false, pending: true, run: true, ...(c.sections ?? {}) };
   const stLabel = (key, fallback) => STATUS_ES[key] ?? fallback ?? key;
   const visited = new Set([...(r.visited_statuses ?? []), r.case_status, r.prev_case_status].filter(Boolean));
   const stages = (c.roadmap?.length ? c.roadmap : DEFAULT_ROADMAP)
@@ -216,15 +216,32 @@ export default function TechReportView({ token }) {
                   <input type="radio" name="alt" className="mt-1 accent-[#4F6EF7]" checked={chosen} disabled={decided || isDraft} onChange={() => setAlt(a.id)} />
                   <div>
                     <p className="font-semibold text-slate-100">{a.title}{a.recommended && <span className="ml-2 text-[11px] font-semibold text-blue-300">Recomendada</span>}</p>
-                    {sec.alternatives_detail && a.description && <p className="text-sm text-slate-300 mt-0.5">{a.description}</p>}
-                    {sec.alternatives_detail && a.evidence && <p className="text-xs text-slate-400 mt-0.5"><span className="text-slate-300">Verificado en el sistema:</span> {a.evidence}</p>}
-                    {sec.alternatives_detail && <p className="text-xs text-slate-400 mt-1">{[a.clean_core && `Clean Core: ${a.clean_core}`, `Esfuerzo: ${a.effort || "se estimará al actualizar la especificación"}`, a.timeline && `Plazo: ${a.timeline}`].filter(Boolean).join(" · ")}</p>}
+                    {sec.alternatives_detail && (
+                      <button type="button" onClick={e => { e.preventDefault(); toggle(`alt:${a.id}`); }}
+                        className="mt-1 text-xs text-blue-300 hover:text-blue-200 flex items-center gap-1">
+                        {open.has(`alt:${a.id}`) ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                        {open.has(`alt:${a.id}`) ? "Ocultar detalle" : "Ver detalle"}</button>
+                    )}
+                    {sec.alternatives_detail && open.has(`alt:${a.id}`) && (<>
+                      {a.description && <p className="text-sm text-slate-300 mt-1 whitespace-pre-line">{a.description}</p>}
+                      {a.evidence && <p className="text-xs text-slate-400 mt-1"><span className="text-slate-300">Verificado en el sistema:</span> {a.evidence}</p>}
+                      <p className="text-xs text-slate-400 mt-1">{[a.clean_core && `Clean Core: ${a.clean_core}`, `Esfuerzo: ${a.effort || "se estimará al actualizar la especificación con la alternativa elegida"}`, a.timeline && `Plazo: ${a.timeline}`].filter(Boolean).join(" · ")}</p>
+                    </>)}
                   </div>
                 </label>
               );
             })}
-            <p className="text-xs text-slate-400 mb-1">El esfuerzo de la alternativa que elija se estimará al actualizar la especificación con esa alternativa y comprobarla en el sistema; se le enviará para su aprobación.</p>
-            {sec.alternatives_detail && c.discarded?.length > 0 && <p className="text-xs text-slate-400 mt-1">Descartadas: {c.discarded.map(d => `${d.title}${d.reason ? ` (${d.reason})` : ""}`).join("; ")}.</p>}
+            {sec.discarded && c.discarded?.length > 0 && (
+              <div className="mt-1">
+                <button type="button" onClick={() => toggle("discarded")} className="text-xs text-slate-300 hover:text-slate-100 flex items-center gap-1">
+                  {open.has("discarded") ? <ChevronDown size={12} /> : <ChevronRight size={12} />}Opciones descartadas ({c.discarded.length})</button>
+                {open.has("discarded") && (
+                  <ul className="mt-1 ml-4 list-disc text-xs text-slate-400 space-y-0.5">
+                    {c.discarded.map((d, i) => <li key={i}><span className="text-slate-300">{d.title}</span>{d.reason ? `: ${d.reason}` : ""}</li>)}
+                  </ul>
+                )}
+              </div>
+            )}
             {decided ? (
               <p className="mt-3 text-sm text-green-300 flex items-center gap-1.5"><CheckCircle2 size={15} />Decisión registrada{r.decision?.name ? ` por ${r.decision.name}` : ""}: {r.decision?.title ?? alts.find(a => a.id === alt)?.title}. Gracias, el equipo continuará con el caso.</p>
             ) : isDraft ? null : (

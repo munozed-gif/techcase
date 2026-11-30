@@ -9096,7 +9096,7 @@ Answer ONLY with this JSON (texts in Spanish):
 const CLIENT_SIDE_ROLES = ['client', 'key_user', 'final_user', 'project_manager', 'internal_consultant'];
 // Sections of the report the consultant can include or leave out (case information and summary are always shown;
 // with alternatives the customer always sees their titles to choose one).
-const REPORT_SECTION_DEFAULTS = { roadmap: true, dev_status: true, alternatives_detail: true, pending: true, run: true };
+const REPORT_SECTION_DEFAULTS = { roadmap: true, dev_status: true, alternatives_detail: true, discarded: false, pending: true, run: true };
 function TechReportSection({ caseData, auth, settings, runs, objects, genModel, packageReq, transportReq, aiWithSap, moduleHints = '', envName = '', storedInvestigation = null, onInvestigation }) {
   const { lang } = useT();
   const es = lang === 'es';
@@ -9345,10 +9345,11 @@ Answer ONLY with JSON:
               <label className="flex items-center gap-1 opacity-60"><input type="checkbox" checked disabled />{L('Case information (required)', 'Información del caso (obligatoria)')}</label>
               <label className="flex items-center gap-1 opacity-60"><input type="checkbox" checked disabled />{L('Summary (required)', 'Resumen (obligatorio)')}</label>
               {[['roadmap', L('Request roadmap', 'Recorrido de la solicitud')], ['dev_status', L('Status of the development', 'Estado del desarrollo')],
-                ['alternatives_detail', L('Detail of the alternatives (off = titles only)', 'Detalle de las alternativas (sin marcar = solo títulos)')],
+                ['alternatives_detail', L('Detail of the alternatives, collapsible (off = titles only)', 'Detalle de las alternativas, desplegable (sin marcar = solo títulos)')],
+                ['discarded', L('Discarded options', 'Opciones descartadas')],
                 ['pending', L('Pending items', 'Pendientes de la implementación')], ['run', L('Detail of the last run', 'Detalle de la última corrida')]].map(([k, l]) => (
                 <label key={k} className="flex items-center gap-1">
-                  <input type="checkbox" checked={(draft.content.sections ?? REPORT_SECTION_DEFAULTS)[k] !== false}
+                  <input type="checkbox" checked={({ ...REPORT_SECTION_DEFAULTS, ...(draft.content.sections ?? {}) })[k] !== false}
                     onChange={e => setC({ sections: { ...REPORT_SECTION_DEFAULTS, ...(draft.content.sections ?? {}), [k]: e.target.checked } })} />{l}
                 </label>
               ))}
