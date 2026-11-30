@@ -9179,14 +9179,14 @@ Goal: find which ways REALLY exist in THIS system to meet the requirement, and c
 4. Classic extension points (classic BAdIs, BOPF determinations / enhancements, enhancement objects already in the case's package): do they exist and are they reached? They are not Clean Core level 1.
 5. An SAP incident / note when the released way exists but is not called.
 Verify every name before listing it: never list a BAdI, class or field that the tools did not return. EVERY object name the consultant context mentions (BAdIs, classes, fields, apps) must appear as its own option with exists = yes / no and the query that showed it (e.g. BAdI definitions: BADI_MAIN / SXS_ATTR / TADIR R3TR ENHS-SXSD; fields: DD03L including the UI structures of the screen, not only the database tables).
-Search widely before concluding "not found": BAdIs of the module by name pattern (e.g. %SAVE%, %DET%, %MODIFY%), BOPF enhancements of the business object (/BOBF/ configuration tables and enhancement objects in the case's package), and the fields of the screen's structures. An SAP incident keeps Clean Core level 1 when SAP fixes it in the standard.
+Search widely before concluding "not found": BAdIs of the module by name pattern (e.g. %SAVE%, %DET%, %MODIFY%), BOPF enhancements of the business object (/BOBF/ configuration tables and enhancement objects in the case's package), and the fields of the screen's structures. An SAP incident keeps Clean Core level 1 when SAP fixes it in the standard. Do NOT list the case's own objects (its classes, implementations, fields, package) as options: they are the current solution, not alternatives. Spend the tool calls in this order: claims of the consultant context, standard fields of the screen, released BAdIs and whether they are called, BOPF enhancements, classic BAdIs.
 Answer ONLY with JSON (texts in Spanish):
 {"summary":"two sentences","options":[{"name":"","kind":"standard"|"released_badi"|"key_user_logic"|"classic_badi"|"bopf"|"incident"|"other","exists":"yes"|"no"|"unknown","called":"yes"|"no"|"unknown"|"n/a","clean_core":"Nivel 1"|"Nivel 2"|"Nivel 3"|"No","fits":"yes"|"partial"|"no","evidence":"what the tools returned","notes":"limits, what it needs"}]}`;
       const text = await aiWithSap(prompt, { maxTokens: 8000 });
       const m = text.match(/\{[\s\S]*"options"[\s\S]*\}/);
       const out = m ? JSON.parse(m[0]) : null;
       if (!out) throw new Error(L(`The answer could not be read: ${text.slice(0, 160)}`, `No se pudo leer la respuesta: ${text.slice(0, 160)}`));
-      const inv = { at: new Date().toISOString(), env: envName, by: auth?.profile?.full_name ?? null, summary: String(out.summary ?? ''),
+      const inv = { at: new Date().toISOString(), env: envName, by: auth?.profile?.full_name ?? null, context: context.trim().slice(0, 6000) || null, summary: String(out.summary ?? ''),
         options: (out.options ?? []).slice(0, 15).map(o => ({ name: String(o.name ?? ''), kind: String(o.kind ?? 'other'), exists: String(o.exists ?? 'unknown'), called: String(o.called ?? 'unknown'),
           clean_core: String(o.clean_core ?? ''), fits: String(o.fits ?? ''), evidence: String(o.evidence ?? '').slice(0, 1000), notes: String(o.notes ?? '').slice(0, 500) })) };
       setInvestigation(inv);
