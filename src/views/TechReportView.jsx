@@ -175,11 +175,12 @@ export default function TechReportView({ token }) {
                   <div>
                     <p className="font-semibold text-slate-100">{a.title}{a.recommended && <span className="ml-2 text-[11px] font-semibold text-blue-300">Recomendada</span>}</p>
                     {sec.alternatives_detail && a.description && <p className="text-sm text-slate-300 mt-0.5">{a.description}</p>}
-                    {sec.alternatives_detail && <p className="text-xs text-slate-400 mt-1">{[a.clean_core && `Clean Core: ${a.clean_core}`, a.effort && `Esfuerzo: ${a.effort}`, a.timeline && `Plazo: ${a.timeline}`].filter(Boolean).join(" · ")}</p>}
+                    {sec.alternatives_detail && <p className="text-xs text-slate-400 mt-1">{[a.clean_core && `Clean Core: ${a.clean_core}`, `Esfuerzo: ${a.effort || "se estimará al actualizar la especificación"}`, a.timeline && `Plazo: ${a.timeline}`].filter(Boolean).join(" · ")}</p>}
                   </div>
                 </label>
               );
             })}
+            <p className="text-xs text-slate-400 mb-1">El esfuerzo de la alternativa que elija se estimará al actualizar la especificación con esa alternativa y comprobarla en el sistema; se le enviará para su aprobación.</p>
             {sec.alternatives_detail && c.discarded?.length > 0 && <p className="text-xs text-slate-400 mt-1">Descartadas: {c.discarded.map(d => `${d.title}${d.reason ? ` (${d.reason})` : ""}`).join("; ")}.</p>}
             {decided ? (
               <p className="mt-3 text-sm text-green-300 flex items-center gap-1.5"><CheckCircle2 size={15} />Decisión registrada{r.decision?.name ? ` por ${r.decision.name}` : ""}: {r.decision?.title ?? alts.find(a => a.id === alt)?.title}. Gracias, el equipo continuará con el caso.</p>

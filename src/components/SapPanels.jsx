@@ -9152,11 +9152,11 @@ Expected results: ${JSON.stringify(last.expected ?? [])}
 Test data: ${last.notes ?? '-'}
 PENDING ITEMS ALREADY KNOWN (keep them, reworded for the customer; add others the run shows): ${JSON.stringify(pend)}
 ${context.trim() ? `CONSULTANT CONTEXT (conclusions, alternatives already analysed — use them as the source of the alternatives):\n${context.trim()}` : ''}
-When the solution cannot go on as built (verdict not ready for a reason the team cannot fix alone), give the ALTERNATIVES for the customer to choose from, each with a short description, whether it follows Clean Core, effort, time frame, and mark one as recommended; list the discarded ones with their reason. When it is ready, give no alternatives.
+When the solution cannot go on as built (verdict not ready for a reason the team cannot fix alone), give the ALTERNATIVES for the customer to choose from, each with a short description, whether it follows Clean Core and what it involves (objects, configuration, approvals), and mark one as recommended; list the discarded ones with their reason. Do NOT estimate effort, hours, cost or time frame: the effort of the chosen alternative is estimated later, when the specification is regenerated with it and checked against the system. When it is ready, give no alternatives.
 Answer ONLY with JSON:
 {"headline":"one sentence","summary":"2-4 short paragraphs separated by \\n","verdict":"ready"|"ready_with_warnings"|"not_ready",
  "dev_status":[{"item":"","status":"ok"|"fail"|"partial"|"pending","comment":""}],
- "alternatives":[{"id":"a1","title":"","description":"","clean_core":"Sí"|"No"|"Parcial","effort":"","timeline":"","recommended":true}],
+ "alternatives":[{"id":"a1","title":"","description":"","clean_core":"Sí"|"No"|"Parcial","recommended":true}],
  "discarded":[{"title":"","reason":""}],
  "pending":["…"]}`;
       const resp = await callClaude({ feature: 'sap_implementation', model: pol.tech_test_model || genModel,
@@ -9169,7 +9169,7 @@ Answer ONLY with JSON:
       setDraft({ content: {
         headline: String(out.headline ?? ''), summary: String(out.summary ?? ''), verdict: last.verdict,
         dev_status: (out.dev_status ?? []).slice(0, 20), discarded: (out.discarded ?? []).slice(0, 10),
-        alternatives: (out.alternatives ?? []).slice(0, 6).map((a, i) => ({ id: String(a.id || `a${i + 1}`), title: String(a.title ?? ''), description: String(a.description ?? ''), clean_core: String(a.clean_core ?? ''), effort: String(a.effort ?? ''), timeline: String(a.timeline ?? ''), recommended: !!a.recommended })),
+        alternatives: (out.alternatives ?? []).slice(0, 6).map((a, i) => ({ id: String(a.id || `a${i + 1}`), title: String(a.title ?? ''), description: String(a.description ?? ''), clean_core: String(a.clean_core ?? ''), effort: '', timeline: '', recommended: !!a.recommended })),
         pending: (out.pending ?? pend).map(String).slice(0, 30),
         sections: { ...REPORT_SECTION_DEFAULTS, ...(draft?.content?.sections ?? {}) },
       } });
@@ -9298,7 +9298,7 @@ Answer ONLY with JSON:
                 <textarea rows={2} value={a.description} onChange={e => setAlt(i, { description: e.target.value })} className={inp} />
                 <div className="grid grid-cols-3 gap-1">
                   <input value={a.clean_core} onChange={e => setAlt(i, { clean_core: e.target.value })} placeholder="Clean Core" className={inp} />
-                  <input value={a.effort} onChange={e => setAlt(i, { effort: e.target.value })} placeholder={L('Effort', 'Esfuerzo')} className={inp} />
+                  <input value={a.effort} onChange={e => setAlt(i, { effort: e.target.value })} placeholder={L('Effort (empty = estimated with the updated spec)', 'Esfuerzo (vacío = se estima con la especificación actualizada)')} className={inp} />
                   <input value={a.timeline} onChange={e => setAlt(i, { timeline: e.target.value })} placeholder={L('Time frame', 'Plazo')} className={inp} />
                 </div>
               </div>
