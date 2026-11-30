@@ -9178,7 +9178,8 @@ Goal: find which ways REALLY exist in THIS system to meet the requirement, and c
 3. Key-user logic (Custom Logic business contexts): which BAdI each context uses, and whether that BAdI is called.
 4. Classic extension points (classic BAdIs, BOPF determinations / enhancements, enhancement objects already in the case's package): do they exist and are they reached? They are not Clean Core level 1.
 5. An SAP incident / note when the released way exists but is not called.
-Verify every name before listing it: never list a BAdI, class or field that the tools did not return; when a claim of the consultant context is not found, say so.
+Verify every name before listing it: never list a BAdI, class or field that the tools did not return. EVERY object name the consultant context mentions (BAdIs, classes, fields, apps) must appear as its own option with exists = yes / no and the query that showed it (e.g. BAdI definitions: BADI_MAIN / SXS_ATTR / TADIR R3TR ENHS-SXSD; fields: DD03L including the UI structures of the screen, not only the database tables).
+Search widely before concluding "not found": BAdIs of the module by name pattern (e.g. %SAVE%, %DET%, %MODIFY%), BOPF enhancements of the business object (/BOBF/ configuration tables and enhancement objects in the case's package), and the fields of the screen's structures. An SAP incident keeps Clean Core level 1 when SAP fixes it in the standard.
 Answer ONLY with JSON (texts in Spanish):
 {"summary":"two sentences","options":[{"name":"","kind":"standard"|"released_badi"|"key_user_logic"|"classic_badi"|"bopf"|"incident"|"other","exists":"yes"|"no"|"unknown","called":"yes"|"no"|"unknown"|"n/a","clean_core":"Nivel 1"|"Nivel 2"|"Nivel 3"|"No","fits":"yes"|"partial"|"no","evidence":"what the tools returned","notes":"limits, what it needs"}]}`;
       const text = await aiWithSap(prompt, { maxTokens: 8000 });
