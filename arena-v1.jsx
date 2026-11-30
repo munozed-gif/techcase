@@ -144,6 +144,7 @@ import ApprovalView from "./src/views/ApprovalView.jsx";
 import CustomerSpecReviewView from "./src/views/CustomerSpecReviewView.jsx";
 import HHInviteView from "./src/views/HHInviteView.jsx";
 import ProspectInviteView from "./src/views/ProspectInviteView.jsx";
+import TechReportView from "./src/views/TechReportView.jsx";
 import ProposalReviewView, { ProposalPreviewPage } from "./src/views/ProposalReviewView.jsx";
 import { LegalPage, LegalGate, LegalFooter } from "./src/components/Legal.jsx";
 import DocViewerPage from "./src/views/DocViewerPage.jsx";
@@ -729,6 +730,8 @@ const _hhRefMatch = typeof window !== 'undefined' && window.location.pathname.ma
 // Intercept /i/:token and /unsubscribe/:token — prospect invitation link / stop invitations
 const _prospectInviteMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/i\/([a-f0-9]+)\/?$/);
 const _unsubscribeMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/unsubscribe\/([a-f0-9]+)\/?$/);
+// Intercept /tech-report/:token — technical tests report for the customer (decision on the alternatives)
+const _techReportMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/tech-report\/([0-9a-f-]{36})\/?$/);
 
 // Renders children only when the role permission matrix allows `cap` (inside the settings provider).
 function PermGate({ auth, cap, fallback = null, children }) {
@@ -897,6 +900,7 @@ export default function App() {
   // /i/:token, /unsubscribe/:token — prospect invitation e-mails
   if (_prospectInviteMatch) return withLegal(<ProspectInviteView token={_prospectInviteMatch[1]} />);
   if (_unsubscribeMatch) return withLegal(<ProspectInviteView token={_unsubscribeMatch[1]} unsubscribe />);
+  if (_techReportMatch) return withLegal(<TechReportView token={_techReportMatch[1]} />);
 
   // /join/:token — show branded join screen before any auth check
   if (_joinMatch) {

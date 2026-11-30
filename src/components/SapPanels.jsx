@@ -245,6 +245,8 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   tech_test_max_tool_calls:   40,
   tech_test_keep_runs:        30,         // runs kept in the history of each case
   tech_test_instructions:     '',         // extra instructions for every technical test
+  tech_report_standby:        'on',       // 'on' | 'off' — sending a report with alternatives puts the case on standby until the customer decides
+  tech_report_pending_defaults: 'Accesos para mover los objetos a un paquete transportable (incluidos los campos de key user).\nAutorizaciones de los usuarios de prueba en las aplicaciones de la prueba.',
   // Hints per module, added to the technical tests of the cases that mention one of the match terms
   tech_test_module_hints: [
     { name: 'SAP TM', match: '/SCMTMS/, SCMTMS, freight unit, unidad de flete, freight order, orden de flete',
@@ -9056,6 +9058,284 @@ Answer ONLY with this JSON (texts in Spanish):
           })}
         </div>
       </div>
+      <TechReportSection caseData={caseData} auth={auth} settings={settings} runs={runs} objects={objects} genModel={genModel} packageReq={packageReq} transportReq={transportReq} />
+    </div>
+  );
+}
+
+// ── Technical tests report (Tech tests step) ─────────────────────────────────────────────────────
+// The consultant prepares (AI draft from the last run) and edits a report for the customer: summary, status of
+// the development, alternatives to choose from, pending items and the detail of the last run. It is sent by link
+// (/tech-report/:token) and e-mail; with alternatives the case waits on standby until the customer decides.
+const CLIENT_SIDE_ROLES = ['client', 'key_user', 'final_user', 'project_manager', 'internal_consultant'];
+function TechReportSection({ caseData, auth, settings, runs, objects, genModel, packageReq, transportReq }) {
+  const { lang } = useT();
+  const es = lang === 'es';
+  const L = (en, sp) => (es ? sp : en);
+  const pol = implPolicy(settings);
+  const caseId = caseData.id;
+  const last = runs[0] ?? null;
+  const [reports, setReports] = useState(null);
+  const [draft, setDraft] = useState(null);         // { id?, token?, content }
+  const [context, setContext] = useState('');
+  const [busy, setBusy] = useState(null);           // 'ai' | 'save' | 'send'
+  const [err, setErr] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [people, setPeople] = useState([]);         // [{ key, name, email, role, label, checked }]
+  const [extra, setExtra] = useState([]);           // manual recipients [{ name, email }]
+  const [open, setOpen] = useState(false);
+  const inp = 'w-full bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-sm text-gray-800 dark:text-white/80 focus:outline-none focus:ring-2 focus:ring-blue-500';
+
+  async function loadReports() {
+    const { data } = await supabase.from('tech_test_reports').select('*').eq('case_id', caseId).order('created_at', { ascending: false }).limit(20);
+    setReports(data ?? []);
+  }
+  async function loadPeople() {
+    const { data: c } = await supabase.from('cases').select('client_id, manager_id, reviewer_name, reviewer_email, external_client_name, external_client_email, key_user_name, key_user_email').eq('id', caseId).maybeSingle();
+    const [{ data: ku }, { data: ca }] = await Promise.all([
+      supabase.from('case_key_users').select('user_id').eq('case_id', caseId),
+      supabase.from('case_assignments').select('consultant_id, is_active').eq('case_id', caseId),
+    ]);
+    const ids = [...new Set([c?.client_id, c?.manager_id, ...(ku ?? []).map(x => x.user_id), ...(ca ?? []).filter(x => x.is_active !== false).map(x => x.consultant_id)].filter(Boolean))];
+    const { data: us } = ids.length ? await supabase.from('users').select('id, full_name, email, role').in('id', ids) : { data: [] };
+    const list = [];
+    const add = (key, name, email, role, label) => {
+      if (!email || list.some(x => x.email.toLowerCase() === String(email).toLowerCase())) return;
+      list.push({ key, name: name ?? '', email, role, label, checked: CLIENT_SIDE_ROLES.includes(role) || role === 'reviewer' || role === 'external' });
+    };
+    (us ?? []).forEach(u => add(u.id, u.full_name, u.email, u.id === c?.client_id ? 'client' : u.role, u.id === c?.client_id ? L('Customer', 'Cliente') : u.id === c?.manager_id ? 'Manager' : (u.role ?? '')));
+    if (c?.external_client_email) add('ext', c.external_client_name, c.external_client_email, 'external', L('Customer contact', 'Contacto del cliente'));
+    if (c?.key_user_email) add('ku', c.key_user_name, c.key_user_email, 'key_user', 'Key user');
+    if (c?.reviewer_email) add('rev', c.reviewer_name, c.reviewer_email, 'reviewer', L('Reviewer', 'Revisor'));
+    setPeople(list);
+  }
+  useEffect(() => { loadReports(); loadPeople(); }, [caseId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const hasClient = people.some(p => p.checked && (CLIENT_SIDE_ROLES.includes(p.role) || ['external', 'reviewer'].includes(p.role)));
+  const recipients = [...people.filter(p => p.checked).map(p => ({ name: p.name, email: p.email, role: p.role })),
+    ...extra.filter(x => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.email.trim())).map(x => ({ name: x.name.trim(), email: x.email.trim(), role: 'manual' }))];
+  const needsManual = !hasClient && !extra.some(x => x.name.trim() && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.email.trim()));
+
+  function autoPending() {
+    const out = String(pol.tech_report_pending_defaults ?? '').split('\n').map(x => x.trim()).filter(Boolean);
+    const pk = settings.sap_package_check?.[caseId];
+    (pk?.results ?? []).filter(x => x.status === 'local' || x.status === 'unknown').forEach(x =>
+      out.push(L(`${x.name}: move it to a transportable package (${x.status === 'local' ? `now in ${x.packages.join(', ')}` : 'package not determined'}).`, `${x.name}: pasarlo a un paquete transportable (${x.status === 'local' ? `hoy en ${x.packages.join(', ')}` : 'paquete sin determinar'}).`)));
+    objects.filter(o => !(o.aiCapable ?? BP_TYPES[o.type]?.ai ?? true) && o.status !== 'done').forEach(o =>
+      out.push(L(`${o.name}: manual object not verified in SAP yet.`, `${o.name}: objeto manual aún no verificado en SAP.`)));
+    return out;
+  }
+
+  async function prepare() {
+    if (!last) return;
+    setBusy('ai'); setErr(null); setMsg(null);
+    try {
+      const pend = autoPending();
+      const prompt = `Write the TECHNICAL TESTS REPORT for the customer of an SAP development case, in Spanish, in clear business language (technical names only where they help).
+Case: ${caseData.title ?? ''}${caseData.description ? `\nCase description: ${String(caseData.description).slice(0, 1200)}` : ''}
+Package: ${packageReq || '-'} · Transport request: ${transportReq || '-'}
+Objects of the solution (name | type | status): ${objects.map(o => `${o.name} | ${o.type} | ${o.status ?? 'planned'}`).join('; ')}
+LAST TECHNICAL TEST RUN (${last.at}, ${last.env ?? ''}, verdict ${last.verdict}):
+Runtime (is the enhancement executed by the standard): ${JSON.stringify(last.runtime ?? {})}
+Summary: ${last.summary ?? ''}
+Steps: ${JSON.stringify((last.steps ?? []).map(s => ({ n: s.n, title: s.title, result: s.result, evidence: String(s.evidence ?? '').slice(0, 600), detail: String(s.detail ?? '').slice(0, 300) })))}
+Expected results: ${JSON.stringify(last.expected ?? [])}
+Test data: ${last.notes ?? '-'}
+PENDING ITEMS ALREADY KNOWN (keep them, reworded for the customer; add others the run shows): ${JSON.stringify(pend)}
+${context.trim() ? `CONSULTANT CONTEXT (conclusions, alternatives already analysed — use them as the source of the alternatives):\n${context.trim()}` : ''}
+When the solution cannot go on as built (verdict not ready for a reason the team cannot fix alone), give the ALTERNATIVES for the customer to choose from, each with a short description, whether it follows Clean Core, effort, time frame, and mark one as recommended; list the discarded ones with their reason. When it is ready, give no alternatives.
+Answer ONLY with JSON:
+{"headline":"one sentence","summary":"2-4 short paragraphs separated by \\n","verdict":"ready"|"ready_with_warnings"|"not_ready",
+ "dev_status":[{"item":"","status":"ok"|"fail"|"partial"|"pending","comment":""}],
+ "alternatives":[{"id":"a1","title":"","description":"","clean_core":"Sí"|"No"|"Parcial","effort":"","timeline":"","recommended":true}],
+ "discarded":[{"title":"","reason":""}],
+ "pending":["…"]}`;
+      const resp = await callClaude({ feature: 'sap_implementation', model: pol.tech_test_model || genModel,
+        system: 'You are an SAP consultant writing a clear, honest report for a customer. Never invent results that are not in the data. Answer only with JSON.',
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], max_tokens: 6000 });
+      const text = typeof resp === 'string' ? resp : (resp?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+      const m = text.match(/\{[\s\S]*\}/);
+      const out = m ? JSON.parse(m[0]) : null;
+      if (!out) throw new Error(L('The answer could not be read.', 'No se pudo leer la respuesta.'));
+      setDraft({ content: {
+        headline: String(out.headline ?? ''), summary: String(out.summary ?? ''), verdict: last.verdict,
+        dev_status: (out.dev_status ?? []).slice(0, 20), discarded: (out.discarded ?? []).slice(0, 10),
+        alternatives: (out.alternatives ?? []).slice(0, 6).map((a, i) => ({ id: String(a.id || `a${i + 1}`), title: String(a.title ?? ''), description: String(a.description ?? ''), clean_core: String(a.clean_core ?? ''), effort: String(a.effort ?? ''), timeline: String(a.timeline ?? ''), recommended: !!a.recommended })),
+        pending: (out.pending ?? pend).map(String).slice(0, 30),
+      } });
+      setOpen(true);
+    } catch (e) { setErr(e?.message ?? String(e)); }
+    setBusy(null);
+  }
+
+  const setC = patch => setDraft(d => ({ ...d, content: { ...d.content, ...patch } }));
+  const setAlt = (i, patch) => setC({ alternatives: draft.content.alternatives.map((a, k) => k === i ? { ...a, ...patch } : (patch.recommended ? { ...a, recommended: false } : a)) });
+
+  async function saveDraft() {
+    const content = { ...draft.content, runs_count: runs.length,
+      run: last ? { id: last.id, at: last.at, env: last.env, client: last.client, model: last.model, verdict: last.verdict, runtime: last.runtime ?? null, notes: last.notes ?? null, expected: last.expected ?? [], steps: last.steps ?? [] } : null };
+    const platform = { name: settings['platform_name'] || 'Arena Solutions Platform' };
+    if (draft.id) {
+      const { error } = await supabase.from('tech_test_reports').update({ content, platform }).eq('id', draft.id);
+      if (error) throw error;
+      return draft;
+    }
+    const { data, error } = await supabase.from('tech_test_reports').insert({ case_id: caseId, run_id: last?.id ?? null, content, platform }).select('id, token').single();
+    if (error) throw error;
+    const d = { ...draft, id: data.id, token: data.token };
+    setDraft(d);
+    return d;
+  }
+  async function preview() {
+    setBusy('save'); setErr(null);
+    try { const d = await saveDraft(); window.open(`/tech-report/${d.token}`, '_blank'); loadReports(); }
+    catch (e) { setErr(e?.message ?? String(e)); }
+    setBusy(null);
+  }
+  async function send() {
+    if (needsManual) { setErr(L('The case has no customer: enter the name and e-mail of the person.', 'El caso no tiene cliente: indique el nombre y correo de la persona.')); return; }
+    setBusy('send'); setErr(null); setMsg(null);
+    try {
+      const d = await saveDraft();
+      const alts = draft.content.alternatives ?? [];
+      const title = L(`Technical tests report — ${caseData.title ?? ''}`, `Informe de pruebas técnicas — ${caseData.title ?? ''}`);
+      const html = buildEmailHtml({
+        title, preheader: draft.content.headline || '',
+        bodyHtml: `<p>${L('Hello', 'Hola')} {{name}},</p><p>${String(draft.content.headline || '').replace(/</g, '&lt;')}</p>`
+          + (alts.length ? `<p>${L('To continue we need you to choose one of the alternatives in the report. Until then the requirement is on hold.', 'Para continuar necesitamos que elija una de las alternativas del informe. Hasta su decisión, el requerimiento queda en espera.')}</p>` : ''),
+        ctaText: L('Open the report', 'Ver el informe'), ctaUrl: '{{report_url}}',
+        platformName: settings['platform_name'] || 'Arena Solutions Platform',
+        bottomNote: L(`You receive this e-mail as a participant of the case "${caseData.title ?? ''}".`, `Recibe este correo como participante del caso "${caseData.title ?? ''}".`),
+      });
+      const standby = pol.tech_report_standby !== 'off' && alts.length > 0;
+      const comment = standby ? L('Technical tests report sent to the customer. Waiting for the customer\'s decision on the alternatives to activate or continue the case.', 'Informe de pruebas técnicas enviado al cliente. En espera de la decisión del cliente sobre las alternativas para activar o continuar el caso.')
+        : L('Technical tests report sent to the customer.', 'Informe de pruebas técnicas enviado al cliente.');
+      const { data, error } = await supabase.rpc('tech_report_send', { p_id: d.id, p_recipients: recipients, p_subject: title, p_html: html, p_app_url: window.location.origin, p_standby: standby, p_comment: comment });
+      if (error) throw error;
+      try { await navigator.clipboard.writeText(data.url); } catch { /* ignore */ }
+      setMsg(L(`Sent: ${data.emails} e-mail(s) queued${standby ? ', case on standby' : ''}. Link copied.`, `Enviado: ${data.emails} correo(s) en cola${standby ? ', caso en espera (standby)' : ''}. Enlace copiado.`));
+      setDraft(null); setOpen(false);
+      loadReports();
+    } catch (e) { setErr(e?.message ?? String(e)); }
+    setBusy(null);
+  }
+  async function revoke(r) {
+    if (!window.confirm(L('Revoke this report link?', '¿Revocar el enlace de este informe?'))) return;
+    await supabase.from('tech_test_reports').update({ status: 'revoked' }).eq('id', r.id);
+    loadReports();
+  }
+
+  const ST = { draft: [L('Draft', 'Borrador'), 'text-gray-500'], sent: [L('Sent — waiting for the decision', 'Enviado — esperando decisión'), 'text-amber-600'],
+    decided: [L('Decided', 'Decidido'), 'text-green-600'], revoked: [L('Revoked', 'Revocado'), 'text-gray-400'] };
+
+  return (
+    <div className="mt-4 rounded-2xl border border-gray-200 dark:border-white/10 p-3 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-sm font-semibold text-gray-800 dark:text-white/85 flex-1">{L('Technical tests report for the customer', 'Informe de pruebas técnicas para el cliente')}</p>
+        <button type="button" disabled={!last || !!busy} onClick={prepare} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-40 flex items-center gap-1">
+          {busy === 'ai' ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}{draft ? L('Prepare again', 'Volver a preparar') : L('Prepare report', 'Preparar informe')}</button>
+      </div>
+      {!last && <p className="text-xs text-gray-500">{L('Run the technical tests first.', 'Primero ejecute las pruebas técnicas.')}</p>}
+      {last && (
+        <label className="block text-xs text-gray-600 dark:text-white/55">{L('Context for the report (conclusions, alternatives already analysed) — optional', 'Contexto para el informe (conclusiones, alternativas ya analizadas) — opcional')}
+          <textarea rows={3} value={context} onChange={e => setContext(e.target.value)} className={`${inp} mt-1`} placeholder={L('e.g. paste your analysis of the alternatives', 'p. ej. pegue su análisis de alternativas')} />
+        </label>
+      )}
+
+      {draft && open && (
+        <div className="space-y-3 rounded-xl bg-gray-50 dark:bg-white/5 p-3">
+          <label className="block text-xs font-semibold text-gray-600 dark:text-white/55">{L('Headline', 'Conclusión en una frase')}
+            <input value={draft.content.headline} onChange={e => setC({ headline: e.target.value })} className={`${inp} mt-1`} /></label>
+          <label className="block text-xs font-semibold text-gray-600 dark:text-white/55">{L('Summary', 'Resumen')}
+            <textarea rows={5} value={draft.content.summary} onChange={e => setC({ summary: e.target.value })} className={`${inp} mt-1`} /></label>
+          <div>
+            <p className="text-xs font-semibold text-gray-600 dark:text-white/55 mb-1">{L('Status of the development', 'Estado del desarrollo')}</p>
+            {(draft.content.dev_status ?? []).map((d, i) => (
+              <div key={i} className="flex gap-1 mb-1">
+                <input value={d.item} onChange={e => setC({ dev_status: draft.content.dev_status.map((x, k) => k === i ? { ...x, item: e.target.value } : x) })} className={`${inp} flex-1`} />
+                <select value={d.status} onChange={e => setC({ dev_status: draft.content.dev_status.map((x, k) => k === i ? { ...x, status: e.target.value } : x) })} className={`${inp} w-28`}>
+                  {[['ok', L('Correct', 'Correcto')], ['fail', L('Fail', 'Falla')], ['partial', L('Partial', 'Parcial')], ['pending', L('Pending', 'Pendiente')]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+                <input value={d.comment ?? ''} onChange={e => setC({ dev_status: draft.content.dev_status.map((x, k) => k === i ? { ...x, comment: e.target.value } : x) })} className={`${inp} flex-1`} />
+                <button type="button" onClick={() => setC({ dev_status: draft.content.dev_status.filter((_, k) => k !== i) })} className="text-gray-400 hover:text-red-600 px-1"><X size={12} /></button>
+              </div>
+            ))}
+          </div>
+          <div>
+            <p className="text-xs font-semibold text-gray-600 dark:text-white/55 mb-1">{L('Alternatives for the customer (empty = no decision needed)', 'Alternativas para el cliente (vacío = no se necesita decisión)')}</p>
+            {(draft.content.alternatives ?? []).map((a, i) => (
+              <div key={a.id} className="rounded-lg border border-gray-200 dark:border-white/10 p-2 mb-1.5 space-y-1">
+                <div className="flex gap-1 items-center">
+                  <input value={a.title} onChange={e => setAlt(i, { title: e.target.value })} placeholder={L('Title', 'Título')} className={`${inp} flex-1`} />
+                  <label className="text-[11px] text-gray-500 flex items-center gap-1 whitespace-nowrap"><input type="radio" checked={!!a.recommended} onChange={() => setAlt(i, { recommended: true })} />{L('Recommended', 'Recomendada')}</label>
+                  <button type="button" onClick={() => setC({ alternatives: draft.content.alternatives.filter((_, k) => k !== i) })} className="text-gray-400 hover:text-red-600 px-1"><X size={12} /></button>
+                </div>
+                <textarea rows={2} value={a.description} onChange={e => setAlt(i, { description: e.target.value })} className={inp} />
+                <div className="grid grid-cols-3 gap-1">
+                  <input value={a.clean_core} onChange={e => setAlt(i, { clean_core: e.target.value })} placeholder="Clean Core" className={inp} />
+                  <input value={a.effort} onChange={e => setAlt(i, { effort: e.target.value })} placeholder={L('Effort', 'Esfuerzo')} className={inp} />
+                  <input value={a.timeline} onChange={e => setAlt(i, { timeline: e.target.value })} placeholder={L('Time frame', 'Plazo')} className={inp} />
+                </div>
+              </div>
+            ))}
+            <button type="button" onClick={() => setC({ alternatives: [...(draft.content.alternatives ?? []), { id: `a${Date.now()}`, title: '', description: '', clean_core: '', effort: '', timeline: '', recommended: false }] })} className="text-xs font-semibold text-blue-600">+ {L('Add alternative', 'Agregar alternativa')}</button>
+          </div>
+          <label className="block text-xs font-semibold text-gray-600 dark:text-white/55">{L('Discarded (one per line: title — reason)', 'Descartadas (una por línea: título — motivo)')}
+            <textarea rows={2} value={(draft.content.discarded ?? []).map(d => `${d.title}${d.reason ? ` — ${d.reason}` : ''}`).join('\n')}
+              onChange={e => setC({ discarded: e.target.value.split('\n').filter(x => x.trim()).map(x => { const [t, ...r] = x.split(' — '); return { title: t.trim(), reason: r.join(' — ').trim() }; }) })} className={`${inp} mt-1`} /></label>
+          <label className="block text-xs font-semibold text-gray-600 dark:text-white/55">{L('Pending items of the implementation (one per line)', 'Pendientes de la implementación (uno por línea)')}
+            <textarea rows={5} value={(draft.content.pending ?? []).join('\n')} onChange={e => setC({ pending: e.target.value.split('\n') })} className={`${inp} mt-1`} /></label>
+
+          <div>
+            <p className="text-xs font-semibold text-gray-600 dark:text-white/55 mb-1">{L('Recipients', 'Destinatarios')}</p>
+            {people.map((p, i) => (
+              <label key={p.key} className="flex items-center gap-2 text-xs text-gray-700 dark:text-white/70 mb-0.5">
+                <input type="checkbox" checked={p.checked} onChange={e => setPeople(ps => ps.map((x, k) => k === i ? { ...x, checked: e.target.checked } : x))} />
+                {p.name || p.email} <span className="text-gray-400">· {p.email} · {p.label}</span>
+              </label>
+            ))}
+            {needsManual && <p className="text-xs text-amber-600 mt-1">{L('The case has no customer: enter the name and e-mail of the person who decides.', 'El caso no tiene cliente: indique el nombre y correo de la persona que decide.')}</p>}
+            {(needsManual && !extra.length ? [{ name: '', email: '' }] : extra).map((x, i) => (
+              <div key={i} className="flex gap-1 mt-1">
+                <input value={x.name} onChange={e => setExtra(ex => { const n = ex.length ? [...ex] : [{ name: '', email: '' }]; n[i] = { ...n[i], name: e.target.value }; return n; })} placeholder={L('Name', 'Nombre')} className={`${inp} flex-1`} />
+                <input value={x.email} onChange={e => setExtra(ex => { const n = ex.length ? [...ex] : [{ name: '', email: '' }]; n[i] = { ...n[i], email: e.target.value }; return n; })} placeholder={L('E-mail', 'Correo')} className={`${inp} flex-1`} />
+              </div>
+            ))}
+            <button type="button" onClick={() => setExtra(ex => [...ex, { name: '', email: '' }])} className="text-xs font-semibold text-blue-600 mt-1">+ {L('Add a person', 'Agregar una persona')}</button>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={!!busy} onClick={preview} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-300 dark:border-white/15 text-gray-700 dark:text-white/70 disabled:opacity-40">
+              {busy === 'save' ? <Loader2 size={12} className="animate-spin inline" /> : <Eye size={12} className="inline mr-1" />}{L('Preview (link)', 'Vista previa (enlace)')}</button>
+            <button type="button" disabled={!!busy || needsManual || !recipients.length} onClick={send} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40 flex items-center gap-1">
+              {busy === 'send' ? <Loader2 size={12} className="animate-spin" /> : <Mail size={12} />}{L('Send to the customer', 'Enviar al cliente')}</button>
+            <span className="text-[11px] text-gray-500 self-center">{(draft.content.alternatives ?? []).length && pol.tech_report_standby !== 'off' ? L('With alternatives the case goes on standby until the decision.', 'Con alternativas, el caso queda en espera (standby) hasta la decisión.') : ''}</span>
+          </div>
+        </div>
+      )}
+      {draft && !open && <button type="button" onClick={() => setOpen(true)} className="text-xs text-blue-600">{L('Show the draft', 'Ver el borrador')}</button>}
+      {err && <p className="text-xs text-red-600">{err}</p>}
+      {msg && <p className="text-xs text-green-600">{msg}</p>}
+
+      {reports?.length > 0 && (
+        <div>
+          <p className="text-xs font-semibold text-gray-600 dark:text-white/55 mb-1">{L('Reports', 'Informes')}</p>
+          {reports.map(r => {
+            const [sl, sc] = ST[r.status] ?? ST.draft;
+            return (
+              <div key={r.id} className="flex flex-wrap items-center gap-x-2 text-xs py-1 border-t border-gray-100 dark:border-white/5">
+                <span className="text-gray-500">{new Date(r.sent_at ?? r.created_at).toLocaleString()}</span>
+                <span className={`font-semibold ${sc}`}>{sl}</span>
+                {r.decision && <span className="text-gray-700 dark:text-white/70">· {r.decision.title} ({r.decision.name})</span>}
+                {r.recipients?.length > 0 && <span className="text-gray-400">· {r.recipients.length} {L('recipient(s)', 'destinatario(s)')}</span>}
+                <a href={`/tech-report/${r.token}`} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">{L('Open', 'Abrir')}</a>
+                <button type="button" onClick={() => navigator.clipboard?.writeText(`${window.location.origin}/tech-report/${r.token}`)} className="text-blue-600 hover:underline">{L('Copy link', 'Copiar enlace')}</button>
+                {['draft', 'sent'].includes(r.status) && <button type="button" onClick={() => revoke(r)} className="text-gray-400 hover:text-red-600">{L('Revoke', 'Revocar')}</button>}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -11228,6 +11508,9 @@ function SapMcpPolicyPanel({ auth }) {
       { key: 'tech_test_max_tokens', kind: 'number', min: 2000, label: 'Technical tests max tokens', desc: 'Maximum output tokens of one run.' },
       { key: 'tech_test_keep_runs', kind: 'number', min: 1, label: 'Runs kept per case', desc: 'Older runs are removed from the history.' },
       { key: 'tech_test_instructions', kind: 'text', label: 'Extra instructions', desc: 'Added to every technical test (e.g. checks your organization always wants).' },
+      { key: 'tech_report_standby', kind: 'select', label: 'Report with alternatives', desc: 'Sending a technical tests report that asks the customer to choose an alternative puts the case on standby (with a comment) until the customer decides on the report page.',
+        opts: [['on', 'Put the case on standby'], ['off', 'Do not change the case status']] },
+      { key: 'tech_report_pending_defaults', kind: 'textarea', label: 'Pending items always reminded', desc: 'One per line, added to the pending items of every report. The report also adds the objects in a local package and the manual objects not verified.' },
       { key: 'tech_test_module_hints', kind: 'hints', label: 'Hints per module', desc: 'Knowledge of a module (tables, how its enhancements are called, what cannot be read) added to the technical tests of the cases that mention one of the match terms (title, description, SAP area or objects). The general instructions stay the same for every module.' },
     ]},
     { title: 'Changes to existing code', fields: [
@@ -11428,6 +11711,9 @@ function SapMcpPolicyPanel({ auth }) {
                             onChange={e => setImpl(p => ({ ...p, [f.key]: e.target.value }))}>
                             {f.opts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                           </select>
+                        ) : f.kind === 'textarea' ? (
+                          <textarea rows={4} value={impl[f.key] ?? dflt ?? ''} disabled={!canEdit} className={`${inpCls} w-full`}
+                            onChange={e => setImpl(p => ({ ...p, [f.key]: e.target.value }))} />
                         ) : f.kind === 'hints' ? (
                           <div className="space-y-2 w-full">
                             {(Array.isArray(impl[f.key]) ? impl[f.key] : (Array.isArray(dflt) ? dflt : [])).map((h, i, arr) => {
