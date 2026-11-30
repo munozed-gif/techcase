@@ -9082,7 +9082,9 @@ Answer ONLY with this JSON (texts in Spanish):
         </div>
       </div>
       <TechReportSection caseData={caseData} auth={auth} settings={settings} runs={runs} objects={objects} genModel={genModel} packageReq={packageReq} transportReq={transportReq}
-        aiWithSap={aiWithSap} moduleHints={moduleHintsFor(objects)} envName={env?.name ?? ''} />
+        aiWithSap={aiWithSap} moduleHints={moduleHintsFor(objects)} envName={env?.name ?? ''}
+        storedInvestigation={settings[TECH_TEST_KEY]?.[caseId]?.investigation ?? null}
+        onInvestigation={inv => save(runs, { investigation: inv })} />
     </div>
   );
 }
@@ -9095,7 +9097,7 @@ const CLIENT_SIDE_ROLES = ['client', 'key_user', 'final_user', 'project_manager'
 // Sections of the report the consultant can include or leave out (case information and summary are always shown;
 // with alternatives the customer always sees their titles to choose one).
 const REPORT_SECTION_DEFAULTS = { roadmap: true, dev_status: true, alternatives_detail: true, pending: true, run: true };
-function TechReportSection({ caseData, auth, settings, runs, objects, genModel, packageReq, transportReq, aiWithSap, moduleHints = '', envName = '' }) {
+function TechReportSection({ caseData, auth, settings, runs, objects, genModel, packageReq, transportReq, aiWithSap, moduleHints = '', envName = '', storedInvestigation = null, onInvestigation }) {
   const { lang } = useT();
   const es = lang === 'es';
   const L = (en, sp) => (es ? sp : en);
@@ -9105,7 +9107,7 @@ function TechReportSection({ caseData, auth, settings, runs, objects, genModel, 
   const [reports, setReports] = useState(null);
   const [draft, setDraft] = useState(null);         // { id?, token?, content }
   const [context, setContext] = useState('');
-  const [investigation, setInvestigation] = useState(null);   // { at, env, summary, options: [...] }
+  const [investigation, setInvestigation] = useState(storedInvestigation);   // { at, env, summary, options: [...] } — kept in sap_tech_tests[caseId]
   const [busy, setBusy] = useState(null);           // 'ai' | 'save' | 'send'
   const [err, setErr] = useState(null);
   const [msg, setMsg] = useState(null);
@@ -9183,9 +9185,11 @@ Answer ONLY with JSON (texts in Spanish):
       const m = text.match(/\{[\s\S]*"options"[\s\S]*\}/);
       const out = m ? JSON.parse(m[0]) : null;
       if (!out) throw new Error(L(`The answer could not be read: ${text.slice(0, 160)}`, `No se pudo leer la respuesta: ${text.slice(0, 160)}`));
-      setInvestigation({ at: new Date().toISOString(), env: envName, summary: String(out.summary ?? ''),
+      const inv = { at: new Date().toISOString(), env: envName, by: auth?.profile?.full_name ?? null, summary: String(out.summary ?? ''),
         options: (out.options ?? []).slice(0, 15).map(o => ({ name: String(o.name ?? ''), kind: String(o.kind ?? 'other'), exists: String(o.exists ?? 'unknown'), called: String(o.called ?? 'unknown'),
-          clean_core: String(o.clean_core ?? ''), fits: String(o.fits ?? ''), evidence: String(o.evidence ?? '').slice(0, 1000), notes: String(o.notes ?? '').slice(0, 500) })) });
+          clean_core: String(o.clean_core ?? ''), fits: String(o.fits ?? ''), evidence: String(o.evidence ?? '').slice(0, 1000), notes: String(o.notes ?? '').slice(0, 500) })) };
+      setInvestigation(inv);
+      try { await onInvestigation?.(inv); } catch { /* shown on screen anyway */ }
     } catch (e) { setErr(e?.message ?? String(e)); }
     setBusy(null);
   }
