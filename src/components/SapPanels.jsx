@@ -9070,6 +9070,9 @@ Answer ONLY with this JSON (texts in Spanish):
 // the development, alternatives to choose from, pending items and the detail of the last run. It is sent by link
 // (/tech-report/:token) and e-mail; with alternatives the case waits on standby until the customer decides.
 const CLIENT_SIDE_ROLES = ['client', 'key_user', 'final_user', 'project_manager', 'internal_consultant'];
+// Sections of the report the consultant can include or leave out (case information and summary are always shown;
+// with alternatives the customer always sees their titles to choose one).
+const REPORT_SECTION_DEFAULTS = { roadmap: true, dev_status: true, alternatives_detail: true, pending: true, run: true };
 function TechReportSection({ caseData, auth, settings, runs, objects, genModel, packageReq, transportReq }) {
   const { lang } = useT();
   const es = lang === 'es';
@@ -9168,6 +9171,7 @@ Answer ONLY with JSON:
         dev_status: (out.dev_status ?? []).slice(0, 20), discarded: (out.discarded ?? []).slice(0, 10),
         alternatives: (out.alternatives ?? []).slice(0, 6).map((a, i) => ({ id: String(a.id || `a${i + 1}`), title: String(a.title ?? ''), description: String(a.description ?? ''), clean_core: String(a.clean_core ?? ''), effort: String(a.effort ?? ''), timeline: String(a.timeline ?? ''), recommended: !!a.recommended })),
         pending: (out.pending ?? pend).map(String).slice(0, 30),
+        sections: { ...REPORT_SECTION_DEFAULTS, ...(draft?.content?.sections ?? {}) },
       } });
       setOpen(true);
     } catch (e) { setErr(e?.message ?? String(e)); }
@@ -9250,6 +9254,21 @@ Answer ONLY with JSON:
 
       {draft && open && (
         <div className="space-y-3 rounded-xl bg-gray-50 dark:bg-white/5 p-3">
+          <div>
+            <p className="text-xs font-semibold text-gray-600 dark:text-white/55 mb-1">{L('Sections of the report', 'Secciones del informe')}</p>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-700 dark:text-white/70">
+              <label className="flex items-center gap-1 opacity-60"><input type="checkbox" checked disabled />{L('Case information (required)', 'Información del caso (obligatoria)')}</label>
+              <label className="flex items-center gap-1 opacity-60"><input type="checkbox" checked disabled />{L('Summary (required)', 'Resumen (obligatorio)')}</label>
+              {[['roadmap', L('Request roadmap', 'Recorrido de la solicitud')], ['dev_status', L('Status of the development', 'Estado del desarrollo')],
+                ['alternatives_detail', L('Detail of the alternatives (off = titles only)', 'Detalle de las alternativas (sin marcar = solo títulos)')],
+                ['pending', L('Pending items', 'Pendientes de la implementación')], ['run', L('Detail of the last run', 'Detalle de la última corrida')]].map(([k, l]) => (
+                <label key={k} className="flex items-center gap-1">
+                  <input type="checkbox" checked={(draft.content.sections ?? REPORT_SECTION_DEFAULTS)[k] !== false}
+                    onChange={e => setC({ sections: { ...REPORT_SECTION_DEFAULTS, ...(draft.content.sections ?? {}), [k]: e.target.checked } })} />{l}
+                </label>
+              ))}
+            </div>
+          </div>
           <label className="block text-xs font-semibold text-gray-600 dark:text-white/55">{L('Headline', 'Conclusión en una frase')}
             <input value={draft.content.headline} onChange={e => setC({ headline: e.target.value })} className={`${inp} mt-1`} /></label>
           <label className="block text-xs font-semibold text-gray-600 dark:text-white/55">{L('Summary', 'Resumen')}

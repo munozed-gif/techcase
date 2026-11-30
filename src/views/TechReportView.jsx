@@ -65,6 +65,8 @@ export default function TechReportView({ token }) {
   const toggle = k => setOpen(p => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const [vl, vc] = VERDICT[c.verdict] ?? VERDICT.not_ready;
   const counts = k => (run.steps ?? []).filter(s => s.result === k).length;
+  // Sections chosen by the consultant (case information and summary are always shown).
+  const sec = { roadmap: true, dev_status: true, alternatives_detail: true, pending: true, run: true, ...(c.sections ?? {}) };
   const stLabel = (key, fallback) => STATUS_ES[key] ?? fallback ?? key;
   const roadmap = (c.roadmap?.length ? c.roadmap : DEFAULT_ROADMAP);
   const onHold = r.case_status === "standby" || r.case_status === "on_hold";
@@ -102,7 +104,7 @@ export default function TechReportView({ token }) {
           </div>
         </div>
 
-        <div className={card}>
+        {sec.roadmap && <div className={card}>
           <H2>Recorrido de la solicitud</H2>
           <div className="flex flex-wrap items-start gap-y-3">
             {roadmap.map((st, i) => {
@@ -122,7 +124,7 @@ export default function TechReportView({ token }) {
             })}
           </div>
           {onHold && <p className="text-xs text-amber-300 mt-2">La solicitud está en espera de su decisión sobre las alternativas de este informe para activar o continuar el caso.</p>}
-        </div>
+        </div>}
 
         <div className={card}>
           <H2>Resumen</H2>
@@ -147,7 +149,7 @@ export default function TechReportView({ token }) {
           )}
         </div>
 
-        {c.dev_status?.length > 0 && (
+        {sec.dev_status && c.dev_status?.length > 0 && (
           <div className={card}>
             <H2>Estado del desarrollo</H2>
             <div className="divide-y divide-white/10">
@@ -172,13 +174,13 @@ export default function TechReportView({ token }) {
                   <input type="radio" name="alt" className="mt-1 accent-[#4F6EF7]" checked={chosen} disabled={decided || isDraft} onChange={() => setAlt(a.id)} />
                   <div>
                     <p className="font-semibold text-slate-100">{a.title}{a.recommended && <span className="ml-2 text-[11px] font-semibold text-blue-300">Recomendada</span>}</p>
-                    {a.description && <p className="text-sm text-slate-300 mt-0.5">{a.description}</p>}
-                    <p className="text-xs text-slate-400 mt-1">{[a.clean_core && `Clean Core: ${a.clean_core}`, a.effort && `Esfuerzo: ${a.effort}`, a.timeline && `Plazo: ${a.timeline}`].filter(Boolean).join(" · ")}</p>
+                    {sec.alternatives_detail && a.description && <p className="text-sm text-slate-300 mt-0.5">{a.description}</p>}
+                    {sec.alternatives_detail && <p className="text-xs text-slate-400 mt-1">{[a.clean_core && `Clean Core: ${a.clean_core}`, a.effort && `Esfuerzo: ${a.effort}`, a.timeline && `Plazo: ${a.timeline}`].filter(Boolean).join(" · ")}</p>}
                   </div>
                 </label>
               );
             })}
-            {c.discarded?.length > 0 && <p className="text-xs text-slate-400 mt-1">Descartadas: {c.discarded.map(d => `${d.title}${d.reason ? ` (${d.reason})` : ""}`).join("; ")}.</p>}
+            {sec.alternatives_detail && c.discarded?.length > 0 && <p className="text-xs text-slate-400 mt-1">Descartadas: {c.discarded.map(d => `${d.title}${d.reason ? ` (${d.reason})` : ""}`).join("; ")}.</p>}
             {decided ? (
               <p className="mt-3 text-sm text-green-300 flex items-center gap-1.5"><CheckCircle2 size={15} />Decisión registrada{r.decision?.name ? ` por ${r.decision.name}` : ""}: {r.decision?.title ?? alts.find(a => a.id === alt)?.title}. Gracias, el equipo continuará con el caso.</p>
             ) : isDraft ? null : (
@@ -196,14 +198,14 @@ export default function TechReportView({ token }) {
           </div>
         )}
 
-        {c.pending?.length > 0 && (
+        {sec.pending && c.pending?.filter(p => String(p).trim()).length > 0 && (
           <div className={card}>
             <H2>Pendientes de la implementación</H2>
-            <ul className="list-disc pl-5 space-y-1 text-sm text-slate-300">{c.pending.map((p, i) => <li key={i}>{p}</li>)}</ul>
+            <ul className="list-disc pl-5 space-y-1 text-sm text-slate-300">{c.pending.filter(p => String(p).trim()).map((p, i) => <li key={i}>{p}</li>)}</ul>
           </div>
         )}
 
-        {run.steps?.length > 0 && (
+        {(sec.run || full) && run.steps?.length > 0 && (
           <div className={card}>
             <H2>Detalle de la última corrida</H2>
             <p className="text-xs text-slate-400 mb-2">
