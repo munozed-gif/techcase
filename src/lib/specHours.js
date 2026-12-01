@@ -139,7 +139,9 @@ export function computeEstimate(objects, { settings, estCtx, scenarios = 0, over
       : action === 'remove' ? full * (Number(cfg.remove_pct ?? 10) || 0) / 100 : full;
     const std = ov.hours !== undefined && ov.hours !== null && ov.hours !== '' ? Number(ov.hours) : base;
     const mode = modeOf(o.kind);
-    return { ...o, action, complexity, std: r1(std), mode, arena: arenaHours(std, mode, seniority, factors, { liveCheck }), overridden: !!(ov.hours ?? ov.complexity) };
+    // An object without standard hours has no Arena hours either (Arena is never above the standard).
+    const arena = r1(std) > 0 ? Math.min(arenaHours(std, mode, seniority, factors, { liveCheck }), r1(std)) : 0;
+    return { ...o, action, complexity, std: r1(std), mode, arena, overridden: !!(ov.hours ?? ov.complexity ?? ov.action) };
   });
   const dev = rows.reduce((s, r) => s + r.std, 0);
   const devArena = rows.reduce((s, r) => s + r.arena, 0);
@@ -177,7 +179,8 @@ function existingNote(est, es) {
   const parts = es
     ? [m ? `${m} existente${m > 1 ? 's' : ''} a modificar al ${raw(c.modify_pct, true)} %` : '', u ? `${u} a reutilizar al ${raw(c.reuse_pct, true)} %` : '', d ? `${d} a eliminar al ${raw(c.remove_pct ?? 10, true)} %` : '']
     : [m ? `${m} existing to modify at ${c.modify_pct}%` : '', u ? `${u} to reuse at ${c.reuse_pct}%` : '', d ? `${d} to remove at ${c.remove_pct ?? 10}%` : ''];
-  return '; ' + parts.filter(Boolean).join(es ? ' y ' : ' and ');
+  const ps = parts.filter(Boolean);
+  return '; ' + (ps.length > 1 ? `${ps.slice(0, -1).join(', ')}${es ? ' y ' : ' and '}${ps[ps.length - 1]}` : ps[0]);
 }
 
 function estimateSection(est, es, headingLevel = '##', number = '5.') {
