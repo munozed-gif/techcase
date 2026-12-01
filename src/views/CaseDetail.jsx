@@ -4699,6 +4699,23 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
         return (
           <div className="space-y-5">
             <PlanVersionsCard allActivities={allActivities} timeEntries={timeEntries} es={lang === 'es'} />
+            {(() => {
+              // The approved spec is a newer version than the plan: offer the plan of the new version (the previous
+              // plan is closed when it is confirmed).
+              const specV = specVersionOf(caseSpec);
+              const planV = Math.max(0, ...activities.map(a => a.plan_version ?? 0));
+              if (caseSpec?.status !== 'approved' || !planV || planV >= specV || !perms.can('generate_dev_plan')) return null;
+              return (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex flex-wrap items-center gap-3">
+                  <p className="text-xs text-amber-800 flex-1 min-w-[16rem]">{lang === 'es'
+                    ? `La spec aprobada es la v${specV} y el plan de actividades es de la v${planV}. Genera el plan de la v${specV}: al confirmarlo se cierra el plan v${planV} (horas reales y facturables) sin sumarlo al nuevo.`
+                    : `The approved spec is v${specV} and the activity plan is from v${planV}. Generate the plan of v${specV}: confirming it closes plan v${planV} (real and billable hours) without adding it to the new one.`}</p>
+                  <button onClick={() => { setPendingDevPlanIsRegen(true); setShowDevPlanModal(true); }} disabled={generatingDevPlan}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50 flex items-center gap-1">
+                    {generatingDevPlan ? <Spinner size={10} /> : <RotateCcw size={11} />}{lang === 'es' ? `Generar plan de la spec v${specV}` : `Generate the plan of spec v${specV}`}</button>
+                </div>
+              );
+            })()}
             {/* Progress summary */}
             <div className="bg-gray-50 rounded-xl p-4 space-y-3">
               {/* Overall */}
