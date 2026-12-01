@@ -6951,6 +6951,9 @@ verdict = ok only when no item is partial or missing.`;
     return (chk?.matches ?? []).filter(m => {
       if (m.state !== 'pending' && m.state !== 'duplicate') return false;
       const o = objs.find(x => x.id === m.blueprintId);
+      // Manual tasks (customizing / key-user field steps, aiCapable false) are never written by the pipeline:
+      // a match only informs, it does not stop the run.
+      if (o && o.type === 'config' && o.aiCapable === false) return false;
       return o && o.status !== 'skipped' && String(o.name).toUpperCase() !== String(m.sapName).toUpperCase();
     });
   }
