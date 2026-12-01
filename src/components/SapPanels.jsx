@@ -13,6 +13,7 @@ import { supabase } from "../lib/supabase.js";
 import { specPackage, specTransportDescription, pickPlanSpec } from "../lib/devPlanBase.js";
 import { PIPELINE_OBJECT_TYPE_DEFAULTS, TRANSPORT_ENV_DEFAULTS } from "../lib/sapPipelineDefaults.js";
 import { DEFAULT_MODULE_HINTS, UI_LAYER_RULE } from "../lib/moduleHints.js";
+import { readObjects as readSpecObjects } from "../lib/specHours.js";
 import { bridgeAuthHeaders, appAccessToken, resolveVmUrl } from "../lib/bridgeAuth.js";
 import { sapHasPassword, sapMcpAuthToken, storeSapEnvPasswords } from "../lib/sapCreds.js";
 import { ProjectVpnSelector, projectVpnAction } from "./SapVpnProfiles.jsx";
@@ -6139,7 +6140,10 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
     const legacyObjs = objects.filter(o => !o.aiSuggested);
     // Objects already worked on (generated / written in SAP): an object the new spec keeps keeps its status and code
     // (matched by name); one it no longer uses stays in the list, skipped and marked for cleanup.
-    const worked = objects.filter(o => !o.obsolete && (o.status !== 'planned' || o.generatedCode || o.appliedAt));
+    // (skipped objects were never built; the package of the case is kept even when the new list does not name it.)
+    const isPackageObj = o => o?.type === 'package' || blueprintObjectRule(o?.name, o?.type)?.kind === 'package' || /^TRANSPORT_PKG_/i.test(o?.name ?? '')
+      || String(o?.name ?? '').toUpperCase() === String(packageReq ?? '').toUpperCase();
+    const worked = objects.filter(o => !o.obsolete && o.status !== 'skipped' && !isPackageObj(o) && (o.status !== 'planned' || o.generatedCode || o.appliedAt));
     if (worked.length > 0) {
       if (!window.confirm(`El blueprint tiene ${worked.length} objeto(s) ya trabajados (generados o escritos en SAP). Se actualizará con la spec: los que la spec mantiene conservan su estado y código; los que ya no usa quedan marcados "Limpieza" para eliminarlos antes del transporte. ¿Continuar?`)) return;
     } else if (objects.length > 0) {
@@ -6264,8 +6268,18 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
       // Built before but not in the new spec: kept, skipped and marked for cleanup.
       const cleanup = worked.filter(o => !usedIds.has(o.id)).map(o => ({ ...o, obsolete: true, prevStatus: o.status, status: 'skipped',
         description: `[Limpieza] No forma parte de la solución de la spec actualizada (${today}): eliminarlo de SAP o sacarlo de la orden antes del transporte. ${String(o.description ?? '').replace(/^\[Limpieza\][^.]*\.[^.]*\.\s*/, '')}` }));
-      const kept = (prevAiObjs.length > 0 ? objects.filter(o => !o.aiSuggested) : []).filter(o => !usedIds.has(o.id) && !cleanup.some(c => c.id === o.id));
-      const next = [...newObjs, ...cleanup, ...kept];
+      // Objects the spec marks "Remove" that the previous blueprint did not have (created outside the platform):
+      // added for cleanup too, so the list of what to take out before the transport is complete.
+      const knownNames = new Set([...newObjs, ...cleanup, ...objects].map(o => String(o.name).toUpperCase()));
+      const specRemoved = readSpecObjects(specContent).objects.filter(o => o.action === 'remove' && /^[A-Z0-9_/]+$/i.test(o.name) && !knownNames.has(String(o.name).toUpperCase()))
+        .map((o, i) => ({ id: crypto.randomUUID(), name: o.name, type: BP_TYPES[o.type] ? o.type : (/class|clase/i.test(o.type) ? 'class' : /badi|enho/i.test(o.type) ? 'badi' : 'config'),
+          phase: 'development', description: `[Limpieza] La spec actualizada (${today}) lo marca para eliminar: eliminarlo de SAP o sacarlo de la orden antes del transporte. ${o.description ?? ''}`.trim(),
+          aiCapable: false, dependsOn: [], order: newObjs.length + cleanup.length + i + 1, status: 'skipped', obsolete: true, prevStatus: 'external',
+          error: null, transport: transportReq ?? '', generatedCode: null, appliedAt: null, aiSuggested: true }));
+      // Packages and objects already skipped keep their place untouched.
+      const keptAsIs = objects.filter(o => !usedIds.has(o.id) && (isPackageObj(o) || o.status === 'skipped') && !o.obsolete);
+      const kept = (prevAiObjs.length > 0 ? objects.filter(o => !o.aiSuggested) : []).filter(o => !usedIds.has(o.id) && !cleanup.some(c => c.id === o.id) && !keptAsIs.some(k => k.id === o.id));
+      const next = [...newObjs, ...cleanup, ...specRemoved, ...keptAsIs, ...kept];
       setObjects(next);
       await saveBlueprint(next);
       setShowSpecPickerModal(false);
