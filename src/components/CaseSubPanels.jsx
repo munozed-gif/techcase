@@ -5531,8 +5531,22 @@ Respond with ONLY a valid JSON object, no markdown fences:
   }
 
   async function handleApprove() {
+    // Approving without a current consultant sign-off (allowed to admins): the spec is signed off automatically
+    // by the user who approves, so the approved version always has a sign-off on record.
+    const autoSign = !signoffValid();
+    if (autoSign && !window.confirm(L(
+      `This spec has no current consultant sign-off. Approving it signs it off automatically as ${auth.profile?.full_name ?? 'you'} (recorded as an automatic sign-off). Continue?`,
+      `Esta spec no tiene firma vigente del consultor. Al aprobarla se firmará automáticamente con tu usuario (${auth.profile?.full_name ?? 'tú'}), y quedará registrado como firma automática. ¿Continuar?`))) return;
     setApproving(true);
     try {
+      if (autoSign) {
+        const next = { by: auth.user?.id ?? null, name: auth.profile?.full_name ?? null, at: new Date().toISOString(), specHash: specsHash(), specKey: gateSpecKey(),
+          conditions: signoffConditions().map(c => ({ key: c.key, ok: c.ok, mode: c.mode, detail: c.detail })), auto: true,
+          note: L('Automatic sign-off of the user who approved the spec.', 'Firma automática del usuario que aprobó la spec.') };
+        setSignoff(next);
+        await saveAiNotesPatch({ signoff: next });
+        logEvent?.('spec.signed_off', { entityType: 'case', entityId: caseData.id, entityName: caseData.title, metadata: { auto: true, reason: 'approved without prior sign-off' } });
+      }
       await saveSpec({ status: 'approved', approved_by: auth.user?.id, approved_at: new Date().toISOString(), rejected_reason: null });
       // Which spec was approved (the development plan is built from it — System settings → Spec quality).
       if (gateSpecKey()) await saveAiNotesPatch({ approvedSpec: gateSpecKey() }).catch(() => {});

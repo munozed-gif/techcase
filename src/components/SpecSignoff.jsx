@@ -12,7 +12,7 @@ export function SignoffPanel({ conditions, signoff, valid, canSign, onSign, onUn
       <div className="flex flex-wrap items-center gap-2">
         <PenLine size={14} className={valid ? 'text-emerald-600' : 'text-gray-500'} />
         <span className="font-semibold text-gray-800 flex-1">
-          {valid ? L(`Signed off by ${signoff.name ?? '—'} on ${new Date(signoff.at).toLocaleString()} — ready to send`, `Firmada por ${signoff.name ?? '—'} el ${new Date(signoff.at).toLocaleString()} — lista para enviar`)
+          {valid ? L(`${signoff.auto ? 'Signed off automatically on approval' : 'Signed off'} by ${signoff.name ?? '—'} on ${new Date(signoff.at).toLocaleString()} — ready to send`, `${signoff.auto ? 'Firmada automáticamente al aprobar' : 'Firmada'} por ${signoff.name ?? '—'} el ${new Date(signoff.at).toLocaleString()} — lista para enviar`)
             : stale ? L('The spec changed after the sign-off — sign it off again', 'La spec cambió después de la firma — fírmela de nuevo')
             : L('Sign-off for sending to the customer', 'Firma para enviar al cliente')}
         </span>
