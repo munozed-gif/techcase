@@ -12,6 +12,7 @@ import {
 import { supabase } from "../lib/supabase.js";
 import { specPackage, specTransportDescription, pickPlanSpec } from "../lib/devPlanBase.js";
 import { PIPELINE_OBJECT_TYPE_DEFAULTS, TRANSPORT_ENV_DEFAULTS } from "../lib/sapPipelineDefaults.js";
+import { DEFAULT_MODULE_HINTS, UI_LAYER_RULE } from "../lib/moduleHints.js";
 import { bridgeAuthHeaders, appAccessToken, resolveVmUrl } from "../lib/bridgeAuth.js";
 import { sapHasPassword, sapMcpAuthToken, storeSapEnvPasswords } from "../lib/sapCreds.js";
 import { ProjectVpnSelector, projectVpnAction } from "./SapVpnProfiles.jsx";
@@ -250,10 +251,7 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   tech_report_standby:        'on',       // 'on' | 'off' — sending a report with alternatives puts the case on standby until the customer decides
   tech_report_pending_defaults: 'Accesos para mover los objetos a un paquete transportable (incluidos los campos de key user).\nAutorizaciones de los usuarios de prueba en las aplicaciones de la prueba.',
   // Hints per module, added to the technical tests of the cases that mention one of the match terms
-  tech_test_module_hints: [
-    { name: 'SAP TM', match: '/SCMTMS/, SCMTMS, freight unit, unidad de flete, freight order, orden de flete',
-      hint: 'TM documents (freight units, freight orders, bookings) are all /SCMTMS/TOR objects; the category (TOR_CAT: FU, TO, BO…) tells them apart, so check that an enhancement is reached for the category of the case. TM BAdIs of enhancement spot /SCMTMS/ES_TRANSP_ORDER_EXTEND are called through adapter classes (/SCMTMS/CL_TOR_BADI_AD_FACTORY, /SCMTMS/CL_TOR_BADI_AD_ROOT, _ITEM, _STAGE, _FU_STG); their registration and calls are in /SCMTMS/CL_TOR_D_GENERAL (local classes in its CCIMP, e.g. LCL_MODIFY_CUST_ENH) and /SCMTMS/CL_TOR_D_ITEM_TR_AM: read them. Header data: /SCMTMS/D_TORROT (TOR_ID with leading zeros, TOR_CAT, CHANGED_ON, DELETE_IND); stops: /SCMTMS/D_TORSTP (PARENT_KEY = root DB_KEY). Location address: I_TransportationLocation_2.LocationAddressID, then ADRC (COUNTRY, TRANSPZONE) when I_Address_2 returns no rows to the tool. The transportation cockpit layouts cannot be read with these tools: mark that check skipped and say it is manual.' },
-  ],
+  tech_test_module_hints: DEFAULT_MODULE_HINTS,
   keep_prev_versions:         3,          // copies of an object's previous version in SAP kept in the blueprint before the platform overwrites it (0 = off)
   prev_version_on_fail:       'stop',     // 'stop' | 'warn' — when that previous version cannot be read before writing
   prev_version_max_chars:     150000,     // longer sources are kept cut at this length
@@ -9195,7 +9193,7 @@ Goal: find which ways REALLY exist in THIS system to meet the requirement, and c
 4. Classic extension points (classic BAdIs, BOPF determinations / enhancements, enhancement objects already in the case's package): do they exist and are they reached? They are not Clean Core level 1.
 5. An SAP incident / note when the released way exists but is not called.
 Verify every name before listing it: never list a BAdI, class or field that the tools did not return. EVERY object name the consultant context mentions (BAdIs, classes, fields, apps) must appear as its own option with exists = yes / no and the query that showed it (e.g. BAdI definitions: BADI_MAIN / SXS_ATTR / TADIR R3TR ENHS-SXSD; fields: DD03L including the UI structures of the screen, not only the database tables).
-Search widely before concluding "not found": BAdIs of the module by name pattern (e.g. %SAVE%, %DET%, %MODIFY%), BOPF enhancements of the business object (/BOBF/ configuration tables and enhancement objects in the case's package), and the fields of the screen's structures. An SAP incident keeps Clean Core level 1 when SAP fixes it in the standard. Do NOT list the case's own objects (its classes, implementations, fields, package) as options: they are the current solution, not alternatives. Spend the tool calls in this order: claims of the consultant context, standard fields of the screen, released BAdIs and whether they are called, BOPF enhancements, classic BAdIs.
+Search widely before concluding "not found": BAdIs of the module by name pattern (e.g. %SAVE%, %DET%, %MODIFY%), BOPF enhancements of the business object (/BOBF/ configuration tables and enhancement objects in the case's package), and the fields of the screen's structures. ${UI_LAYER_RULE} An SAP incident keeps Clean Core level 1 when SAP fixes it in the standard. Do NOT list the case's own objects (its classes, implementations, fields, package) as options: they are the current solution, not alternatives. Spend the tool calls in this order: claims of the consultant context, standard fields of the screen, released BAdIs and whether they are called, BOPF enhancements, classic BAdIs.
 Answer ONLY with JSON (texts in Spanish):
 {"summary":"two sentences","options":[{"name":"","kind":"standard"|"released_badi"|"key_user_logic"|"classic_badi"|"bopf"|"incident"|"other","exists":"yes"|"no"|"unknown","called":"yes"|"no"|"unknown"|"n/a","clean_core":"Nivel 1"|"Nivel 2"|"Nivel 3"|"No","fits":"yes"|"partial"|"no","evidence":"what the tools returned","notes":"limits, what it needs"}]}`;
       const text = await aiWithSap(prompt, { maxTokens: 8000 });

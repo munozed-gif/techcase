@@ -20,6 +20,7 @@ import { specAnalysisPolicy, modificationRegex, docSummaryModel, truncatedNote }
 import { detectDocLang } from "../lib/docLang.js";
 import { SignoffPanel } from "./SpecSignoff.jsx";
 import { SpecDecisionCard } from "./SpecDecisionCard.jsx";
+import { moduleHintsText, UI_LAYER_RULE, DEFAULT_MODULE_HINTS } from "../lib/moduleHints.js";
 import { loadSpecDecision, decisionContextBlock, decisionInvestigationPrompt, parseDecisionInvestigation, decisionHashPart, DECISION_INVESTIGATION_KEY } from "../lib/specDecision.js";
 import {
   AlertTriangle, Archive, ArrowDown, ArrowUp, Award, BarChart2, Check, CheckCircle2, ChevronDown, Clock, Code2,
@@ -1666,7 +1667,8 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
       if (!mcp?.length) throw new Error(L('No SAP connection (MCP) for this case: test the connection in the "SAP Connection" step of the spec and try again.', 'No hay conexión SAP (MCP) para este caso: prueba la conexión en el paso "Conexión SAP" de la spec y vuelve a intentar.'));
       const implPol = ssCtx.settings?.sap_impl_policy ?? {};
       const previousObjects = (ssCtx.settings?.sap_blueprint?.[caseData.id]?.objects ?? []).filter(o => o?.name && o.status !== 'skipped' && !o.mergedInto);
-      const prompt = decisionInvestigationPrompt(specDecision, caseData, { instructions, previousObjects, maxCalls: Math.max(10, Number(implPol.tech_test_max_tool_calls) || 40) });
+      const moduleHints = moduleHintsText(ssCtx.settings, [caseData.title, caseData.description, caseData.area_sap, specDecision.chosen.title, specDecision.chosen.description, ...previousObjects.map(o => `${o.name} ${o.description ?? ''}`)]);
+      const prompt = decisionInvestigationPrompt(specDecision, caseData, { instructions, previousObjects, moduleHints, maxCalls: Math.max(10, Number(implPol.tech_test_max_tool_calls) || 40) });
       const resp = await callClaude({ feature: 'spec_wizard', model: implPol.tech_test_model || genModel,
         system: 'You are an SAP technical consultant who investigates a live system with read-only tools to design the solution the customer chose. You never change anything. Answer only with JSON.',
         messages: [{ role: 'user', content: prompt }], max_tokens: 8000, mcp_servers: mcp });
@@ -1846,7 +1848,10 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
             </button>
           )}
         </div>
-        <SpecDecisionCard dec={specDecision} es={lang === 'es'} busy={decisionBusy} err={decisionErr} onInvestigate={investigateDecision} locked={analysisLocked} />
+        <SpecDecisionCard dec={specDecision} es={lang === 'es'} busy={decisionBusy} err={decisionErr} onInvestigate={investigateDecision} locked={analysisLocked}
+          caseTitle={caseData.title ?? ''}
+          hints={Array.isArray(ssCtx.settings?.sap_impl_policy?.tech_test_module_hints) ? ssCtx.settings.sap_impl_policy.tech_test_module_hints : DEFAULT_MODULE_HINTS}
+          onSaveHint={(auth.isAdmin || auth.profile?.role === 'manager') ? (next => ssCtx.setSettingEntry('sap_impl_policy', 'tech_test_module_hints', next)) : null} />
         <div className="space-y-1">
           {rows.map((r, idx) => (
             <div key={r.key} className={`rounded-lg border transition-colors ${bg(r.status)}`}>
@@ -7296,7 +7301,8 @@ Then CONFIRM the recommended BAdI (the one you would implement) before recommend
   B. Field reachable: expand the type of the parameter the method CHANGES (objectStructure / ddicElement on its table/structure type, following includes) and list whether the requirement's custom field (e.g. ZZ1_*) is a component. Also check in DD03L where the custom field really is (SELECT TABNAME, FIELDNAME, ROLLNAME FROM DD03L WHERE FIELDNAME LIKE 'ZZ1_%' AND ROLLNAME = '<data element>').
   C. System release: SELECT COMPONENT, RELEASE, EXTRELEASE FROM CVERS WHERE COMPONENT IN ('SAP_BASIS','S4CORE','SAP_ABA') — and state the S/4HANA version it means.
 Add after the BAdI table a short "${lang === 'es' ? 'Confirmación de la BAdI recomendada' : 'Recommended BAdI confirmation'}" list: A / B / C, each ✓ confirmed, ✗ refuted or ? not verifiable, with the evidence in one line.` : ''}
-Use ONLY read tools (search, structure, DDIC, source, table contents, SELECT queries). Never create, change, activate, delete, lock or release anything.${specDecision ? `
+Use ONLY read tools (search, structure, DDIC, source, table contents, SELECT queries). Never create, change, activate, delete, lock or release anything.
+${UI_LAYER_RULE}${moduleHintsText(ssCtx.settings, [caseData.title, caseData.description, caseData.area_sap])}${specDecision ? `
 THE CUSTOMER ALREADY CHOSE THE APPROACH after the technical tests: ${specDecision.chosen.title}. Verify the objects and the extension point of THAT approach${specDecision.investigation?.extension_point ? ` (investigated: ${specDecision.investigation.extension_point})` : ''}; do not recommend a different approach, and report the BAdIs only as context.` : ''}
 
 Then produce a section titled:

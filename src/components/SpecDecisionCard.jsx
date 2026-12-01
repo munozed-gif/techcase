@@ -2,17 +2,61 @@
 // read-only investigation of that alternative in SAP, which the compiled context, the analysis and the regenerated
 // spec use (src/lib/specDecision.js). The investigation can be run again with instructions.
 import { useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Gavel, Loader2, Search } from "lucide-react";
+import { AlertTriangle, BookmarkPlus, CheckCircle2, ChevronDown, ChevronRight, Gavel, Loader2, Search } from "lucide-react";
 
 const ACTION_TONE = {
   New: "bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300", Modify: "bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300",
   Reuse: "bg-green-50 text-green-700 dark:bg-green-900/30 dark:text-green-300", Remove: "bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300",
 };
 
-export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked }) {
+// Saving what the case confirmed as knowledge of the module (Settings → Hints per module), so the next cases find it.
+function SaveHintForm({ dec, es, hints, caseTitle, onSave, onClose }) {
+  const L = (en, sp) => (es ? sp : en);
+  const inv = dec.investigation;
+  const [target, setTarget] = useState(hints.length ? "0" : "new");
+  const [name, setName] = useState("");
+  const [match, setMatch] = useState("");
+  const [text, setText] = useState(`${inv.extension_point}${inv.called === "yes" ? " (confirmed at runtime" : " (found"} in case ${caseTitle}, ${String(inv.at).slice(0, 10)}). ${inv.summary}`);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const inp = "w-full border border-gray-200 dark:border-gray-600 rounded-lg px-2 py-1 text-[11px] bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100";
+  async function save() {
+    if (!text.trim() || (target === "new" && (!name.trim() || !match.trim()))) { setErr(L("Fill in the module, its match terms and the hint.", "Completa el módulo, sus términos y la pista.")); return; }
+    setBusy(true); setErr(null);
+    const next = target === "new" ? [...hints, { name: name.trim(), match: match.trim(), hint: text.trim() }]
+      : hints.map((h, i) => (String(i) === target ? { ...h, hint: `${String(h.hint ?? "").trim()} ${text.trim()}`.trim() } : h));
+    try { await onSave(next); onClose(true); } catch (e) { setErr(e?.message ?? String(e)); }
+    setBusy(false);
+  }
+  return (
+    <div className="rounded-lg border border-violet-200 dark:border-violet-900/50 bg-violet-50/40 dark:bg-violet-900/10 p-2 space-y-1.5">
+      <p className="font-semibold text-gray-800 dark:text-gray-100">{L("Save as module knowledge", "Guardar como pista del módulo")}</p>
+      <p className="text-gray-500">{L("Added to the hints per module (Settings → SAP MCP ADT Policy): the investigations of the next cases of that module will use it. Write it so it helps any case, not only this one.", "Se agrega a las pistas por módulo (Configuración → Política SAP MCP ADT): las investigaciones de los próximos casos de ese módulo la usarán. Escríbela para que sirva a cualquier caso, no solo a este.")}</p>
+      <select value={target} onChange={e => setTarget(e.target.value)} className={inp}>
+        {hints.map((h, i) => <option key={i} value={String(i)}>{L("Add to", "Agregar a")}: {h.name || `#${i + 1}`}</option>)}
+        <option value="new">{L("New module…", "Módulo nuevo…")}</option>
+      </select>
+      {target === "new" && (<>
+        <input value={name} onChange={e => setName(e.target.value)} placeholder={L("Module name (e.g. SAP EWM)", "Nombre del módulo (p. ej. SAP EWM)")} className={inp} />
+        <input value={match} onChange={e => setMatch(e.target.value)} placeholder={L("Match terms, comma-separated (e.g. /SCWM/, warehouse task)", "Términos, separados por coma (p. ej. /SCWM/, tarea de almacén)")} className={inp} />
+      </>)}
+      <textarea rows={4} value={text} onChange={e => setText(e.target.value)} className={inp} />
+      <div className="flex gap-2">
+        <button type="button" disabled={busy} onClick={save} className="px-2.5 py-1 rounded-lg bg-violet-600 text-white font-semibold disabled:opacity-50 flex items-center gap-1">
+          {busy && <Loader2 size={11} className="animate-spin" />}{L("Save hint", "Guardar pista")}</button>
+        <button type="button" onClick={() => onClose(false)} className="px-2 py-1 text-gray-500">{L("Cancel", "Cancelar")}</button>
+      </div>
+      {err && <p className="text-red-600">{err}</p>}
+    </div>
+  );
+}
+
+export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hints = [], caseTitle = "", onSaveHint }) {
   const L = (en, sp) => (es ? sp : en);
   const [instructions, setInstructions] = useState("");
   const [open, setOpen] = useState(true);
+  const [hintForm, setHintForm] = useState(false);
+  const [hintSaved, setHintSaved] = useState(false);
   if (!dec) return null;
   const inv = dec.investigation;
   const actionLabel = a => ({ New: L("New", "Nuevo"), Modify: L("Modify", "Modificar"), Reuse: L("Reuse", "Reutilizar"), Remove: L("Remove", "Eliminar") })[a] ?? a;
@@ -56,6 +100,12 @@ export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked }) 
               {inv.risks?.length > 0 && <div><p className="font-semibold flex items-center gap-1"><AlertTriangle size={11} className="text-amber-500" />{L("Open points", "Puntos abiertos")}</p>
                 <ul className="list-disc pl-4">{inv.risks.map((r, i) => <li key={i}>{r}</li>)}</ul></div>}
               {inv.instructions && <p className="text-gray-400">{L("Instructions used", "Indicaciones usadas")}: {inv.instructions}</p>}
+              {onSaveHint && !hintForm && (
+                <button type="button" onClick={() => { setHintForm(true); setHintSaved(false); }} className="text-violet-700 dark:text-violet-300 font-semibold flex items-center gap-1">
+                  <BookmarkPlus size={12} />{L("Save as module knowledge", "Guardar como pista del módulo")}</button>
+              )}
+              {hintSaved && <p className="text-green-600">{L("Saved in the hints per module.", "Guardada en las pistas por módulo.")}</p>}
+              {hintForm && <SaveHintForm dec={dec} es={es} hints={hints} caseTitle={caseTitle} onSave={onSaveHint} onClose={ok => { setHintForm(false); setHintSaved(!!ok); }} />}
             </div>
           )}
 
