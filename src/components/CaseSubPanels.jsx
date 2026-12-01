@@ -1003,18 +1003,24 @@ function SpecHoursPanel({ content, opts, overrides, onApply, readOnly, L }) {
       </button>
       {open && (
         <div className="px-3 pb-3 space-y-2">
-          <p className="text-[11px] text-gray-500">{L('Hours come from the standard hours catalog (Settings → Spec quality) by object type and complexity. Change the complexity or set the hours of an object; the tables of Specs A, C and D are recalculated.', 'Las horas salen del catálogo de horas estándar (Configuración → Calidad de specs) por tipo y complejidad del objeto. Cambie la complejidad o fije las horas de un objeto; se recalculan las tablas de las Specs A, C y D.')}</p>
+          <p className="text-[11px] text-gray-500">{L('Hours come from the standard hours catalog (Settings → Spec quality) by object type and complexity, at a percentage for existing objects (modify, reuse, remove). Change the action, the complexity or the hours of an object; the tables of Specs A, C and D are recalculated.', 'Las horas salen del catálogo de horas estándar (Configuración → Calidad de specs) por tipo y complejidad del objeto, con un porcentaje para los objetos existentes (modificar, reutilizar, eliminar). Cambie la acción, la complejidad o las horas de un objeto; se recalculan las tablas de las Specs A, C y D.')}</p>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead><tr className="text-gray-500 border-b border-gray-100 dark:border-gray-700">
                 <th className="text-left py-1 pr-2">{L('Object', 'Objeto')}</th><th className="text-left py-1 pr-2">{L('Type', 'Tipo')}</th>
-                <th className="text-left py-1 pr-2">{L('Complexity', 'Complejidad')}</th><th className="text-right py-1 pr-2">{L('Standard h', 'Horas est.')}</th><th className="text-right py-1">Arena h</th>
+                <th className="text-left py-1 pr-2">{L('Action', 'Acción')}</th><th className="text-left py-1 pr-2">{L('Complexity', 'Complejidad')}</th><th className="text-right py-1 pr-2">{L('Standard h', 'Horas est.')}</th><th className="text-right py-1">Arena h</th>
               </tr></thead>
               <tbody>
                 {est.rows.map(r => (
                   <tr key={r.name} className="border-b border-gray-50 dark:border-gray-800">
                     <td className="py-1 pr-2 font-mono text-[11px] text-gray-800 dark:text-gray-200">{r.name}</td>
                     <td className="py-1 pr-2 text-gray-500">{(KIND_LABEL[r.kind] ?? [r.kind, r.kind])[L('en', 'es') === 'es' ? 1 : 0]}</td>
+                    <td className="py-1 pr-2">
+                      <select disabled={readOnly} value={r.action ?? 'new'} onChange={e => set(r.name, { action: e.target.value })}
+                        className="px-1.5 py-0.5 border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-900">
+                        {[['new', L('New', 'Nuevo')], ['modify', L('Modify', 'Modificar')], ['reuse', L('Reuse', 'Reutilizar')], ['remove', L('Remove', 'Eliminar')]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                      </select>
+                    </td>
                     <td className="py-1 pr-2">
                       <select disabled={readOnly} value={r.complexity} onChange={e => set(r.name, { complexity: e.target.value })}
                         className="px-1.5 py-0.5 border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-900">
