@@ -11884,6 +11884,12 @@ function SapMcpPolicyPanel({ auth }) {
       { key: 'prev_version_max_chars', kind: 'number', min: 1000, label: 'Previous version max characters', desc: 'Longer sources are kept cut at this length (the blueprint is stored in the platform settings).' },
       { key: 'review_before_write', kind: 'select', label: 'Review before writing to SAP', desc: 'The run generates the code, stops on that object and shows the changes against the version in SAP (line by line). Nothing is written until you press "Write to SAP"; you can also discard it or regenerate it with notes. Objects that already exist = only objects already in SAP (e.g. a previous consultant\'s class); new objects are written directly.',
         opts: [['existing', 'Objects that already exist in SAP'], ['all', 'Every object'], ['off', 'Never (write right after generating)']] },
+      { key: 'existing_object_chars', kind: 'number', min: 1000, label: 'Existing object max characters', desc: 'Largest current source sent for revision. A larger object is not rewritten (the model would only see part of it): it stops with an error so it is changed by hand.' },
+      { key: 'ddic_definition_max_tokens', kind: 'number', min: 256, label: 'DDIC definition max tokens', desc: 'Maximum output tokens of a domain / data element definition.' },
+      { key: 'activity_code_max_tokens',   kind: 'number', min: 256, label: 'Activity code max tokens', desc: 'Maximum output tokens of "Generate" on an implementation activity.' },
+      { key: 'existing_source_chars',      kind: 'number', min: 0,   label: 'Existing source characters', desc: 'Characters of the existing SAP source sent when an activity modifies an object.' },
+    ]},
+    { title: 'Checks before writing (generated code)', fields: [
       { key: 'coverage_check', kind: 'select', label: 'Coverage check before writing', desc: 'The AI compares the generated code with the object description, the review notes and the in-scope requirements of the case (REQ-xx) and lists each point as covered, partial or missing. Automatic = right after generating; Manual = with the "Check coverage" button of the review card.',
         opts: [['auto', 'Automatic after generating'], ['manual', 'Manual (button)'], ['off', 'Off']] },
       { key: 'coverage_gate', kind: 'select', label: 'Writing without full coverage', desc: 'What "Write to SAP" does when the code has no coverage check, or the check found gaps. Confirm = asks before writing; Block = not allowed until the check passes (regenerate with notes); Off = writes directly.',
@@ -11900,10 +11906,6 @@ function SapMcpPolicyPanel({ auth }) {
         opts: [['block', 'Block'], ['warn', 'Warn'], ['off', 'Off']] },
       { key: 'ref_check_max_tokens', kind: 'number', min: 1000, label: 'Reference check max tokens', desc: 'Maximum output tokens of one check of references in SAP.' },
       { key: 'coverage_max_tokens', kind: 'number', min: 1000, label: 'Coverage check max tokens', desc: 'Maximum output tokens of one coverage check.' },
-      { key: 'existing_object_chars', kind: 'number', min: 1000, label: 'Existing object max characters', desc: 'Largest current source sent for revision. A larger object is not rewritten (the model would only see part of it): it stops with an error so it is changed by hand.' },
-      { key: 'ddic_definition_max_tokens', kind: 'number', min: 256, label: 'DDIC definition max tokens', desc: 'Maximum output tokens of a domain / data element definition.' },
-      { key: 'activity_code_max_tokens',   kind: 'number', min: 256, label: 'Activity code max tokens', desc: 'Maximum output tokens of "Generate" on an implementation activity.' },
-      { key: 'existing_source_chars',      kind: 'number', min: 0,   label: 'Existing source characters', desc: 'Characters of the existing SAP source sent when an activity modifies an object.' },
     ]},
     { title: 'Writing to SAP', fields: [
       { key: 'write_timeout_s',          kind: 'number', min: 1, label: 'Write timeout (s)', desc: 'Timeout of one write or release request through the ADT bridge.' },
