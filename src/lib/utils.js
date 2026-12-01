@@ -189,7 +189,7 @@ function _whenUsable(maxWaitMs = 10 * 60 * 1000) {
 }
 const _isNetworkError = e => e instanceof TypeError || /load failed|failed to fetch|networkerror|network connection was lost/i.test(e?.message ?? '');
 
-async function callClaude({ system, messages, max_tokens = 2048, model = 'claude-haiku-4-5', mcp_servers, feature, caseId, projectId, outputLang }) {
+async function callClaude({ system, messages, max_tokens = 2048, model = 'claude-haiku-4-5', mcp_servers, feature, caseId, projectId, outputLang, onStop }) {
   const langNote = aiLanguageNote(outputLang);
   if (langNote) system = (system ?? '') + langNote;
   // Attach current user id so the server can track usage / apply the right key
@@ -245,6 +245,8 @@ async function callClaude({ system, messages, max_tokens = 2048, model = 'claude
     const e = await readJson(); throw new Error(e.error?.message || `Claude API error (${res.status})`);
   }
   const data = await readJson();
+  // Callers that must know whether the answer was cut (e.g. generated source code) get the stop reason.
+  try { onStop?.(data?.stop_reason ?? null, data?.usage ?? null); } catch (_) {}
   // The answer can hold thinking, text and tool blocks. With live SAP tools (MCP) it reads
   // "intro text → tool calls → tool results → final text": the answer is the text written after
   // the last tool step, not the first text block (that was only the intro).

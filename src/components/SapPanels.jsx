@@ -7942,8 +7942,17 @@ Output ONLY the ABAP source code, no explanations.`;
         };
         notePrompt(obj, { kind: ddicPrompt ? 'ddl' : 'abap', model: implModel, system: callArgs.system, prompt });
         let resp;
+        let _stop = null;
+        callArgs.onStop = r => { _stop = r; };
         try {
           resp = await callClaude(callArgs);
+          // Cut by max_tokens: the source is incomplete and would not compile. Try once more with twice the tokens.
+          if (_stop === 'max_tokens') {
+            const _more = Math.min(64000, Math.max(32000, callArgs.max_tokens * 2));   // the server gives every call at least 16000 (thinking counts)
+            addLog(L(`${obj.name}: the code was cut at ${callArgs.max_tokens} tokens — generating again with ${_more}.`, `${obj.name}: el código se cortó en ${callArgs.max_tokens} tokens — se genera de nuevo con ${_more}.`), 'warn');
+            callArgs.max_tokens = _more; _stop = null;
+            resp = await callClaude(callArgs);
+          }
         } catch (mcpErr) {
           // For non-ADT mode: retry with fresh URL on MCP errors
           const isMcpError = !isAdtMode && /mcp|communicat|connection|tunnel/i.test(mcpErr.message ?? '');
@@ -7958,6 +7967,15 @@ Output ONLY the ABAP source code, no explanations.`;
           }
         }
         code = stripCodeFences(typeof resp === 'string' ? resp : (resp.content?.[0]?.text ?? ''));
+        // Incomplete source (still cut, or a class / program without its end): never shown for review or written.
+        const _cut = _stop === 'max_tokens' || /^```/.test(code)
+          || (!ddicPrompt && /^\s*CLASS\s+\S+\s+DEFINITION/im.test(code) && !/ENDCLASS\s*\.\s*$/i.test(code.replace(/("[^\n]*|^\*[^\n]*)$/gm, '').trim()));
+        if (_cut) {
+          updateObj(obj.id, { status: 'error', generatedCode: code, error: L(`The generated code is incomplete (cut at ${callArgs.max_tokens} tokens) — not shown for writing. Raise "Code max tokens" (Settings → SAP MCP ADT Policy → Implementation) and generate again.`, `El código generado está incompleto (cortado en ${callArgs.max_tokens} tokens) — no se presenta para escribir. Sube "Code max tokens" (Configuración → SAP MCP ADT Policy → Implementación) y genera de nuevo.`) });
+          addLog(L(`${obj.name}: ✗ the generated code is incomplete (cut) — not written.`, `${obj.name}: ✗ el código generado está incompleto (cortado) — no se escribe.`), 'error');
+          if (stopOnError) { addLog('Stopped on error.', 'error'); break; }
+          continue;
+        }
         updateObj(obj.id, { status: 'generated', generatedCode: code });
         addLog(`${obj.name}: code generated.`, 'generated');
         // Review before writing (Settings → SAP MCP ADT Policy → Implementation): stop here and show
