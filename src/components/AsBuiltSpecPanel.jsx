@@ -72,7 +72,7 @@ export default function AsBuiltSpecPanel({ caseData, auth, spec, refetch, addDoc
     // 3) Tests: test activities and their outcome / adjustments.
     const { data: acts } = await supabase.from('case_activities')
       .select('title, phase, status, progress_pct, test_outcome, adjustment_notes, description')
-      .eq('case_id', caseData.id).order('sort_order');
+      .eq('case_id', caseData.id).or('status.is.null,status.neq.superseded').order('sort_order');
     const tests = (acts ?? [])
       .filter(a => /test|adjust/i.test(a.phase ?? '') || a.test_outcome || a.adjustment_notes)
       .map(a => `- [${a.phase ?? '—'}] ${a.title} · ${a.status ?? ''} ${a.progress_pct ?? 0}%` +

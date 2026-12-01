@@ -70,7 +70,7 @@ export function ProjectProposalsTab({ project, auth }) {
       if (e1) throw e1;
       const ids = (cs ?? []).map(c => c.id);
       const [{ data: a }, { data: sp }, { data: d }, { data: asg }, cust, part] = await Promise.all([
-        ids.length ? supabase.from("case_activities").select("case_id, title, phase, est_hours, est_hours_manual, start_date_plan, end_date_plan, sort_order").in("case_id", ids).order("sort_order") : { data: [] },
+        ids.length ? supabase.from("case_activities").select("case_id, title, phase, est_hours, est_hours_manual, start_date_plan, end_date_plan, sort_order").in("case_id", ids).or("status.is.null,status.neq.superseded").order("sort_order") : { data: [] },
         ids.length ? supabase.from("case_specifications").select("case_id, status, mode, content, notes").in("case_id", ids) : { data: [] },
         ids.length ? supabase.from("case_documents").select("id, case_id, file_name, file_url, file_type, notes, created_at").in("case_id", ids).order("created_at", { ascending: false }) : { data: [] },
         ids.length ? supabase.from("case_assignments").select("case_id, is_active").in("case_id", ids) : { data: [] },

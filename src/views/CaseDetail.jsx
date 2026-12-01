@@ -9,6 +9,7 @@ import { Ico } from "../components/Ico.jsx";
 import { BRAND_MARK_HTML } from "../lib/brand.js";
 import { CaseSlaPanel } from "../components/SlaPanels.jsx";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { ClosePlanModal, PlanVersionsCard, specVersionOf, previousPlanActivities } from "../components/PlanVersions.jsx";
 import {
   Activity, AlertTriangle, Archive, BadgeCheck, BarChart2, Briefcase,
   Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
@@ -233,10 +234,14 @@ function CaseDetail({ caseData: caseDataProp, auth, onStatusChange, onDelete, on
   const { comments, addComment } = useCaseComments(caseData.id);
   const { subCases, createSubCase, refetch: refetchSubCases } = useSubCases(caseData.id);
   const { documents, addDocument, deleteDocument, refetch: refetchDocuments } = useCaseDocuments(caseData.id);
-  const { entries: timeEntries, addTimeEntry, approveEntry } = useTimeEntries(caseData.id);
+  const { entries: timeEntries, addTimeEntry, approveEntry, refetch: refetchTimeEntries } = useTimeEntries(caseData.id);
   const { invoices } = useInvoices(caseData.id);
   const [actRefreshKey, setActRefreshKey] = useState(0);
-  const { activities, addActivity, updateActivity, deleteActivity, refetch: refetchActivities } = useCaseActivities(caseData.id, actRefreshKey);
+  const { activities: allActivities, addActivity, updateActivity, deleteActivity, refetch: refetchActivities } = useCaseActivities(caseData.id, actRefreshKey);
+  // Activities of a superseded plan version (src/components/PlanVersions.jsx) keep their hours but are out of the
+  // current plan: progress, planned hours, gates and the activity list use the current ones only.
+  const activities = useMemo(() => (allActivities ?? []).filter(a => a.status !== 'superseded'), [allActivities]);
+  const [closePlan, setClosePlan] = useState(null);   // activities of the previous plan to close before confirming a new one
 
   // AI calls made from this case are recorded against it (Costs tab).
   useEffect(() => {
@@ -2211,8 +2216,13 @@ Keep each section concise.${buildSectionConstraint('dev_plan', genProfile)}${bui
     }
   }
 
-  async function confirmDevPlan() {
+  async function confirmDevPlan(opts = {}) {
     if (!devPlanPreview) return;
+    // A plan from a newer spec version: the open activities of the previous version are closed first (real hours,
+    // billable decision per entry, 'superseded'), so the new plan does not add up with the old one.
+    const planVersion = specVersionOf(caseSpec);
+    const previousPlan = previousPlanActivities(activities, planVersion);
+    if (previousPlan.length && !opts.skipClose) { setClosePlan(previousPlan); return; }
     setConfirmingDevPlan(true);
     try {
       const { items, markdown } = devPlanPreview;
@@ -2233,7 +2243,7 @@ Keep each section concise.${buildSectionConstraint('dev_plan', genProfile)}${bui
       if (refetchDocuments) await refetchDocuments();
 
       // Insert activities
-      const maxNo = activities.reduce((m, a) => Math.max(m, a.task_no ?? 0), 0);
+      const maxNo = (allActivities ?? []).reduce((m, a) => Math.max(m, a.task_no ?? 0), 0);   // numbers continue after superseded activities too
       const insertedIds = [];
       for (let i = 0; i < actItems.length; i++) {
         const a = actItems[i];
@@ -2249,6 +2259,7 @@ Keep each section concise.${buildSectionConstraint('dev_plan', genProfile)}${bui
           impl_mode: a.impl_mode ?? null,
           seniority: a.seniority ?? null,
           activity_type: 'task',
+          plan_version: planVersion,
           status: 'pending',
           progress_pct: 0,
           phase: a.phase,
@@ -2284,6 +2295,7 @@ Keep each section concise.${buildSectionConstraint('dev_plan', genProfile)}${bui
           description: desc,
           activity_type: 'sub_case',
           linked_case_id: newSubCase.id,
+          plan_version: planVersion,
           est_hours: a.est_hours,
           est_hours_manual: a.est_hours_manual ?? null,
           impl_mode: a.impl_mode ?? null,
@@ -4686,6 +4698,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
 
         return (
           <div className="space-y-5">
+            <PlanVersionsCard allActivities={allActivities} timeEntries={timeEntries} es={lang === 'es'} />
             {/* Progress summary */}
             <div className="bg-gray-50 rounded-xl p-4 space-y-3">
               {/* Overall */}
@@ -4806,6 +4819,11 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
             )}
 
             {/* Dev plan preview — shown after generation, before confirm */}
+            {closePlan && (
+              <ClosePlanModal previous={closePlan} timeEntries={timeEntries} auth={auth} caseId={caseData.id} newVersion={specVersionOf(caseSpec)} es={lang === 'es'}
+                onCancel={() => setClosePlan(null)}
+                onDone={async () => { setClosePlan(null); await refetchActivities?.(); await refetchTimeEntries?.(); await confirmDevPlan({ skipClose: true }); }} />
+            )}
             {devPlanPreview && (
               <div className="border border-blue-200 rounded-xl overflow-hidden">
                 <div className="bg-blue-600 px-4 py-3 flex items-center justify-between">
@@ -4893,7 +4911,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                       className="px-3 py-1.5 text-xs font-semibold text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-100 transition-colors">
                       Discard
                     </button>
-                    <button onClick={confirmDevPlan} disabled={confirmingDevPlan || !devPlanPreview.items.some(a => a._selected)}
+                    <button onClick={() => confirmDevPlan()} disabled={confirmingDevPlan || !devPlanPreview.items.some(a => a._selected)}
                       className="px-4 py-1.5 text-xs font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1.5 transition-colors">
                       {confirmingDevPlan ? <><Spinner size={10} /> Creating…</> : <><Check size={12} /> Confirm & Create</>}
                     </button>
