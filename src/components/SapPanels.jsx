@@ -9262,13 +9262,10 @@ Answer ONLY with JSON:
     catch (e) { setErr(e?.message ?? String(e)); }
     setBusy(null);
   }
-  async function send() {
-    if (needsManual) { setErr(L('The case has no customer: enter the name and e-mail of the person.', 'El caso no tiene cliente: indique el nombre y correo de la persona.')); return; }
-    setBusy('send'); setErr(null); setMsg(null);
-    try {
-      const d = await saveDraft();
-      const alts = draft.content.alternatives ?? [];
-      const title = L(`Technical tests report — ${caseData.title ?? ''}`, `Informe de pruebas técnicas — ${caseData.title ?? ''}`);
+  // E-mail of the report ({{name}} and {{report_url}} are filled per recipient by the server).
+  function reportEmail() {
+    const alts = draft.content.alternatives ?? [];
+    const title = L(`Technical tests report — ${caseData.title ?? ''}`, `Informe de pruebas técnicas — ${caseData.title ?? ''}`);
       const html = buildEmailHtml({
         title, preheader: draft.content.headline || '',
         bodyHtml: `<p>${L('Hello', 'Hola')} {{name}},</p><p>${String(draft.content.headline || '').replace(/</g, '&lt;')}</p>`
@@ -9277,6 +9274,28 @@ Answer ONLY with JSON:
         platformName: settings['platform_name'] || 'Arena Solutions Platform',
         bottomNote: L(`You receive this e-mail as a participant of the case "${caseData.title ?? ''}".`, `Recibe este correo como participante del caso "${caseData.title ?? ''}".`),
       });
+    return { title, html };
+  }
+  // Test e-mail to the signed-in user only: the report stays a draft and the case status does not change.
+  async function sendTest() {
+    setBusy('test'); setErr(null); setMsg(null);
+    try {
+      const d = await saveDraft();
+      const { title, html } = reportEmail();
+      const { data, error } = await supabase.rpc('tech_report_send_test', { p_id: d.id, p_subject: title, p_html: html, p_app_url: window.location.origin });
+      if (error) throw error;
+      setMsg(L(`Test e-mail queued to ${data.email}. It usually arrives within a minute.`, `Correo de prueba en cola para ${data.email}. Suele llegar en un minuto.`));
+      loadReports();
+    } catch (e) { setErr(e?.message ?? String(e)); }
+    setBusy(null);
+  }
+  async function send() {
+    if (needsManual) { setErr(L('The case has no customer: enter the name and e-mail of the person.', 'El caso no tiene cliente: indique el nombre y correo de la persona.')); return; }
+    setBusy('send'); setErr(null); setMsg(null);
+    try {
+      const d = await saveDraft();
+      const alts = draft.content.alternatives ?? [];
+      const { title, html } = reportEmail();
       const standby = pol.tech_report_standby !== 'off' && alts.length > 0;
       const comment = standby ? L('Technical tests report sent to the customer. Waiting for the customer\'s decision on the alternatives to activate or continue the case.', 'Informe de pruebas técnicas enviado al cliente. En espera de la decisión del cliente sobre las alternativas para activar o continuar el caso.')
         : L('Technical tests report sent to the customer.', 'Informe de pruebas técnicas enviado al cliente.');
@@ -9419,6 +9438,8 @@ Answer ONLY with JSON:
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={!!busy} onClick={preview} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-300 dark:border-white/15 text-gray-700 dark:text-white/70 disabled:opacity-40">
               {busy === 'save' ? <Loader2 size={12} className="animate-spin inline" /> : <Eye size={12} className="inline mr-1" />}{L('Preview (link)', 'Vista previa (enlace)')}</button>
+            <button type="button" disabled={!!busy} onClick={sendTest} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-300 dark:border-white/15 text-gray-700 dark:text-white/70 disabled:opacity-40 flex items-center gap-1">
+              {busy === 'test' ? <Loader2 size={12} className="animate-spin" /> : <Mail size={12} />}{L('Send a test to me', 'Enviar prueba a mí')}</button>
             <button type="button" disabled={!!busy || needsManual || !recipients.length} onClick={send} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40 flex items-center gap-1">
               {busy === 'send' ? <Loader2 size={12} className="animate-spin" /> : <Mail size={12} />}{L('Send to the customer', 'Enviar al cliente')}</button>
             <span className="text-[11px] text-gray-500 self-center">{(draft.content.alternatives ?? []).length && pol.tech_report_standby !== 'off' ? L('With alternatives the case goes on standby until the decision.', 'Con alternativas, el caso queda en espera (standby) hasta la decisión.') : ''}</span>
@@ -9442,6 +9463,7 @@ Answer ONLY with JSON:
                 {r.recipients?.length > 0 && <span className="text-gray-400">· {r.recipients.length} {L('recipient(s)', 'destinatario(s)')}</span>}
                 <a href={`/tech-report/${r.token}`} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">{L('Open', 'Abrir')}</a>
                 <button type="button" onClick={() => navigator.clipboard?.writeText(`${window.location.origin}/tech-report/${r.token}`)} className="text-blue-600 hover:underline">{L('Copy link', 'Copiar enlace')}</button>
+                {r.status === 'draft' && <button type="button" onClick={() => { setDraft({ id: r.id, token: r.token, content: r.content ?? {} }); setOpen(true); }} className="text-blue-600 hover:underline">{L('Edit', 'Editar')}</button>}
                 {['draft', 'sent'].includes(r.status) && <button type="button" onClick={() => revoke(r)} className="text-gray-400 hover:text-red-600">{L('Revoke', 'Revocar')}</button>}
               </div>
             );
