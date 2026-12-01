@@ -8072,8 +8072,10 @@ Output ONLY the ABAP source code, no explanations.`;
   }
 
   function confirmAndRun(subset) {
-    if (autoImplEnabled && sapConfig?.host) {
-      setWriteConfirm({ objects: subset.filter(o => o.aiCapable), onConfirm: () => handleRun(subset) });
+    // Only objects the run writes need the confirmation; a run of manual objects only verifies them in SAP (read-only).
+    const writable = subset.filter(o => o.status !== 'skipped' && (o.aiCapable ?? BP_TYPES[o.type]?.ai ?? true));
+    if (autoImplEnabled && sapConfig?.host && writable.length) {
+      setWriteConfirm({ objects: writable, onConfirm: () => handleRun(subset) });
       return;
     }
     handleRun(subset);
