@@ -6479,7 +6479,7 @@ Answer ONLY with this JSON (texts in the language of the description):
 {"verdict":"ok"|"gaps","summary":"one or two sentences","items":[{"ref":"REQ-xx or D1, D2… for description points or N1… for notes","point":"what is required","status":"covered"|"partial"|"missing"|"other_object"|"pending_decision","evidence":"where / what is missing"}],"risks":["…"]}
 verdict = ok only when no item is partial or missing.${_justify ? `
 ALSO compare the generated code with the CURRENT VERSION IN SAP and add to the JSON:
-"changes":[{"where":"method / section","what":"what changed","why":"D1 / N1 / REQ-xx it implements, or \\"none\\"","basis":"spec"|"note"|"none"}] — one entry per changed block; basis "none" when no point of the description or notes asks for it.
+"changes":[{"where":"method / section","what":"what changed","why":"D1 / N1 / REQ-xx it implements, or \\"none\\"","basis":"spec"|"note"|"none"}] — one entry per block that really changed (never list a block without changes); basis "none" when no point of the description or notes asks for it.
 "deviations":["logic changed without being asked: e.g. a SELECT that now reads another view or other fields, a condition or derivation order that changed, a verified fact contradicted"],
 "leftovers":["what the change left behind or forgot: interfaces no longer used (e.g. IF_BADI_INTERFACE when the object is no longer a BAdI implementation), a header / description that no longer matches, dead methods or variables, a method another object calls that is not PUBLIC"]
 Header comments, the change marks of the modification rules and formatting are not deviations.` : ''}`;
@@ -6500,7 +6500,7 @@ Header comments, the change marks of the modification rules and formatting are n
         status: ST.includes(x.status) ? x.status : 'partial', evidence: String(x.evidence ?? '').slice(0, 400) }));
       const gaps = items.filter(x => x.status === 'partial' || x.status === 'missing').length;
       const strs = (v, n, len) => (Array.isArray(v) ? v : []).slice(0, n).map(r => String(r).slice(0, len)).filter(Boolean);
-      const changes = _justify ? (Array.isArray(out.changes) ? out.changes : []).slice(0, 30).map(x => ({
+      const changes = _justify ? (Array.isArray(out.changes) ? out.changes : []).filter(x => !/^(sin cambios|no changes?|unchanged)\b/i.test(String(x.what ?? '').trim())).slice(0, 30).map(x => ({
         where: String(x.where ?? '').slice(0, 120), what: String(x.what ?? '').slice(0, 300), why: String(x.why ?? '').slice(0, 200),
         basis: ['spec', 'note', 'none'].includes(x.basis) ? x.basis : 'none' })) : [];
       const deviations = _justify ? strs(out.deviations, 12, 400) : [];
