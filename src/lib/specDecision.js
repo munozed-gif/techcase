@@ -64,6 +64,10 @@ Find and VERIFY, with the query that showed each fact:
 2. The objects to build or change (name proposals in the customer namespace, following the names of the previous solution), and for the previous objects whether they are reused, modified or removed.
 3. The input data available at that point and how the result is derived (tables / CDS / fields).
 4. The Clean Core level of the approach and what must still be confirmed (open points, manual checks).
+Rules:
+- The customer already chose this alternative${/^no/i.test(String(dec.chosen.clean_core ?? "")) ? " knowing it is NOT Clean Core (an approved exception)" : ""}. Do not conclude that it cannot be built only because no RELEASED extension point exists: when the alternative is an exception (Post-Exit, implicit enhancement, modification of a standard method's result), find the exact standard class and method where it goes (the method that fills the data the requirement needs), check that the method can take an implicit enhancement (not a kernel / SAP-internal module) and report it as the extension point with clean_core "No". Say it cannot be built only when no such point exists at all.
+- Keep the objects the chosen alternative still needs (e.g. custom fields that are the columns shown on screen are Reuse, even when their value is no longer stored). Mark Remove only what the chosen alternative really does not use.
+- Leave out what the specification puts out of scope.
 Never invent a name: list only what the tools returned; if something could not be read, say which query failed.
 
 Answer ONLY with JSON:
