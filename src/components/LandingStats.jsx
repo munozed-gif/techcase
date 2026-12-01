@@ -1,7 +1,7 @@
 // Settings → Visits: landing page statistics from landing_visits (filled by /api/track).
 // Admins only (landing_stats RPC + table RLS). IPs are stored anonymized.
 import { useEffect, useState } from "react";
-import { BarChart3, Users, Eye, MousePointerClick, UserPlus, Download, RefreshCw, Globe, MapPin, Link2, Megaphone, Monitor, Languages, Film, Copy, Check, ExternalLink } from "lucide-react";
+import { BarChart3, Users, Eye, MousePointerClick, UserPlus, Download, RefreshCw, Globe, MapPin, Link2, Megaphone, Monitor, Languages, Film, Copy, Check, ExternalLink, Mail } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { useT } from "../i18n/index.jsx";
 
@@ -214,6 +214,12 @@ export function LandingStats() {
         <Breakdown Icon={MapPin} title={L('Cities', 'Ciudades')} rows={data?.by_city} empty="—" />
         <Breakdown Icon={Link2} title={L('Where they came from', 'De dónde llegaron')} rows={data?.by_source} empty="—" />
         <Breakdown Icon={Megaphone} title={L('Campaigns (utm_campaign)', 'Campañas (utm_campaign)')} rows={data?.by_campaign} empty={L('Add ?utm_source=…&utm_campaign=… to the links you share.', 'Agrega ?utm_source=…&utm_campaign=… a los enlaces que compartes.')} />
+        <Breakdown Icon={Mail} title={L('Links sent by e-mail', 'Enlaces enviados por correo')} rows={data?.by_link} valueKey="pageviews"
+          label={r => ({ review: L('Specification review', 'Revisión de especificación'), approve: L('Approval', 'Aprobación'),
+            questions: L('Questions to the customer', 'Preguntas al cliente'), proposal: L('Proposals', 'Propuestas'),
+            tech_report: L('Technical tests reports', 'Informes de pruebas técnicas'), invite: L('Invitations (personal link)', 'Invitaciones (enlace personal)'),
+            invite_landing: L('Invitations → landing / video', 'Invitaciones → landing / video') })[r.key] ?? r.key}
+          empty={L('No visits to the links sent yet.', 'Todavía no hay visitas a los enlaces enviados.')} />
         <Breakdown Icon={MousePointerClick} title={L('Buttons clicked', 'Botones con clic')} rows={data?.by_cta} valueKey="clicks" empty="—" />
         <Breakdown Icon={Monitor} title={L('Devices', 'Dispositivos')} rows={data?.by_device} label={r => ({ desktop: L('Computer', 'Computadora'), mobile: L('Phone', 'Teléfono'), tablet: 'Tablet' })[r.key] ?? r.key} empty="—" />
         <Breakdown Icon={Monitor} title={L('Browser · system', 'Navegador · sistema')} rows={data?.by_browser} empty="—" />

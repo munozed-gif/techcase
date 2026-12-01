@@ -52,3 +52,11 @@ export function ctaClick(action) {
     action?.(e);
   };
 }
+
+// Visit to the page of a link sent by e-mail (specification review, approval, questions, proposal, technical tests
+// report, personal invitation): recorded as a page view with meta.link and shown apart in Settings → Visits.
+// Not recorded for members signed in on this browser (a consultant opening the link to check it).
+export function trackLinkVisit(link) {
+  try { if (Object.keys(localStorage).some(k => /^sb-.+-auth-token$/.test(k))) return; } catch { /* storage off: record it */ }
+  trackLanding('pageview', { link });
+}

@@ -139,6 +139,7 @@ import { EmptyState, Modal, Input, Textarea, Select } from "./src/components/ui.
 // ============================================================
 import { AuthScreen } from "./src/views/AuthScreen.jsx";
 import { LandingView, NovaLandingMark } from "./src/views/LandingView.jsx";
+import { trackLinkVisit } from "./src/lib/landingTrack.js";
 import ProjectShareView from "./src/views/ProjectShareView.jsx";
 import ApprovalView from "./src/views/ApprovalView.jsx";
 import CustomerSpecReviewView from "./src/views/CustomerSpecReviewView.jsx";
@@ -735,6 +736,12 @@ const _techReportMatch = typeof window !== 'undefined' && window.location.pathna
 // /landing and /video — always the public landing (also for visitors who signed in before on this browser, who get
 // the login at /); /video scrolls to the promotional video and plays it. Linked from the invitation e-mails.
 const _landingMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/(landing|video)\/?$/);
+// Visits to the pages of the links sent by e-mail (Settings → Visits → "Links sent").
+{
+  const _linkKind = _reviewMatch ? 'review' : _approveMatch ? 'approve' : _questionsMatch ? 'questions' : _proposalMatch ? 'proposal'
+    : _techReportMatch ? 'tech_report' : _prospectInviteMatch ? 'invite' : null;
+  if (_linkKind) trackLinkVisit(_linkKind);
+}
 
 // Renders children only when the role permission matrix allows `cap` (inside the settings provider).
 function PermGate({ auth, cap, fallback = null, children }) {

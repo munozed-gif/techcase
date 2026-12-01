@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, FileUp, Loader2, RefreshCw, Send, Settings2, Trash2, Users, X } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { buildEmailHtml } from "../lib/utils.js";
-import { INVITE_ROLES, INVITE_STATUS, SKIP_REASONS, parseRecipients, inviteBodyHtml } from "../lib/prospectInvites.js";
+import { INVITE_ROLES, INVITE_STATUS, SKIP_REASONS, parseRecipients, inviteBodyHtml, inviteUtm } from "../lib/prospectInvites.js";
 
 const POLICY = "prospect_invite_policy";
 const inp = "w-full border border-gray-200 dark:border-white/15 rounded-lg px-2.5 py-1.5 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-400";
@@ -21,13 +21,13 @@ export function buildInviteEmail(tpl, role, es) {
   return buildEmailHtml({
     title: tpl.subject || "",
     preheader: tpl.preheader || "",
-    bodyHtml: inviteBodyHtml(tpl, es),
+    bodyHtml: inviteBodyHtml({ ...tpl, role }, es),
     ctaText: tpl.ctaText || (es ? r?.ctaEs : r?.ctaEn),
     ctaUrl: "{{invite_url}}",
     footerNote: L("You receive this invitation because we think the platform can help you.", "Recibes esta invitación porque creemos que la plataforma te puede ayudar.")
       + ` <a href="{{unsubscribe_url}}" style="color:#64748b;text-decoration:underline">${L("Do not send me more invitations", "No quiero recibir más invitaciones")}</a>`,
     // Logo and name link to the landing page; the site address under them ({{site_url}} / {{site_host}} are filled when sending).
-    brandUrl: "{{site_url}}/landing", logoSrc: "{{site_url}}/pwa-192x192.png", websiteLabel: "{{site_host}}",
+    brandUrl: `{{site_url}}/landing${inviteUtm(role, "logo")}`, logoSrc: "{{site_url}}/pwa-192x192.png", websiteLabel: "{{site_host}}",
     bottomNote: L("Invitation from <span style=\"color:#4F6EF7\">Arena Solutions Platform</span>.", "Invitación de <span style=\"color:#4F6EF7\">Arena Solutions Platform</span>."),
   });
 }

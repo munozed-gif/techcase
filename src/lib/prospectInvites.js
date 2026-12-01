@@ -160,13 +160,16 @@ Answer ONLY with this JSON:
 const esc = t => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** Sections → e-mail body HTML (dark e-mail layout of buildEmailHtml). */
+// UTM of the links of the invitation e-mails to the landing (Settings → Visits counts them as visits from invitations).
+export const inviteUtm = (role, content) => `?utm_source=invitacion&utm_medium=email&utm_campaign=invitacion-${role || "general"}&utm_content=${content}`;
+
 // Promotional video block: the poster of the landing video, linked to the landing's video section.
 // {{site_url}} is replaced with the platform address when sending.
-export function videoBlockHtml(es) {
+export function videoBlockHtml(es, utm = "") {
   const L = (en, sp) => (es ? sp : en);
   return `<h3 style="margin:22px 0 10px;color:#ffffff;font-size:16px;font-weight:700">${L("See the platform in action", "Mira la plataforma en acción")}</h3>
-<a href="{{site_url}}/video" style="display:block;text-decoration:none"><img src="{{site_url}}/media/arena-promo-poster.jpg" width="448" alt="${L("Arena Solutions Platform promotional video", "Video promocional de Arena Solutions Platform")}" style="display:block;width:100%;max-width:448px;height:auto;border:0;border-radius:12px"></a>
-<p style="margin:10px 0 14px;text-align:center"><a href="{{site_url}}/video" style="display:inline-block;color:#93c5fd;font-size:13px;font-weight:700;text-decoration:none;border:1px solid rgba(79,110,247,0.5);border-radius:999px;padding:7px 16px">${L("Watch the video", "Ver el video")}</a></p>`;
+<a href="{{site_url}}/video${utm}" style="display:block;text-decoration:none"><img src="{{site_url}}/media/arena-promo-poster.jpg" width="448" alt="${L("Arena Solutions Platform promotional video", "Video promocional de Arena Solutions Platform")}" style="display:block;width:100%;max-width:448px;height:auto;border:0;border-radius:12px"></a>
+<p style="margin:10px 0 14px;text-align:center"><a href="{{site_url}}/video${utm}" style="display:inline-block;color:#93c5fd;font-size:13px;font-weight:700;text-decoration:none;border:1px solid rgba(79,110,247,0.5);border-radius:999px;padding:7px 16px">${L("Watch the video", "Ver el video")}</a></p>`;
 }
 
 // The body: the AI sections in their order, with the fixed blocks (video) placed where they are in the block list.
@@ -178,7 +181,7 @@ export function inviteBodyHtml(tpl, es, sample = {}) {
   const vi = order.indexOf("video");
   let at = sections.findIndex(s => order.indexOf(s.key) > vi);
   if (at < 0) at = sections.length;
-  return sectionsToHtml(sections.slice(0, at), sample) + videoBlockHtml(es) + sectionsToHtml(sections.slice(at), sample);
+  return sectionsToHtml(sections.slice(0, at), sample) + videoBlockHtml(es, inviteUtm(tpl.role, "video")) + sectionsToHtml(sections.slice(at), sample);
 }
 
 export function sectionsToHtml(sections, sample = {}) {
