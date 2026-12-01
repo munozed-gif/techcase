@@ -2397,13 +2397,20 @@ Respond with ONLY a JSON array, no markdown fences:
     const md = specText(key);
     const { stats } = coverageFor(key);
     if (!md) return;
+    // An approved spec is not rewritten: the approved text would no longer be the one in force. Accept the gaps
+    // with a reason, or reopen the spec as a new version first.
+    if (spec?.status === 'approved') {
+      setReqError(L('The spec is approved: correcting the gaps would change the approved text. Accept the gaps with a reason, or reopen the spec as a new version and correct them there.',
+        'La spec está aprobada: corregir las brechas cambiaría el texto aprobado. Acepta las brechas con un motivo, o reabre la spec como nueva versión y corrígelas ahí.'));
+      return;
+    }
     setReqLoading('fix'); setReqError(null);
     try {
       const gaps = stats.openGaps.map(g => `- ${g.id}: ${g.text}${g.note ? ` — missing: ${g.note}` : ''}`);
       const rules = stats.openRules.map(v => `- ${v.text} — ${v.detail}`);
       const docBlocks = await buildDocumentBlocks();
       const prompt = `Below is the current specification. A coverage review found these gaps. Return the COMPLETE corrected specification (same sections, same format, same language) that closes every gap: specify each missing or partial requirement from the attached customer documents, add the objects the project rules require (marked "(regla del proyecto)") to the technical objects table, and keep everything else that is correct. Keep the Complexity column and do not write hours. Update the "Trazabilidad de requerimientos" section. If a requirement truly cannot be resolved from the documents, list it under Assumptions / Next Steps as an open question with its id.
-${gaps.length ? `\nREQUIREMENT GAPS:\n${gaps.join('\n')}` : ''}${rules.length ? `\nPROJECT RULE VIOLATIONS:\n${rules.join('\n')}` : ''}${requirementsPromptBlock(requirements)}${questionsPromptBlock(questions)}${rulesPromptBlock(activeRules(ssCtx.settings, caseData.project_id))}
+${gaps.length ? `\nREQUIREMENT GAPS:\n${gaps.join('\n')}` : ''}${rules.length ? `\nPROJECT RULE VIOLATIONS:\n${rules.join('\n')}` : ''}${requirementsPromptBlock(requirements)}${questionsPromptBlock(questions)}${specDecision ? `\n${decisionContextBlock(specDecision)}\nA requirement or answer that contradicts the customer decision is not closed by going back to a rejected approach: keep the chosen alternative and list the conflict as an open point.` : ''}${rulesPromptBlock(activeRules(ssCtx.settings, caseData.project_id))}
 
 CURRENT SPECIFICATION:
 ${md}`;
