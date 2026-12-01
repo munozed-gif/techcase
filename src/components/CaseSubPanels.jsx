@@ -8318,7 +8318,8 @@ ${sapObjResult}`;
                             {t("spec.save_draft")}
                           </button>
                         )}
-                        {!specApproved && (() => {
+                        {(() => {
+                          // Also on an approved spec: the documents are copies, saving them does not change the spec.
                           const allSaved = savedSpecUrls.a && savedSpecUrls.b && savedSpecUrls.c && (!aiSpecD || savedSpecUrls.d);
                           return (
                             <button onClick={() => saveAllSpecsAsDocuments(aiSpecA, aiSpecB, aiSpecC, aiSpecD, sapCheck, proposalCheck, { keepPrototype: true })}
