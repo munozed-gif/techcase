@@ -41,7 +41,9 @@ export function decisionContextBlock(dec) {
   const inv = dec.investigation;
   if (inv) {
     lines.push(`- Read-only investigation of the chosen alternative in SAP (${String(inv.at ?? "").slice(0, 16).replace("T", " ")}): ${inv.summary ?? ""}`);
-    if (inv.extension_point) lines.push(`  Extension point: ${inv.extension_point}${inv.called ? ` · executed by the standard: ${inv.called}` : ""}${inv.clean_core ? ` · Clean Core: ${inv.clean_core}` : ""}`);
+    const called = inv.runtime ? "yes (CONFIRMED AT RUNTIME by the consultant)" : inv.called;
+    if (inv.extension_point) lines.push(`  Extension point: ${inv.extension_point}${called ? ` · executed by the standard: ${called}` : ""}${inv.clean_core ? ` · Clean Core: ${inv.clean_core}` : ""}`);
+    if (inv.runtime) lines.push(`  Runtime confirmation (${String(inv.runtime.at ?? "").slice(0, 10)}${inv.runtime.by ? `, ${inv.runtime.by}` : ""}): ${inv.runtime.note} — this is a FACT: do not mark it as unverified.`);
     for (const o of inv.objects ?? []) {
       lines.push(`  · ${o.action ?? "?"} ${o.name} (${o.type ?? "?"}): ${o.purpose ?? ""}${o.evidence ? ` [evidence: ${o.evidence}]` : ""}`);
     }
@@ -91,4 +93,4 @@ export function parseDecisionInvestigation(text) {
 }
 
 // Part of the analysis freshness key: a new decision or a new investigation makes the analysis outdated.
-export const decisionHashPart = dec => (dec ? `\ndecision:${dec.id}:${dec.investigation?.at ?? ""}` : "");
+export const decisionHashPart = dec => (dec ? `\ndecision:${dec.id}:${dec.investigation?.at ?? ""}:${dec.investigation?.runtime?.at ?? ""}` : "");

@@ -51,12 +51,15 @@ function SaveHintForm({ dec, es, hints, caseTitle, onSave, onClose }) {
   );
 }
 
-export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hints = [], caseTitle = "", onSaveHint }) {
+export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hints = [], caseTitle = "", onSaveHint, onRuntime }) {
   const L = (en, sp) => (es ? sp : en);
   const [instructions, setInstructions] = useState("");
   const [open, setOpen] = useState(true);
   const [hintForm, setHintForm] = useState(false);
   const [hintSaved, setHintSaved] = useState(false);
+  const [rtForm, setRtForm] = useState(false);
+  const [rtNote, setRtNote] = useState("");
+  const [rtBusy, setRtBusy] = useState(false);
   if (!dec) return null;
   const inv = dec.investigation;
   const actionLabel = a => ({ New: L("New", "Nuevo"), Modify: L("Modify", "Modificar"), Reuse: L("Reuse", "Reutilizar"), Remove: L("Remove", "Eliminar") })[a] ?? a;
@@ -84,7 +87,8 @@ export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hi
                 <span className="font-normal text-gray-400">· {new Date(inv.at).toLocaleString(es ? "es" : "en", { dateStyle: "short", timeStyle: "short" })}{inv.env ? ` · ${inv.env}` : ""}</span></p>
               <p>{inv.summary}</p>
               {inv.extension_point && <p><span className="font-semibold">{L("Extension point", "Punto de ampliación")}:</span> {inv.extension_point}
-                {inv.called && <> · {L("executed by the standard", "lo ejecuta el estándar")}: <span className={inv.called === "yes" ? "text-green-600" : inv.called === "no" ? "text-red-600" : "text-amber-600"}>{inv.called === "yes" ? L("yes", "sí") : inv.called === "no" ? "no" : L("not verified", "sin verificar")}</span></>}
+                {inv.runtime ? <> · {L("executed by the standard", "lo ejecuta el estándar")}: <span className="text-green-600 font-semibold">{L("yes, confirmed at runtime", "sí, confirmado en ejecución")}</span></>
+                  : inv.called && <> · {L("executed by the standard", "lo ejecuta el estándar")}: <span className={inv.called === "yes" ? "text-green-600" : inv.called === "no" ? "text-red-600" : "text-amber-600"}>{inv.called === "yes" ? L("yes", "sí") : inv.called === "no" ? "no" : L("not verified", "sin verificar")}</span></>}
                 {inv.clean_core && <> · Clean Core: {inv.clean_core}</>}</p>}
               {inv.objects?.length > 0 && (
                 <table className="w-full text-[11px]">
@@ -100,6 +104,23 @@ export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hi
               {inv.risks?.length > 0 && <div><p className="font-semibold flex items-center gap-1"><AlertTriangle size={11} className="text-amber-500" />{L("Open points", "Puntos abiertos")}</p>
                 <ul className="list-disc pl-4">{inv.risks.map((r, i) => <li key={i}>{r}</li>)}</ul></div>}
               {inv.instructions && <p className="text-gray-400">{L("Instructions used", "Indicaciones usadas")}: {inv.instructions}</p>}
+              {inv.runtime && <p className="text-green-700 dark:text-green-400"><span className="font-semibold">{L("Runtime confirmation", "Confirmación en ejecución")}</span> ({new Date(inv.runtime.at).toLocaleDateString(es ? "es" : "en")}{inv.runtime.by ? `, ${inv.runtime.by}` : ""}): {inv.runtime.note}</p>}
+              {onRuntime && !locked && !rtForm && (
+                <button type="button" onClick={() => { setRtForm(true); setRtNote(inv.runtime?.note ?? ""); }} className="text-green-700 dark:text-green-400 font-semibold flex items-center gap-1">
+                  <CheckCircle2 size={12} />{inv.runtime ? L("Edit the runtime confirmation", "Editar la confirmación en ejecución") : L("Record a runtime confirmation", "Registrar confirmación en ejecución")}</button>
+              )}
+              {rtForm && (
+                <div className="rounded-lg border border-green-200 dark:border-green-900/50 bg-green-50/40 dark:bg-green-900/10 p-2 space-y-1.5">
+                  <p className="text-gray-500">{L("What was checked in SAP at runtime (breakpoint, debugger, screen): it goes into the spec as a fact.", "Qué se comprobó en SAP en ejecución (punto de interrupción, depurador, pantalla): entra en la spec como un hecho.")}</p>
+                  <textarea rows={3} value={rtNote} onChange={e => setRtNote(e.target.value)} className="w-full border border-gray-200 dark:border-gray-600 rounded-lg px-2 py-1 text-[11px] bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100"
+                    placeholder={L("e.g. Breakpoint in _MODIFY_FU_DATA stops when the list is shown; values set in the debugger appear in the columns.", "p. ej. El punto de interrupción en _MODIFY_FU_DATA se detiene al mostrar la lista; los valores puestos en el depurador aparecen en las columnas.")} />
+                  <div className="flex gap-2">
+                    <button type="button" disabled={rtBusy || !rtNote.trim()} onClick={async () => { setRtBusy(true); try { await onRuntime(rtNote.trim()); setRtForm(false); } finally { setRtBusy(false); } }}
+                      className="px-2.5 py-1 rounded-lg bg-green-600 text-white font-semibold disabled:opacity-50 flex items-center gap-1">{rtBusy && <Loader2 size={11} className="animate-spin" />}{L("Save", "Guardar")}</button>
+                    <button type="button" onClick={() => setRtForm(false)} className="px-2 py-1 text-gray-500">{L("Cancel", "Cancelar")}</button>
+                  </div>
+                </div>
+              )}
               {onSaveHint && !hintForm && (
                 <button type="button" onClick={() => { setHintForm(true); setHintSaved(false); }} className="text-violet-700 dark:text-violet-300 font-semibold flex items-center gap-1">
                   <BookmarkPlus size={12} />{L("Save as module knowledge", "Guardar como pista del módulo")}</button>

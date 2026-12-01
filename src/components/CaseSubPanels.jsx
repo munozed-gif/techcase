@@ -1653,7 +1653,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   const [specDecision, setSpecDecision] = useState(null);
   const [decisionBusy, setDecisionBusy] = useState(false);
   const [decisionErr, setDecisionErr] = useState(null);
-  const _decisionInvAt = ssCtx.settings?.sap_tech_tests?.[caseData.id]?.[DECISION_INVESTIGATION_KEY]?.at ?? null;
+  const _decisionInvAt = (ssCtx.settings?.sap_tech_tests?.[caseData.id]?.[DECISION_INVESTIGATION_KEY]?.at ?? '') + (ssCtx.settings?.sap_tech_tests?.[caseData.id]?.[DECISION_INVESTIGATION_KEY]?.runtime?.at ?? '');
   useEffect(() => {
     let off = false;
     loadSpecDecision(caseData.id, ssCtx.settings).then(d => { if (!off) setSpecDecision(d); }).catch(() => {});
@@ -1677,6 +1677,9 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
       if (!out) throw new Error(L('The answer could not be read. Try again.', 'No se pudo leer la respuesta. Inténtalo de nuevo.'));
       const inv = { ...out, report_id: specDecision.id, at: new Date().toISOString(), by: auth.profile?.full_name ?? null, env: sapConnCfg?.name ?? null, instructions: instructions?.trim() || null };
       const cur = ssCtx.settings?.sap_tech_tests?.[caseData.id] ?? {};
+      // A runtime confirmation recorded by the consultant survives a new investigation of the same decision.
+      const prevInv = cur[DECISION_INVESTIGATION_KEY];
+      if (prevInv?.runtime && prevInv.report_id === specDecision.id) inv.runtime = prevInv.runtime;
       await ssCtx.setSettingEntry('sap_tech_tests', caseData.id, { ...cur, [DECISION_INVESTIGATION_KEY]: inv });
       setSpecDecision(d => (d ? { ...d, investigation: inv } : d));
       setCompiledCtxPreview(null);
@@ -1850,6 +1853,13 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
         </div>
         <SpecDecisionCard dec={specDecision} es={lang === 'es'} busy={decisionBusy} err={decisionErr} onInvestigate={investigateDecision} locked={analysisLocked}
           caseTitle={caseData.title ?? ''}
+          onRuntime={async note => {
+            const cur = ssCtx.settings?.sap_tech_tests?.[caseData.id] ?? {};
+            const inv = { ...(cur[DECISION_INVESTIGATION_KEY] ?? {}), runtime: { note, at: new Date().toISOString(), by: auth.profile?.full_name ?? null } };
+            await ssCtx.setSettingEntry('sap_tech_tests', caseData.id, { ...cur, [DECISION_INVESTIGATION_KEY]: inv });
+            setSpecDecision(d => (d ? { ...d, investigation: inv } : d));
+            setCompiledCtxPreview(null);
+          }}
           hints={Array.isArray(ssCtx.settings?.sap_impl_policy?.tech_test_module_hints) ? ssCtx.settings.sap_impl_policy.tech_test_module_hints : DEFAULT_MODULE_HINTS}
           onSaveHint={(auth.isAdmin || auth.profile?.role === 'manager') ? (next => ssCtx.setSettingEntry('sap_impl_policy', 'tech_test_module_hints', next)) : null} />
         <div className="space-y-1">
