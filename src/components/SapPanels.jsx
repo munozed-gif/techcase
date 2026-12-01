@@ -6482,7 +6482,7 @@ ALSO compare the generated code with the CURRENT VERSION IN SAP and add to the J
 "changes":[{"where":"method / section","what":"what changed","why":"D1 / N1 / REQ-xx it implements, or \\"none\\"","basis":"spec"|"note"|"none"}] — one entry per block that really changed (never list a block without changes); basis "none" when no point of the description or notes asks for it.
 "deviations":["logic changed without being asked: e.g. a SELECT that now reads another view or other fields, a condition or derivation order that changed, a verified fact contradicted"],
 "leftovers":["what the change left behind or forgot: interfaces no longer used (e.g. IF_BADI_INTERFACE when the object is no longer a BAdI implementation), a header / description that no longer matches, dead methods or variables, a method another object calls that is not PUBLIC"]
-Header comments, the change marks of the modification rules and formatting are not deviations.` : ''}`;
+Header comments, the change marks of the modification rules and formatting are not deviations; code COMMENTED OUT following the modification rules (old lines kept as comments with their mark) is not a leftover — report it only when it is still active.` : ''}`;
       const resp = await callClaude({
         feature: 'sap_implementation', model: pol.implementation_model || genModel,
         system: 'You are a senior SAP ABAP reviewer. You check generated code against its requirements before it is written to SAP. Answer only with JSON.',
