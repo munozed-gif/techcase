@@ -1,0 +1,79 @@
+// Spec tab → analysis pipeline: the customer decision after the technical tests (chosen alternative) and the
+// read-only investigation of that alternative in SAP, which the compiled context, the analysis and the regenerated
+// spec use (src/lib/specDecision.js). The investigation can be run again with instructions.
+import { useState } from "react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Gavel, Loader2, Search } from "lucide-react";
+
+const ACTION_TONE = {
+  New: "bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300", Modify: "bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300",
+  Reuse: "bg-green-50 text-green-700 dark:bg-green-900/30 dark:text-green-300", Remove: "bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300",
+};
+
+export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked }) {
+  const L = (en, sp) => (es ? sp : en);
+  const [instructions, setInstructions] = useState("");
+  const [open, setOpen] = useState(true);
+  if (!dec) return null;
+  const inv = dec.investigation;
+  const actionLabel = a => ({ New: L("New", "Nuevo"), Modify: L("Modify", "Modificar"), Reuse: L("Reuse", "Reutilizar"), Remove: L("Remove", "Eliminar") })[a] ?? a;
+  return (
+    <div className={`rounded-xl border p-3 ${inv ? "border-green-200 dark:border-green-900/40 bg-green-50/30 dark:bg-green-900/10" : "border-amber-200 dark:border-amber-900/40 bg-amber-50/30 dark:bg-amber-900/10"}`}>
+      <button type="button" onClick={() => setOpen(o => !o)} className="w-full flex items-start gap-2 text-left">
+        <Gavel size={14} className="text-violet-600 mt-0.5 shrink-0" />
+        <span className="flex-1 min-w-0">
+          <span className="text-xs font-semibold text-gray-800 dark:text-gray-100 block">{L("Customer decision (technical tests report)", "Decisión del cliente (informe de pruebas técnicas)")}</span>
+          <span className="text-[11px] text-gray-600 dark:text-gray-300 block">{dec.chosen.title}</span>
+          <span className="text-[10px] text-gray-400 block">{new Date(dec.decidedAt).toLocaleString(es ? "es" : "en", { dateStyle: "short", timeStyle: "short" })}{dec.by ? ` · ${dec.by}` : ""}
+            {" · "}{inv ? L("investigated in SAP", "investigada en SAP") : L("not investigated yet", "sin investigar")}</span>
+        </span>
+        {open ? <ChevronDown size={13} className="text-gray-400" /> : <ChevronRight size={13} className="text-gray-400" />}
+      </button>
+      {open && (
+        <div className="mt-2 space-y-2 text-[11px] text-gray-700 dark:text-gray-300">
+          {dec.chosen.description && <p>{dec.chosen.description}</p>}
+          {dec.comment && <p><span className="font-semibold">{L("Customer comment", "Comentario del cliente")}:</span> {dec.comment}</p>}
+          <p className="text-gray-500">{L("The analysis and the regenerated specification use this decision: the previous approach and the other alternatives are left out.", "El análisis y la especificación regenerada usan esta decisión: se dejan fuera el enfoque anterior y las otras alternativas.")}</p>
+
+          {inv && (
+            <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/40 p-2 space-y-1.5">
+              <p className="font-semibold text-gray-800 dark:text-gray-100 flex items-center gap-1"><CheckCircle2 size={12} className="text-green-500" />{L("Investigation of the chosen alternative", "Investigación de la alternativa elegida")}
+                <span className="font-normal text-gray-400">· {new Date(inv.at).toLocaleString(es ? "es" : "en", { dateStyle: "short", timeStyle: "short" })}{inv.env ? ` · ${inv.env}` : ""}</span></p>
+              <p>{inv.summary}</p>
+              {inv.extension_point && <p><span className="font-semibold">{L("Extension point", "Punto de ampliación")}:</span> {inv.extension_point}
+                {inv.called && <> · {L("executed by the standard", "lo ejecuta el estándar")}: <span className={inv.called === "yes" ? "text-green-600" : inv.called === "no" ? "text-red-600" : "text-amber-600"}>{inv.called === "yes" ? L("yes", "sí") : inv.called === "no" ? "no" : L("not verified", "sin verificar")}</span></>}
+                {inv.clean_core && <> · Clean Core: {inv.clean_core}</>}</p>}
+              {inv.objects?.length > 0 && (
+                <table className="w-full text-[11px]">
+                  <tbody>{inv.objects.map((o, i) => (
+                    <tr key={i} className="border-t border-gray-100 dark:border-gray-700 align-top">
+                      <td className="py-1 pr-2"><span className={`px-1.5 py-0.5 rounded-full font-semibold ${ACTION_TONE[o.action] ?? "bg-gray-100 text-gray-600"}`}>{actionLabel(o.action)}</span></td>
+                      <td className="py-1 pr-2 font-mono text-gray-800 dark:text-gray-100">{o.name}<span className="block font-sans text-gray-400">{o.type}</span></td>
+                      <td className="py-1">{o.purpose}{o.evidence && <span className="block text-gray-400">{o.evidence}</span>}</td>
+                    </tr>))}</tbody>
+                </table>
+              )}
+              {inv.inputs && <p><span className="font-semibold">{L("Input data", "Datos de entrada")}:</span> {inv.inputs}</p>}
+              {inv.risks?.length > 0 && <div><p className="font-semibold flex items-center gap-1"><AlertTriangle size={11} className="text-amber-500" />{L("Open points", "Puntos abiertos")}</p>
+                <ul className="list-disc pl-4">{inv.risks.map((r, i) => <li key={i}>{r}</li>)}</ul></div>}
+              {inv.instructions && <p className="text-gray-400">{L("Instructions used", "Indicaciones usadas")}: {inv.instructions}</p>}
+            </div>
+          )}
+
+          {!locked && (
+            <div className="space-y-1.5">
+              <textarea rows={2} value={instructions} onChange={e => setInstructions(e.target.value)}
+                className="w-full border border-gray-200 dark:border-gray-600 rounded-lg px-2 py-1.5 text-[11px] bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100"
+                placeholder={L("Instructions for the investigation (optional): e.g. check the class /SCMTMS/CL_... or the spot /SCMTMS/FIELD_REGISTRY", "Indicaciones para la investigación (opcional): p. ej. revisa la clase /SCMTMS/CL_... o el spot /SCMTMS/FIELD_REGISTRY")} />
+              <button type="button" disabled={busy} onClick={() => onInvestigate(instructions)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50">
+                {busy ? <Loader2 size={12} className="animate-spin" /> : <Search size={12} />}
+                {busy ? L("Investigating in SAP…", "Investigando en SAP…") : inv ? L("Investigate again", "Volver a investigar") : L("Investigate the chosen alternative in SAP", "Investigar la alternativa elegida en SAP")}</button>
+              {err && <p className="text-red-600">{err}</p>}
+              <p className="text-gray-400">{L("Read-only in SAP. Then run the analysis again and regenerate the spec.", "Solo lectura en SAP. Después vuelve a ejecutar el análisis y regenera la spec.")}</p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

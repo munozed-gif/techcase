@@ -6139,7 +6139,12 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
   async function handleAiSuggestFromSpec() {
     const prevAiObjs = objects.filter(o => o.aiSuggested);
     const legacyObjs = objects.filter(o => !o.aiSuggested);
-    if (objects.length > 0) {
+    // Objects already worked on (generated / written in SAP): an object the new spec keeps keeps its status and code
+    // (matched by name); one it no longer uses stays in the list, skipped and marked for cleanup.
+    const worked = objects.filter(o => !o.obsolete && (o.status !== 'planned' || o.generatedCode || o.appliedAt));
+    if (worked.length > 0) {
+      if (!window.confirm(`El blueprint tiene ${worked.length} objeto(s) ya trabajados (generados o escritos en SAP). Se actualizará con la spec: los que la spec mantiene conservan su estado y código; los que ya no usa quedan marcados "Limpieza" para eliminarlos antes del transporte. ¿Continuar?`)) return;
+    } else if (objects.length > 0) {
       const edited = objects.filter(o => o.status !== 'planned' || o.generatedCode);
       let msg;
       if (prevAiObjs.length > 0) {
@@ -6186,9 +6191,10 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
         ? `\n\n## Functional/Technical Specification (${specLabel})\n${specContent.slice(0, implNum(_implPol, 'blueprint_spec_chars', 1))}`
         : `\nCase: ${caseData.title}\nDescription: ${caseData.description ?? ''}\nSAP Module: ${caseData.area_sap ?? 'general'}\nActivities: ${activities.slice(0, 15).map(a => a.title).join(', ')}`;
 
+      const workedNote = worked.length ? `\n\nOBJECTS ALREADY BUILT FOR THIS CASE (previous blueprint; some are already in SAP):\n${worked.map(o => `- ${o.name} (${o.type}, ${o.status})`).join('\n')}\nIf the specification keeps one of them (Action Reuse or Modify), use EXACTLY the same name. Do NOT include the objects the specification marks to remove (Action Remove / Eliminar) nor the ones the new solution does not use: the platform marks them for cleanup.` : '';
       const protoNote = hasPrototype ? '\n\nNote: A UI prototype has also been generated for this case — factor that into the UI/Fiori objects if relevant.' : '';
 
-      const prompt = `You are an SAP architect. Based on the specification below, identify ALL SAP objects needed to implement this case — both custom ABAP development AND SPRO/IMG customizing configuration.${contextSection}${protoNote}
+      const prompt = `You are an SAP architect. Based on the specification below, identify ALL SAP objects needed to implement this case — both custom ABAP development AND SPRO/IMG customizing configuration.${contextSection}${workedNote}${protoNote}
 
 Include BOTH:
 1. ABAP development objects (programs, classes, BAdIs, tables, etc.)
@@ -6221,8 +6227,10 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
       const _bpStoredPP = settings['mcp_adt_pipeline_policy'] ?? {};
       const _bpObjTypes = { ...MCP_ADT_PIPELINE_POLICY_DEFAULTS.object_types, ...(_bpStoredPP.object_types ?? {}) };
       const nameToId = {};
+      const byName = new Map(worked.map(o => [String(o.name).toUpperCase(), o]));
       const newObjs = parsed.map((item, i) => {
-        const id = crypto.randomUUID();
+        const prev = byName.get(String(item.name ?? '').toUpperCase());
+        const id = prev?.id ?? crypto.randomUUID();
         nameToId[item.name] = id;
         const _resolvedType = BP_TYPES[item.type] ? item.type : 'program';
         const _objMode = _bpObjTypes[_resolvedType] ?? (item.aiCapable ? 'ai-generate' : 'manual');
@@ -6243,6 +6251,9 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
           generatedCode: null,
           appliedAt: null,
           aiSuggested: true,
+          // Kept by the new spec: same object, with its status, code and history.
+          ...(prev ? { ...prev, phase: (item.phase && BP_PHASES.some(p => p.id === item.phase)) ? item.phase : prev.phase,
+                       description: (_rule?.prefix ?? '') + (item.description ?? prev.description ?? ''), order: i + 1, dependsOn: [], aiSuggested: true } : {}),
         };
       });
       parsed.forEach((item, i) => {
@@ -6250,8 +6261,13 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
           newObjs[i].dependsOn = item.dependsOn.map(n => nameToId[n]).filter(Boolean);
         }
       });
-      const kept = prevAiObjs.length > 0 ? objects.filter(o => !o.aiSuggested) : [];
-      const next = [...newObjs, ...kept];
+      const usedIds = new Set(newObjs.map(o => o.id));
+      const today = new Date().toISOString().slice(0, 10);
+      // Built before but not in the new spec: kept, skipped and marked for cleanup.
+      const cleanup = worked.filter(o => !usedIds.has(o.id)).map(o => ({ ...o, obsolete: true, prevStatus: o.status, status: 'skipped',
+        description: `[Limpieza] No forma parte de la solución de la spec actualizada (${today}): eliminarlo de SAP o sacarlo de la orden antes del transporte. ${String(o.description ?? '').replace(/^\[Limpieza\][^.]*\.[^.]*\.\s*/, '')}` }));
+      const kept = (prevAiObjs.length > 0 ? objects.filter(o => !o.aiSuggested) : []).filter(o => !usedIds.has(o.id) && !cleanup.some(c => c.id === o.id));
+      const next = [...newObjs, ...cleanup, ...kept];
       setObjects(next);
       await saveBlueprint(next);
       setShowSpecPickerModal(false);

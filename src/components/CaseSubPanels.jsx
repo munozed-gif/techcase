@@ -19,6 +19,8 @@ import { askableQuestions, areaOf, qAreaName, DEFAULT_Q_AREAS } from "../lib/que
 import { specAnalysisPolicy, modificationRegex, docSummaryModel, truncatedNote } from "../lib/specAnalysisPolicy.js";
 import { detectDocLang } from "../lib/docLang.js";
 import { SignoffPanel } from "./SpecSignoff.jsx";
+import { SpecDecisionCard } from "./SpecDecisionCard.jsx";
+import { loadSpecDecision, decisionContextBlock, decisionInvestigationPrompt, parseDecisionInvestigation, decisionHashPart, DECISION_INVESTIGATION_KEY } from "../lib/specDecision.js";
 import {
   AlertTriangle, Archive, ArrowDown, ArrowUp, Award, BarChart2, Check, CheckCircle2, ChevronDown, Clock, Code2,
   Copy, Download, ExternalLink, FileText, Flag, FolderOpen, Inbox, Laptop, Link2, ListChecks, Paperclip, Pause, Play,
@@ -576,6 +578,9 @@ function buildContextString(caseData, genCtx = {}, extra = {}) {
     }
     if (ld.existingObjectMissing) lines.push(`Note: Object "${ld.existingObjectName}" was NOT found in SAP — this is a new creation.`);
   }
+
+  // Customer decision after the technical tests (always included when there is one: it changes the approach).
+  if (extra.techDecision) lines.push(decisionContextBlock(extra.techDecision));
 
   return lines.length ? `\n${lines.join('\n')}` : '';
 }
@@ -1643,10 +1648,44 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   });
   // ── Freshness of the analysis steps ─────────────────────────
   // Fingerprint of the customer documents (generated Arena files excluded).
+  // Customer decision after the technical tests (src/lib/specDecision.js): reloaded when its investigation changes.
+  const [specDecision, setSpecDecision] = useState(null);
+  const [decisionBusy, setDecisionBusy] = useState(false);
+  const [decisionErr, setDecisionErr] = useState(null);
+  const _decisionInvAt = ssCtx.settings?.sap_tech_tests?.[caseData.id]?.[DECISION_INVESTIGATION_KEY]?.at ?? null;
+  useEffect(() => {
+    let off = false;
+    loadSpecDecision(caseData.id, ssCtx.settings).then(d => { if (!off) setSpecDecision(d); }).catch(() => {});
+    return () => { off = true; };
+  }, [caseData.id, caseData.status, _decisionInvAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function investigateDecision(instructions) {
+    if (!specDecision) return;
+    setDecisionBusy(true); setDecisionErr(null);
+    try {
+      const mcp = await buildMcpConfig();
+      if (!mcp?.length) throw new Error(L('No SAP connection (MCP) for this case: test the connection in the "SAP Connection" step of the spec and try again.', 'No hay conexión SAP (MCP) para este caso: prueba la conexión en el paso "Conexión SAP" de la spec y vuelve a intentar.'));
+      const implPol = ssCtx.settings?.sap_impl_policy ?? {};
+      const previousObjects = (ssCtx.settings?.sap_blueprint?.[caseData.id]?.objects ?? []).filter(o => o?.name && o.status !== 'skipped' && !o.mergedInto);
+      const prompt = decisionInvestigationPrompt(specDecision, caseData, { instructions, previousObjects, maxCalls: Math.max(10, Number(implPol.tech_test_max_tool_calls) || 40) });
+      const resp = await callClaude({ feature: 'spec_wizard', model: implPol.tech_test_model || genModel,
+        system: 'You are an SAP technical consultant who investigates a live system with read-only tools to design the solution the customer chose. You never change anything. Answer only with JSON.',
+        messages: [{ role: 'user', content: prompt }], max_tokens: 8000, mcp_servers: mcp });
+      const text = typeof resp === 'string' ? resp : (resp?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+      const out = parseDecisionInvestigation(text);
+      if (!out) throw new Error(L('The answer could not be read. Try again.', 'No se pudo leer la respuesta. Inténtalo de nuevo.'));
+      const inv = { ...out, report_id: specDecision.id, at: new Date().toISOString(), by: auth.profile?.full_name ?? null, env: sapConnCfg?.name ?? null, instructions: instructions?.trim() || null };
+      const cur = ssCtx.settings?.sap_tech_tests?.[caseData.id] ?? {};
+      await ssCtx.setSettingEntry('sap_tech_tests', caseData.id, { ...cur, [DECISION_INVESTIGATION_KEY]: inv });
+      setSpecDecision(d => (d ? { ...d, investigation: inv } : d));
+      setCompiledCtxPreview(null);
+    } catch (e) { setDecisionErr(e?.message ?? String(e)); }
+    setDecisionBusy(false);
+  }
   const inputDocsHash = (() => {
     const key = (documents ?? []).filter(d => !isGeneratedDoc(d))
       .map(d => `${d.file_name}|${d.created_at ?? ''}|${d.file_size_kb ?? ''}`).sort().join('\n')
-      + ((docOrder ?? []).length ? `\norder:${docOrder.join(',')}` : '');
+      + ((docOrder ?? []).length ? `\norder:${docOrder.join(',')}` : '')
+      + decisionHashPart(specDecision);
     let h = 5381; for (let i = 0; i < key.length; i++) h = ((h << 5) + h + key.charCodeAt(i)) | 0;
     return `${(h >>> 0).toString(36)}`;
   })();
@@ -1807,6 +1846,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
             </button>
           )}
         </div>
+        <SpecDecisionCard dec={specDecision} es={lang === 'es'} busy={decisionBusy} err={decisionErr} onInvestigate={investigateDecision} locked={analysisLocked} />
         <div className="space-y-1">
           {rows.map((r, idx) => (
             <div key={r.key} className={`rounded-lg border transition-colors ${bg(r.status)}`}>
@@ -3880,6 +3920,7 @@ Important: Use realistic Z object names, actual SAP table names (BKPF, BSEG, KNA
       }
     }
 
+    try { extra.techDecision = await loadSpecDecision(caseData.id, ssCtx.settings); } catch (_) { /* no decision */ }
     setCompiledCtxExtra(extra);
     return buildContextString(caseData, genCtx, extra);
   }
@@ -7255,7 +7296,8 @@ Then CONFIRM the recommended BAdI (the one you would implement) before recommend
   B. Field reachable: expand the type of the parameter the method CHANGES (objectStructure / ddicElement on its table/structure type, following includes) and list whether the requirement's custom field (e.g. ZZ1_*) is a component. Also check in DD03L where the custom field really is (SELECT TABNAME, FIELDNAME, ROLLNAME FROM DD03L WHERE FIELDNAME LIKE 'ZZ1_%' AND ROLLNAME = '<data element>').
   C. System release: SELECT COMPONENT, RELEASE, EXTRELEASE FROM CVERS WHERE COMPONENT IN ('SAP_BASIS','S4CORE','SAP_ABA') — and state the S/4HANA version it means.
 Add after the BAdI table a short "${lang === 'es' ? 'Confirmación de la BAdI recomendada' : 'Recommended BAdI confirmation'}" list: A / B / C, each ✓ confirmed, ✗ refuted or ? not verifiable, with the evidence in one line.` : ''}
-Use ONLY read tools (search, structure, DDIC, source, table contents, SELECT queries). Never create, change, activate, delete, lock or release anything.
+Use ONLY read tools (search, structure, DDIC, source, table contents, SELECT queries). Never create, change, activate, delete, lock or release anything.${specDecision ? `
+THE CUSTOMER ALREADY CHOSE THE APPROACH after the technical tests: ${specDecision.chosen.title}. Verify the objects and the extension point of THAT approach${specDecision.investigation?.extension_point ? ` (investigated: ${specDecision.investigation.extension_point})` : ''}; do not recommend a different approach, and report the BAdIs only as context.` : ''}
 
 Then produce a section titled:
 
