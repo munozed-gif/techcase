@@ -50,6 +50,7 @@ export function decisionContextBlock(dec) {
     if (inv.inputs) lines.push(`  Input data: ${inv.inputs}`);
     if ((inv.risks ?? []).length) lines.push(`  Open points: ${inv.risks.join("; ")}`);
   }
+  lines.push(`- Customer answers (Q-xx) given before this decision that assume a rejected approach (e.g. how or when the value is written by a discarded BAdI) are SUPERSEDED by this decision; answers about scope, data, formats and tests still apply. When an answer conflicts with the chosen alternative, follow the decision and list the conflict in the open points.`);
   lines.push("- The specification must describe ONLY the chosen alternative: its objects (with the Action New / Modify / Reuse / Remove), the extension point, the logic and the tests. The objects of the previous solution that the chosen alternative does not use are listed with Action \"Remove\" (cleanup before the transport).");
   return lines.filter(l => l !== null).join("\n");
 }
