@@ -1324,6 +1324,26 @@ const LC_STAGES = [
   },
 ];
 
+// Spanish texts of the lifecycle section (stage number → label, gates in order, tab names and descriptions by the English tab key).
+const LC_TAB_ES = { "Details":"Detalle", "Comments":"Comentarios", "Documents":"Documentos", "AI Spec":"Spec con IA", "Time Log":"Registro de horas", "Activities":"Actividades" };
+const LC_STAGES_ES = {
+  1: { l:"Nueva\nsolicitud", gates:["Descripción del caso completa","Módulo SAP asignado"],
+       tabs:{"Details":"Título, descripción, módulo, prioridad y cliente: todo el contexto en una vista.","Comments":"Conversación interna del equipo antes de la asignación."} },
+  2: { l:"Clasificación", gates:["Prioridad definida","Consultores preseleccionados","Estimación inicial registrada"],
+       tabs:{"Details":"Prioridad, inicio del SLA, categoría y estado de la asignación.","Documents":"Adjunta documentos de alcance o solicitudes de información.","Comments":"Notas de clasificación y discusión interna."} },
+  3: { l:"En\nanálisis", gates:["Spec generada con IA o spec manual adjunta","Horas estimadas registradas","Cliente avisado del inicio del análisis"],
+       tabs:{"Details":"Resumen del análisis, estimación de esfuerzo y riesgos.","AI Spec":"Especificación funcional generada con IA: revísala, edítala y envíala al cliente para su aprobación.","Time Log":"Registra las horas de análisis en el caso.","Documents":"Adjunta specs, diagramas o resultados del levantamiento.","Comments":"Notas del análisis y novedades para el cliente."} },
+  4: { l:"En\nprogreso", gates:["Horas registradas ≥ mínimo","Spec funcional aprobada por el cliente","Visto bueno del usuario clave"],
+       tabs:{"Details":"Avance, consultor y cuenta regresiva del SLA.","Activities":"Registra actividades, subtareas y avances de la entrega.","AI Spec":"Consulta, regenera o pide al cliente que apruebe la spec.","Time Log":"Controla las horas facturables, con aprobación del manager.","Documents":"Entregables del desarrollo, evidencias y registro de cambios.","Comments":"Conversación del equipo y novedades para el cliente."} },
+  5: { l:"Pruebas /\nValidación", gates:["Documento de resultados de pruebas adjunto","Ninguna brecha crítica abierta","Visto bueno del usuario clave sobre las pruebas"],
+       tabs:{"Details":"Alcance de las pruebas, validador asignado y estado de la aprobación.","Activities":"Registra sesiones de prueba, hallazgos y repruebas.","AI Spec":"Spec de pruebas y lista de validación.","Time Log":"Registra las horas de pruebas aparte de la entrega.","Documents":"Guiones de prueba, resultados y evidencias de UAT.","Comments":"Notas de calidad y aprobación del cliente."} },
+  6: { l:"Resuelto", gates:["Confirmación del cliente recibida","Factura generada"],
+       tabs:{"Details":"Resumen de la solución, horas totales y cumplimiento del SLA.","Documents":"Entregables finales, factura e informe de cierre.","Comments":"Notas de cierre y comentarios del cliente."} },
+  7: { l:"Cerrado", gates:[],
+       tabs:{"Details":"Registro del caso archivado: solo lectura después del cierre.","Documents":"Todos los archivos adjuntos: solo lectura, descargables."} },
+};
+const LC_CHIP_ES = { "New Request":"Nueva solicitud","Triage":"Clasificación","In Analysis":"En análisis","In Progress":"En progreso","Pending Customer":"Pendiente del cliente","Pending SAP":"Pendiente de SAP","Testing":"Pruebas","Resolved":"Resuelto","Closed":"Cerrado","New Ticket":"Nuevo ticket","Assigned":"Asignado","Pending User":"Pendiente del usuario","Pending Vendor":"Pendiente del proveedor","Escalated":"Escalado","Reopened":"Reabierto" };
+
 // ─── Arena promo video (Arena showcase section) ─────────────────────────────
 // Files live in /public/media: arena-promo.{webm,mp4} (one video for both languages), arena-promo-end.jpg (last frame), arena-promo-poster.jpg.
 // The section opens with the heading and a full-width cinematic band that plays the promo
@@ -2250,7 +2270,7 @@ export function LandingView({ onSignIn, focusVideo = false }) {
                       fill={s.t} fontSize="14" fontWeight="800"
                       fontFamily="'Plus Jakarta Sans',sans-serif">{s.n}</text>
                   </svg>
-                  <div className="pipe-label">{s.l.split("\n").map((ln,j)=><span key={j}>{ln}{j===0&&s.l.includes("\n")?<br/>:null}</span>)}</div>
+                  <div className="pipe-label">{(() => { const lb = lang === "es" ? (LC_STAGES_ES[s.n]?.l ?? s.l) : s.l; return lb.split("\n").map((ln,j)=><span key={j}>{ln}{j===0&&lb.includes("\n")?<br/>:null}</span>); })()}</div>
                 </div>
               ))}
             </div>
@@ -2260,13 +2280,14 @@ export function LandingView({ onSignIn, focusVideo = false }) {
           {/* Stage detail panel */}
           {(() => {
             const stage = LC_STAGES[activeLcStage];
+            const stEs = lang === "es" ? LC_STAGES_ES[LC_STAGES[activeLcStage].n] : null;
             const tabKeys = Object.keys(stage.tabs);
             const safeTab = tabKeys.includes(activeLcTab) ? activeLcTab : tabKeys[0];
             return (
               <div className="lc-detail" key={activeLcStage}>
                 <div className="lc-detail-header">
                   <div className="lc-detail-stage-chip" style={{background:stage.bg, border:`1px solid ${stage.c}50`, color:stage.t}}>
-                    {stage.n}. {stage.l.replace("\n"," ")}
+                    {stage.n}. {(stEs?.l ?? stage.l).replace("\n"," ")}
                   </div>
                 </div>
                 <div className="lc-detail-body">
@@ -2277,7 +2298,7 @@ export function LandingView({ onSignIn, focusVideo = false }) {
                       : stage.gates.map((g, gi) => (
                           <div key={gi} className={`lc-gate lc-gate-${g.s}`}>
                             <div className="lc-gate-icon">{g.s==="pass"?<Check size={13} />:g.s==="warn"?<AlertTriangle size={13} />:<X size={13} />}</div>
-                            <div className="lc-gate-label">{g.l}</div>
+                            <div className="lc-gate-label">{stEs?.gates?.[gi] ?? g.l}</div>
                           </div>
                         ))
                     }
@@ -2290,11 +2311,11 @@ export function LandingView({ onSignIn, focusVideo = false }) {
                           className={`lc-tab-chip${safeTab===tab?" on":""}`}
                           style={safeTab===tab?{borderColor:stage.c,color:stage.t,background:stage.bg}:{}}
                           onClick={() => setActiveLcTab(tab)}>
-                          {tab}
+                          {stEs ? (LC_TAB_ES[tab] ?? tab) : tab}
                         </button>
                       ))}
                     </div>
-                    <div className="lc-tab-desc">{stage.tabs[safeTab]}</div>
+                    <div className="lc-tab-desc">{stEs?.tabs?.[safeTab] ?? stage.tabs[safeTab]}</div>
                   </div>
                 </div>
               </div>
@@ -2304,20 +2325,20 @@ export function LandingView({ onSignIn, focusVideo = false }) {
           {/* Template cards */}
           <div className="lc-cards">
             <div className="lc-card fade-in">
-              <div style={{display:"flex",alignItems:"center",gap:"8px",marginBottom:"4px"}}><div style={{width:"8px",height:"8px",borderRadius:"50%",background:"#4F6EF7"}} /><div className="lc-card-name">SAP Support Center</div></div>
-              <div className="lc-card-desc">Full SAP consulting support lifecycle — from ticket intake through analysis, delivery, testing, and formal closure.</div>
+              <div style={{display:"flex",alignItems:"center",gap:"8px",marginBottom:"4px"}}><div style={{width:"8px",height:"8px",borderRadius:"50%",background:"#4F6EF7"}} /><div className="lc-card-name">{lang === "es" ? "Centro de soporte SAP" : "SAP Support Center"}</div></div>
+              <div className="lc-card-desc">{lang === "es" ? "Ciclo completo de soporte de consultoría SAP: desde la recepción del ticket hasta el análisis, la entrega, las pruebas y el cierre formal." : "Full SAP consulting support lifecycle — from ticket intake through analysis, delivery, testing, and formal closure."}</div>
               <div className="lc-card-stages">
                 {[{l:"New Request",c:"#6366F1",t:"#A5B4FC"},{l:"Triage",c:"#F59E0B",t:"#FCD34D"},{l:"In Analysis",c:"#3B82F6",t:"#93C5FD"},{l:"In Progress",c:"#8B5CF6",t:"#C4B5FD"},{l:"Pending Customer",c:"#F97316",t:"#FDBA74"},{l:"Pending SAP",c:"#EF4444",t:"#FCA5A5"},{l:"Testing",c:"#06B6D4",t:"#67E8F9"},{l:"Resolved",c:"#10B981",t:"#6EE7B7"},{l:"Closed",c:"#6B7280",t:"#D1D5DB"}].map(s => (
-                  <span key={s.l} className="lc-chip" style={{borderColor:s.c,color:s.t}}>{s.l}</span>
+                  <span key={s.l} className="lc-chip" style={{borderColor:s.c,color:s.t}}>{lang === "es" ? (LC_CHIP_ES[s.l] ?? s.l) : s.l}</span>
                 ))}
               </div>
             </div>
             <div className="lc-card fade-in">
-              <div style={{display:"flex",alignItems:"center",gap:"8px",marginBottom:"4px"}}><div style={{width:"8px",height:"8px",borderRadius:"50%",background:"#10B981"}} /><div className="lc-card-name">Help Desk Support</div></div>
-              <div className="lc-card-desc">IT help desk lifecycle — handles ticket assignment, escalation, vendor waits, and user-confirmation flows with full audit trail.</div>
+              <div style={{display:"flex",alignItems:"center",gap:"8px",marginBottom:"4px"}}><div style={{width:"8px",height:"8px",borderRadius:"50%",background:"#10B981"}} /><div className="lc-card-name">{lang === "es" ? "Mesa de ayuda" : "Help Desk Support"}</div></div>
+              <div className="lc-card-desc">{lang === "es" ? "Ciclo de mesa de ayuda de TI: asignación de tickets, escalamiento, esperas de proveedores y confirmación del usuario, con auditoría completa." : "IT help desk lifecycle — handles ticket assignment, escalation, vendor waits, and user-confirmation flows with full audit trail."}</div>
               <div className="lc-card-stages">
                 {[{l:"New Ticket",c:"#6366F1",t:"#A5B4FC"},{l:"Assigned",c:"#F59E0B",t:"#FCD34D"},{l:"In Progress",c:"#3B82F6",t:"#93C5FD"},{l:"Pending User",c:"#F97316",t:"#FDBA74"},{l:"Pending Vendor",c:"#EF4444",t:"#FCA5A5"},{l:"Escalated",c:"#EC4899",t:"#F9A8D4"},{l:"Resolved",c:"#10B981",t:"#6EE7B7"},{l:"Reopened",c:"#8B5CF6",t:"#C4B5FD"}].map(s => (
-                  <span key={s.l} className="lc-chip" style={{borderColor:s.c,color:s.t}}>{s.l}</span>
+                  <span key={s.l} className="lc-chip" style={{borderColor:s.c,color:s.t}}>{lang === "es" ? (LC_CHIP_ES[s.l] ?? s.l) : s.l}</span>
                 ))}
               </div>
             </div>
@@ -2489,7 +2510,7 @@ export function LandingView({ onSignIn, focusVideo = false }) {
         <p>{tl("cta_p")}</p>
         <div className="cta-actions">
           <button className="btn-hero btn-hero-primary" onClick={ctaClick(onSignIn)}>{tl("hero_trial")}</button>
-          <button className="btn-hero btn-hero-outline" onClick={ctaClick(onSignIn)}>Schedule a demo</button>
+          <button className="btn-hero btn-hero-outline" onClick={ctaClick(() => document.getElementById("arena")?.scrollIntoView({ behavior: "smooth", block: "center" }))}>{lang === "es" ? "Ver el video" : "Watch the video"}</button>
         </div>
       </section>
 
