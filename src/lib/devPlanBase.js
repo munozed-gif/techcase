@@ -102,6 +102,7 @@ export function alignWithObjects(activities, objects, lang = 'es') {
     if (used.has(i) || (!isCustomObject(o) && !stated)) return;
     const verb = o.action === 'modify' ? (es ? 'Modificar' : 'Modify')
       : o.action === 'reuse' ? (es ? 'Verificar y reutilizar' : 'Verify and reuse')
+      : o.action === 'remove' ? (es ? 'Eliminar' : 'Remove')
       : isCustomObject(o) ? (es ? 'Desarrollar' : 'Build')
       : /config|auth|fiori/.test(o.kind ?? '') ? (es ? 'Configurar' : 'Configure') : (es ? 'Implementar' : 'Implement');
     // Names that already start with an action noun ("Configuración del Cockpit…") keep their own wording.

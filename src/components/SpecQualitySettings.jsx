@@ -68,7 +68,8 @@ function HoursCatalog({ ssCtx }) {
           <div className="font-semibold text-sm text-gray-800">Objetos que ya existen en SAP</div>
           <label className="flex items-center gap-2">Modificar un objeto existente: <input type="number" min="0" max="100" value={draft.modify_pct} onChange={e => setNum('modify_pct', e.target.value)} className={inp} /> % de las horas del catálogo</label>
           <label className="flex items-center gap-2">Reutilizar sin cambios (solo verificar): <input type="number" min="0" max="100" value={draft.reuse_pct} onChange={e => setNum('reuse_pct', e.target.value)} className={inp} /> % de las horas del catálogo</label>
-          <p className="text-gray-500">La columna "Acción" de la tabla de objetos de la spec (Nuevo / Modificar / Reutilizar) sale del análisis del contexto compilado, que busca en SAP el desarrollo existente del caso.</p>
+          <label className="flex items-center gap-2">Eliminar un objeto de una solución anterior (borrar, revisar usos, transporte): <input type="number" min="0" max="100" value={draft.remove_pct ?? 10} onChange={e => setNum('remove_pct', e.target.value)} className={inp} /> % de las horas del catálogo</label>
+          <p className="text-gray-500">La columna "Acción" de la tabla de objetos de la spec (Nuevo / Modificar / Reutilizar / Eliminar) sale del análisis del contexto compilado, que busca en SAP el desarrollo existente del caso.</p>
         </div>
       </div>
       <div className="flex items-center justify-end gap-2">

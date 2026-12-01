@@ -3673,7 +3673,7 @@ Generate the specification with EXACTLY these sections in order:
 
 | # | Object | Type | Action | Complexity | Description |
 |---|--------|------|--------|------------|-------------|
-| 1 | Z[NAME] | [type] | [New / Modify / Reuse] | [Low / Medium / High] | [description] |
+| 1 | Z[NAME] | [type] | [New / Modify / Reuse / Remove] | [Low / Medium / High] | [description] |
 
 (Complexity is required for every object: Low, Medium or High — in the output language. Do NOT write hours: the platform calculates them from the object type and complexity.)
 (Action is required for every object, in the output language: New = to build; Modify = an object that ALREADY EXISTS in SAP for this case (see the analysis section "Existing development of the case" / "Desarrollo existente del caso") and must be changed — use its exact SAP name and say in Description what changes; Reuse = an existing object used as is, only verified. Never list a new object for something that already exists: modify or reuse it. Without that section, every object is New.)
@@ -4231,7 +4231,7 @@ Generate with EXACTLY these sections:
 
 | # | Object | Type | Action | Complexity | Description |
 |---|--------|------|--------|------------|-------------|
-| 1 | Z[NAME] | [type] | [New / Modify / Reuse] | [Low / Medium / High] | [description] |
+| 1 | Z[NAME] | [type] | [New / Modify / Reuse / Remove] | [Low / Medium / High] | [description] |
 
 (Complexity is required for every object: Low, Medium or High — in the output language. Do NOT write hours: the platform calculates them from the object type and complexity.)
 (Action is required for every object, in the output language: New = to build; Modify = an object that ALREADY EXISTS in SAP for this case (see the analysis section "Existing development of the case" / "Desarrollo existente del caso") and must be changed — use its exact SAP name and say in Description what changes; Reuse = an existing object used as is, only verified. Never list a new object for something that already exists: modify or reuse it. Without that section, every object is New.)
@@ -4391,7 +4391,7 @@ Generate with EXACTLY these sections:
 
 | # | Object | Type | Action | Complexity | Description |
 |---|--------|------|--------|------------|-------------|
-| 1 | Z[NAME] | [type] | [New / Modify / Reuse] | [Low / Medium / High] | [description per customer proposal] |
+| 1 | Z[NAME] | [type] | [New / Modify / Reuse / Remove] | [Low / Medium / High] | [description per customer proposal] |
 
 (Complexity is required for every object: Low, Medium or High — in the output language. Do NOT write hours: the platform calculates them from the object type and complexity.)
 (Action is required for every object, in the output language: New = to build; Modify = an object that ALREADY EXISTS in SAP for this case (see the analysis section "Existing development of the case" / "Desarrollo existente del caso") and must be changed — use its exact SAP name and say in Description what changes; Reuse = an existing object used as is, only verified. Never list a new object for something that already exists: modify or reuse it. Without that section, every object is New.)

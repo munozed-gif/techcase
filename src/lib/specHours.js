@@ -32,16 +32,18 @@ export const DEFAULT_SPEC_HOURS = {
   // Objects that already exist in SAP (found by the compiled-context analysis): % of the catalog hours.
   modify_pct: 50,                        // "Modificar": revise the existing object (read, change, retest)
   reuse_pct: 10,                         // "Reutilizar": used as is, only verified
+  remove_pct: 10,                        // "Eliminar": an object of a previous solution taken out (delete, check where-used, transport)
 };
 
-/** Action of an object: new, modify an existing one, or reuse an existing one as is. */
+/** Action of an object: new, modify an existing one, reuse an existing one as is, or remove an existing one. */
 export function normalizeAction(v) {
   const t = String(v ?? '').toLowerCase();
+  if (/elimin|remov|borra|delete|retir|limpieza|clean ?up|desactiv|deactivat/.test(t)) return 'remove';
   if (/reutiliz|reus|sin cambio|as is|tal cual|existente sin/.test(t)) return 'reuse';
   if (/modific|modify|ajust|adapt|cambi|ampli|extend|revis/.test(t)) return 'modify';
   return 'new';
 }
-const ACTION_LABEL = { es: { new: 'Nuevo', modify: 'Modificar', reuse: 'Reutilizar' }, en: { new: 'New', modify: 'Modify', reuse: 'Reuse' } };
+const ACTION_LABEL = { es: { new: 'Nuevo', modify: 'Modificar', reuse: 'Reutilizar', remove: 'Eliminar' }, en: { new: 'New', modify: 'Modify', reuse: 'Reuse', remove: 'Remove' } };
 
 export function specHoursSettings(settings) {
   const s = settings?.spec_hours ?? {};
@@ -133,7 +135,8 @@ export function computeEstimate(objects, { settings, estCtx, scenarios = 0, over
     const full = (cfg.catalog[o.kind] ?? cfg.catalog.other)[complexity] ?? cfg.catalog.other.medium;
     // An existing object is revised (modify_pct) or only verified (reuse_pct), not built from scratch.
     const base = action === 'modify' ? full * (Number(cfg.modify_pct) || 0) / 100
-      : action === 'reuse' ? full * (Number(cfg.reuse_pct) || 0) / 100 : full;
+      : action === 'reuse' ? full * (Number(cfg.reuse_pct) || 0) / 100
+      : action === 'remove' ? full * (Number(cfg.remove_pct ?? 10) || 0) / 100 : full;
     const std = ov.hours !== undefined && ov.hours !== null && ov.hours !== '' ? Number(ov.hours) : base;
     const mode = modeOf(o.kind);
     return { ...o, action, complexity, std: r1(std), mode, arena: arenaHours(std, mode, seniority, factors, { liveCheck }), overridden: !!(ov.hours ?? ov.complexity) };
@@ -168,11 +171,12 @@ function objectsTable(est, es) {
 // "; 2 existing objects to modify at 50 % and 1 to reuse at 10 %" — empty when every object is new.
 function existingNote(est, es) {
   const m = est.rows.filter(r => r.action === 'modify').length, u = est.rows.filter(r => r.action === 'reuse').length;
-  if (!m && !u) return '';
+  const d = est.rows.filter(r => r.action === 'remove').length;
+  if (!m && !u && !d) return '';
   const c = est.cfg;
   const parts = es
-    ? [m ? `${m} existente${m > 1 ? 's' : ''} a modificar al ${raw(c.modify_pct, true)} %` : '', u ? `${u} a reutilizar al ${raw(c.reuse_pct, true)} %` : '']
-    : [m ? `${m} existing to modify at ${c.modify_pct}%` : '', u ? `${u} to reuse at ${c.reuse_pct}%` : ''];
+    ? [m ? `${m} existente${m > 1 ? 's' : ''} a modificar al ${raw(c.modify_pct, true)} %` : '', u ? `${u} a reutilizar al ${raw(c.reuse_pct, true)} %` : '', d ? `${d} a eliminar al ${raw(c.remove_pct ?? 10, true)} %` : '']
+    : [m ? `${m} existing to modify at ${c.modify_pct}%` : '', u ? `${u} to reuse at ${c.reuse_pct}%` : '', d ? `${d} to remove at ${c.remove_pct ?? 10}%` : ''];
   return '; ' + parts.filter(Boolean).join(es ? ' y ' : ' and ');
 }
 
