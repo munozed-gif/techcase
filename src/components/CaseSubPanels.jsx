@@ -7234,7 +7234,14 @@ Industry: ${caseData.area_industry ?? ''}
 Customer Notes / Description:
 ${customerContent || '(see attached documents)'}
 
-${docNote}
+${docNote}${(() => {
+  // What the customer already decided weighs more than the documents: the answers to the questions and, after the
+  // technical tests, the chosen alternative. The analysis must describe the requirement as it stands today.
+  const answered = (questions ?? []).filter(q => q?.status === 'answered' && String(q.answer ?? '').trim());
+  const qa = answered.length ? questionsPromptBlock(answered) : '';
+  const dec = specDecision ? decisionContextBlock(specDecision) : '';
+  return (qa || dec) ? `\n${qa}${dec ? `\n${dec}\nIn "Suggested Technical Approach", "Risks" and "Open Questions" describe the CHOSEN alternative (its extension point, objects and open points), not the approaches the customer rejected; keep the scope given by the customer answers.` : ''}\n` : '';
+})()}
 
 Based on ALL the information above and the document content provided, produce a structured analysis in ${langName} with the following sections. Use only bullet points — do not use sub-headings (###) inside sections.
 
