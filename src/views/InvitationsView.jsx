@@ -97,7 +97,8 @@ export function InvitationsView({ auth }) {
   // Same e-mail that is sent, with sample data in place of each recipient's.
   const previewHtml = tpl.sections?.length ? buildInviteEmail(tpl, role, tpl.lang !== "en")
     .replace(/\{nombre\}/g, "María").replace(/\{empresa\}/g, L("Example Corp.", "Empresa Ejemplo"))
-    .replace(/\{\{invite_url\}\}|\{\{unsubscribe_url\}\}/g, "#") : "";
+    .replace(/\{\{invite_url\}\}|\{\{unsubscribe_url\}\}/g, "#")
+    .replace(/\{\{site_url\}\}/g, window.location.origin).replace(/\{\{site_host\}\}/g, window.location.host) : "";
   const blockLabel = key => { const b = INVITE_BLOCKS.find(x => x.key === key); return b ? (es ? b.es : b.en) : key; };
 
   return (

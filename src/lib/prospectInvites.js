@@ -4,7 +4,7 @@
 import { estimationFactors } from "./estimation.js";
 
 export const INVITE_ROLES = [
-  { id: "client",     en: "Clients (companies)", es: "Clientes (empresas)",  audienceEn: "IT managers and SAP owners of companies that run SAP", audienceEs: "Gerentes de TI y responsables de SAP de empresas que usan SAP", goalEn: "create their account and first case, or ask for a demo", goalEs: "crear su cuenta y su primer caso, o pedir una demo", ctaEn: "Create my account", ctaEs: "Crear mi cuenta" },
+  { id: "client",     en: "Clients (companies)", es: "Clientes (empresas)",  audienceEn: "IT managers and SAP owners of companies that run SAP", audienceEs: "Gerentes de TI y responsables de SAP de empresas que usan SAP", goalEn: "create their account and first case", goalEs: "crear su cuenta y su primer caso", ctaEn: "Create my account", ctaEs: "Crear mi cuenta" },
   { id: "consultant", en: "SAP consultants",     es: "Consultores SAP",      audienceEn: "Freelance SAP consultants (functional and technical)", audienceEs: "Consultores SAP freelance (funcionales y técnicos)", goalEn: "sign up and complete their profile", goalEs: "registrarse y completar su perfil", ctaEn: "Join as a consultant", ctaEs: "Unirme como consultor" },
   { id: "headhunter", en: "Headhunters",         es: "Headhunters",          audienceEn: "Recruiters of SAP profiles", audienceEs: "Reclutadores de perfiles SAP", goalEn: "join and present candidates", goalEs: "unirse y presentar candidatos", ctaEn: "Join as a headhunter", ctaEs: "Unirme como headhunter" },
   { id: "seller",     en: "Sellers",             es: "Vendedores",           audienceEn: "Independent sales people with SAP customers", audienceEs: "Comerciales independientes con clientes SAP", goalEn: "sign up and register opportunities", goalEs: "registrarse y cargar oportunidades", ctaEn: "Join as a seller", ctaEs: "Unirme como vendedor" },
@@ -15,6 +15,9 @@ export const INVITE_ROLES = [
 export const INVITE_BLOCKS = [
   { key: "greeting",   en: "Personal greeting (name, company)", es: "Saludo personalizado (nombre, empresa)",
     guide: "One or two warm lines addressed to {nombre} (and {empresa} when relevant). Do not invent facts about the person.",
+    roles: { client: "on", consultant: "on", headhunter: "on", seller: "on", partner: "on" } },
+  { key: "video",      en: "Promotional video (image linked to the landing)", es: "Video promocional (imagen con enlace a la landing)",
+    fixed: true, guide: "Added by the platform: the video image with a link to watch it on the landing page. No text from the AI.",
     roles: { client: "on", consultant: "on", headhunter: "on", seller: "on", partner: "on" } },
   { key: "problem",    en: "The problem we solve", es: "El problema que resolvemos",
     guide: "The pain of the audience in their own terms (slow SAP support, unclear estimates, dependency on a few experts, rework) and why it matters.",
@@ -59,7 +62,7 @@ export const INVITE_BLOCKS = [
     guide: "2 or 3 short questions and answers this audience would ask before joining.",
     roles: { client: "opt", consultant: "opt", headhunter: "opt", seller: "opt", partner: "opt" } },
   { key: "cta",        en: "Call to action", es: "Botón de acción",
-    guide: "One closing line that invites to press the button (sign up / ask for a demo). The button itself is added by the platform.",
+    guide: "One closing line that invites to press the button to sign up. Do not offer a demo or a meeting. The button itself is added by the platform.",
     roles: { client: "on", consultant: "on", headhunter: "on", seller: "on", partner: "on" } },
 ];
 
@@ -134,7 +137,7 @@ export function defaultTemplate(role, settings, es = true) {
 export function buildInvitePrompt(tpl, role) {
   const r = INVITE_ROLES.find(x => x.id === role);
   const es = tpl.lang === "es";
-  const sel = (tpl.blocks ?? []).filter(b => b.on).map(b => INVITE_BLOCKS.find(x => x.key === b.key)).filter(Boolean);
+  const sel = (tpl.blocks ?? []).filter(b => b.on).map(b => INVITE_BLOCKS.find(x => x.key === b.key)).filter(b => b && !b.fixed);
   return `Write a promotional invitation e-mail to join the platform.
 
 AUDIENCE: ${es ? r.audienceEs : r.audienceEn}
@@ -157,6 +160,27 @@ Answer ONLY with this JSON:
 const esc = t => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** Sections → e-mail body HTML (dark e-mail layout of buildEmailHtml). */
+// Promotional video block: the poster of the landing video, linked to the landing's video section.
+// {{site_url}} is replaced with the platform address when sending.
+export function videoBlockHtml(es) {
+  const L = (en, sp) => (es ? sp : en);
+  return `<h3 style="margin:22px 0 10px;color:#ffffff;font-size:16px;font-weight:700">${L("See the platform in action", "Mira la plataforma en acción")}</h3>
+<a href="{{site_url}}/#arena" style="display:block;text-decoration:none"><img src="{{site_url}}/media/arena-promo-poster.jpg" width="448" alt="${L("Arena Solutions Platform promotional video", "Video promocional de Arena Solutions Platform")}" style="display:block;width:100%;max-width:448px;height:auto;border:0;border-radius:12px"></a>
+<p style="margin:10px 0 14px;text-align:center"><a href="{{site_url}}/#arena" style="display:inline-block;color:#93c5fd;font-size:13px;font-weight:700;text-decoration:none;border:1px solid rgba(79,110,247,0.5);border-radius:999px;padding:7px 16px">${L("Watch the video", "Ver el video")}</a></p>`;
+}
+
+// The body: the AI sections in their order, with the fixed blocks (video) placed where they are in the block list.
+export function inviteBodyHtml(tpl, es, sample = {}) {
+  const sections = tpl.sections ?? [];
+  const order = (tpl.blocks ?? []).map(b => b.key);
+  const videoOn = (tpl.blocks ?? []).some(b => b.key === "video" && b.on);
+  if (!videoOn) return sectionsToHtml(sections, sample);
+  const vi = order.indexOf("video");
+  let at = sections.findIndex(s => order.indexOf(s.key) > vi);
+  if (at < 0) at = sections.length;
+  return sectionsToHtml(sections.slice(0, at), sample) + videoBlockHtml(es) + sectionsToHtml(sections.slice(at), sample);
+}
+
 export function sectionsToHtml(sections, sample = {}) {
   const fill = t => String(t ?? "").replace(/\{nombre\}/g, sample.nombre ?? "{nombre}").replace(/\{empresa\}/g, sample.empresa ?? "{empresa}");
   return (sections ?? []).map(s => {
