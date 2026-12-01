@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, FileUp, Loader2, RefreshCw, Send, Settings2, Trash2, Users, X } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
+import { ProspectSearch } from "./ProspectContacts.jsx";
 import { buildEmailHtml } from "../lib/utils.js";
 import { INVITE_ROLES, INVITE_STATUS, SKIP_REASONS, parseRecipients, inviteBodyHtml, inviteUtm } from "../lib/prospectInvites.js";
 
@@ -103,6 +104,11 @@ export function InviteRecipients({ role, tpl, dirty, es, settings, ssCtx, auth }
         p_recipients: valid.map(({ email, first_name, last_name, company }) => ({ email, first_name, last_name, company })),
       });
       if (error) throw error;
+      // The recipients join the prospects list (or complete their data there), with this role when they have none.
+      try {
+        await supabase.rpc("prospect_contacts_upsert", { p_contacts: valid.map(({ email, first_name, last_name, company }) => ({ email, first_name, last_name, company })),
+          p_role: role, p_source: "invitation" });
+      } catch { /* the list is a convenience: the send already happened */ }
       setResult(data); setList([]); setText(""); setConfirm(false);
       loadHistory();
     } catch (e) { setErr(e?.message ?? String(e)); }
@@ -148,6 +154,9 @@ export function InviteRecipients({ role, tpl, dirty, es, settings, ssCtx, auth }
           </div>
         )}
 
+        <ProspectSearch es={es} role={role} inList={new Set(list.map(x => x.email.toLowerCase()))}
+          onPick={c => setList(prev => prev.some(x => x.email.toLowerCase() === c.email.toLowerCase()) ? prev
+            : [...prev, { email: c.email.toLowerCase(), first_name: c.first_name ?? "", last_name: c.last_name ?? "", company: c.company ?? "", valid: true }])} />
         <textarea value={text} onChange={e => setText(e.target.value)} rows={4} className={`${inp} font-mono text-xs`}
           placeholder={L("One per line: e-mail, first name, last name, company\nana@acme.com, Ana, Pérez, ACME", "Uno por línea: correo, nombre, apellido, empresa\nana@acme.com, Ana, Pérez, ACME")} />
         <div className="flex flex-wrap gap-2 mt-2">

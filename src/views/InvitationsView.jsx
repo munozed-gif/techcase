@@ -9,6 +9,7 @@ import { useSystemSettings, usePermissions } from "../hooks/useSystemSettings.js
 import { callClaude } from "../lib/utils.js";
 import { InviteRecipients, buildInviteEmail } from "../components/InviteRecipients.jsx";
 import { InviteResults } from "../components/InviteResults.jsx";
+import { ProspectContacts } from "../components/ProspectContacts.jsx";
 import { INVITE_ROLES, INVITE_BLOCKS, blocksForRole, defaultFacts, defaultTemplate, buildInvitePrompt } from "../lib/prospectInvites.js";
 
 const KEY = "prospect_invite_templates";
@@ -40,7 +41,7 @@ export function InvitationsView({ auth }) {
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState(null);
   const [device, setDevice] = useState("desktop");
-  const [view, setView] = useState("compose"); // compose | results
+  const [view, setView] = useState("compose"); // compose | results | prospects
   useEffect(() => { setTpl(initial); setDirty(false); setErr(null); setSavedAt(null); }, [role]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!dirty) setTpl(initial); }, [initial]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -109,13 +110,13 @@ export function InvitationsView({ auth }) {
       </div>
 
       <div className="inline-flex rounded-xl border border-gray-200 dark:border-white/10 p-0.5 bg-gray-50 dark:bg-white/5">
-        {[["compose", L("Design and send", "Diseñar y enviar")], ["results", L("Results", "Resultados")]].map(([k, lb]) => (
+        {[["compose", L("Design and send", "Diseñar y enviar")], ["results", L("Results", "Resultados")], ["prospects", L("Prospects", "Prospectos")]].map(([k, lb]) => (
           <button key={k} type="button" onClick={() => setView(k)}
             className={`px-3 py-1.5 text-sm font-semibold rounded-lg ${view === k ? "bg-white dark:bg-gray-800 text-blue-700 dark:text-blue-300 shadow-sm" : "text-gray-500 dark:text-white/50"}`}>{lb}</button>
         ))}
       </div>
 
-      {view === "results" ? <InviteResults es={es} settings={settings} ssCtx={ssCtx} auth={auth} /> : (<>
+      {view === "prospects" ? <ProspectContacts es={es} /> : view === "results" ? <InviteResults es={es} settings={settings} ssCtx={ssCtx} auth={auth} /> : (<>
       {/* Role tabs */}
       <div className="flex gap-1 border-b border-gray-200 dark:border-white/10 overflow-x-auto">
         {INVITE_ROLES.map(x => (
