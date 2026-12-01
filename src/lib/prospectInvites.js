@@ -165,8 +165,8 @@ const esc = t => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").re
 export function videoBlockHtml(es) {
   const L = (en, sp) => (es ? sp : en);
   return `<h3 style="margin:22px 0 10px;color:#ffffff;font-size:16px;font-weight:700">${L("See the platform in action", "Mira la plataforma en acción")}</h3>
-<a href="{{site_url}}/#arena" style="display:block;text-decoration:none"><img src="{{site_url}}/media/arena-promo-poster.jpg" width="448" alt="${L("Arena Solutions Platform promotional video", "Video promocional de Arena Solutions Platform")}" style="display:block;width:100%;max-width:448px;height:auto;border:0;border-radius:12px"></a>
-<p style="margin:10px 0 14px;text-align:center"><a href="{{site_url}}/#arena" style="display:inline-block;color:#93c5fd;font-size:13px;font-weight:700;text-decoration:none;border:1px solid rgba(79,110,247,0.5);border-radius:999px;padding:7px 16px">${L("Watch the video", "Ver el video")}</a></p>`;
+<a href="{{site_url}}/video" style="display:block;text-decoration:none"><img src="{{site_url}}/media/arena-promo-poster.jpg" width="448" alt="${L("Arena Solutions Platform promotional video", "Video promocional de Arena Solutions Platform")}" style="display:block;width:100%;max-width:448px;height:auto;border:0;border-radius:12px"></a>
+<p style="margin:10px 0 14px;text-align:center"><a href="{{site_url}}/video" style="display:inline-block;color:#93c5fd;font-size:13px;font-weight:700;text-decoration:none;border:1px solid rgba(79,110,247,0.5);border-radius:999px;padding:7px 16px">${L("Watch the video", "Ver el video")}</a></p>`;
 }
 
 // The body: the AI sections in their order, with the fixed blocks (video) placed where they are in the block list.

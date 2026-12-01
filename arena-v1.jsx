@@ -732,6 +732,9 @@ const _prospectInviteMatch = typeof window !== 'undefined' && window.location.pa
 const _unsubscribeMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/unsubscribe\/([a-f0-9]+)\/?$/);
 // Intercept /tech-report/:token — technical tests report for the customer (decision on the alternatives)
 const _techReportMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/tech-report\/([0-9a-f-]{36})\/?$/);
+// /landing and /video — always the public landing (also for visitors who signed in before on this browser, who get
+// the login at /); /video scrolls to the promotional video and plays it. Linked from the invitation e-mails.
+const _landingMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/(landing|video)\/?$/);
 
 // Renders children only when the role permission matrix allows `cap` (inside the settings provider).
 function PermGate({ auth, cap, fallback = null, children }) {
@@ -901,6 +904,14 @@ export default function App() {
   if (_prospectInviteMatch) return withLegal(<ProspectInviteView token={_prospectInviteMatch[1]} />);
   if (_unsubscribeMatch) return withLegal(<ProspectInviteView token={_unsubscribeMatch[1]} unsubscribe />);
   if (_techReportMatch) return withLegal(<TechReportView token={_techReportMatch[1]} />);
+  if (_landingMatch) return (
+    <SystemSettingsProvider>
+      <LandingView focusVideo={_landingMatch[1] === 'video'} onSignIn={() => {
+        try { localStorage.setItem('arena_returning', '1'); } catch {}
+        window.location.href = '/';
+      }} />
+    </SystemSettingsProvider>
+  );
 
   // /join/:token — show branded join screen before any auth check
   if (_joinMatch) {

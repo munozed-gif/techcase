@@ -27,7 +27,7 @@ export function buildInviteEmail(tpl, role, es) {
     footerNote: L("You receive this invitation because we think the platform can help you.", "Recibes esta invitación porque creemos que la plataforma te puede ayudar.")
       + ` <a href="{{unsubscribe_url}}" style="color:#64748b;text-decoration:underline">${L("Do not send me more invitations", "No quiero recibir más invitaciones")}</a>`,
     // Logo and name link to the landing page; the site address under them ({{site_url}} / {{site_host}} are filled when sending).
-    brandUrl: "{{site_url}}", logoSrc: "{{site_url}}/pwa-192x192.png", websiteLabel: "{{site_host}}",
+    brandUrl: "{{site_url}}/landing", logoSrc: "{{site_url}}/pwa-192x192.png", websiteLabel: "{{site_host}}",
     bottomNote: L("Invitation from <span style=\"color:#4F6EF7\">Arena Solutions Platform</span>.", "Invitación de <span style=\"color:#4F6EF7\">Arena Solutions Platform</span>."),
   });
 }

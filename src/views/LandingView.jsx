@@ -1332,7 +1332,7 @@ const LC_STAGES = [
 // (under the frame) brings the band back and replays it with sound.
 const PV_END_AT = 19.9; // stop on the end card (the video is 20 s)
 
-function ArenaPromoSection({ tl, lang, onSignIn, bullets }) {
+function ArenaPromoSection({ tl, lang, onSignIn, bullets, focus = false }) {
   const reduceMotion = typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const [phase, setPhase] = useState(reduceMotion ? "done" : "band"); // band | done
   const [animate, setAnimate] = useState(false); // run the reveal animations (not on first render when reduced motion)
@@ -1362,6 +1362,14 @@ function ArenaPromoSection({ tl, lang, onSignIn, bullets }) {
     io.observe(el);
     return () => io.disconnect();
   }, [phase]);
+
+  // Opened from /video (invitation e-mails): bring the band on screen once the page has laid out; the observer
+  // above then plays it (muted: browsers block sound until the visitor interacts; "Watch again" plays it with sound).
+  useEffect(() => {
+    if (!focus) return;
+    const t = setTimeout(() => (bandRef.current ?? smallRef.current)?.scrollIntoView({ behavior: "smooth", block: "center" }), 600);
+    return () => clearTimeout(t);
+  }, [focus]);
 
   const played = useRef(false);
   function finish(reachedEnd = false) {
@@ -1674,7 +1682,7 @@ function DemoCarousel({ tl }) {
   );
 }
 
-export function LandingView({ onSignIn }) {
+export function LandingView({ onSignIn, focusVideo = false }) {
   // One page view per visit of the landing (statistics in Settings → Visits).
   useEffect(() => { trackLanding("pageview"); }, []);
   const [lang, setLang] = useState(() => {
@@ -2105,7 +2113,7 @@ export function LandingView({ onSignIn }) {
 
       {/* ARENA SHOWCASE */}
       {showPromoVideo ? (
-        <ArenaPromoSection tl={tl} lang={lang} onSignIn={onSignIn} bullets={
+        <ArenaPromoSection tl={tl} lang={lang} onSignIn={onSignIn} focus={focusVideo} bullets={
             <div className="arena-bullets">
               {[
                 {icon:"🌌",bg:"rgba(37,99,235,.15)",tk:"ab1t",dk:"ab1d"},
