@@ -6255,7 +6255,11 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
           aiSuggested: true,
           // Kept by the new spec: same object, with its status, code and history.
           ...(prev ? { ...prev, phase: (item.phase && BP_PHASES.some(p => p.id === item.phase)) ? item.phase : prev.phase,
-                       description: (_rule?.prefix ?? '') + (item.description ?? prev.description ?? ''), order: i + 1, dependsOn: [], aiSuggested: true } : {}),
+                       description: (_rule?.prefix ?? '') + (item.description ?? prev.description ?? ''), order: i + 1, dependsOn: [], aiSuggested: true,
+                       // What the new spec asks of the object changed: its code from the previous spec is not proposed again;
+                       // it is generated anew (from the version in SAP when it was already written).
+                       ...((_rule?.prefix ?? '') + (item.description ?? '') !== (prev.description ?? '') && ['review', 'generated', 'done', 'error', 'inactive', 'unverified'].includes(prev.status)
+                         ? { status: 'planned', generatedCode: null, error: null, specChangedAt: new Date().toISOString(), prevSpecStatus: prev.status } : {}) } : {}),
         };
       });
       parsed.forEach((item, i) => {
