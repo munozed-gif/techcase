@@ -4,6 +4,7 @@
 // entry, whether they are billable. Superseded activities keep their hours and leave the progress of the current
 // plan; PlanVersionsCard shows planned / logged / billable per version.
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { History, Loader2, X } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 
@@ -56,10 +57,11 @@ export function ClosePlanModal({ previous, timeEntries, auth, caseId, newVersion
   const planned = previous.reduce((s, a) => s + (Number(a.est_hours) || 0), 0);
   const logged = previous.reduce((s, a) => s + entriesOf(a.id).reduce((t, e) => t + (Number(e.hours) || 0), 0), 0);
   const adding = Object.values(add).reduce((s, x) => s + (Number(x?.hours) || 0), 0);
-  return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col">
-        <div className="flex items-start gap-2 px-5 py-4 border-b border-gray-100">
+  // Rendered on document.body: inside the case panels (transformed containers) a fixed overlay is clipped.
+  return createPortal(
+    <div className="fixed inset-0 z-[1000] bg-black/50 flex items-center justify-center p-3 sm:p-6">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-4xl max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden">
+        <div className="flex items-start gap-2 px-5 py-4 border-b border-gray-100 shrink-0">
           <History size={18} className="text-violet-600 mt-0.5" />
           <div className="flex-1">
             <p className="font-semibold text-gray-900">{L(`Close the previous plan (v${oldVersions})`, `Cerrar el plan anterior (v${oldVersions})`)}</p>
@@ -68,7 +70,7 @@ export function ClosePlanModal({ previous, timeEntries, auth, caseId, newVersion
           </div>
           <button onClick={onCancel} className="text-gray-400 hover:text-gray-700"><X size={16} /></button>
         </div>
-        <div className="overflow-auto px-5 py-3 space-y-3">
+        <div className="overflow-auto flex-1 min-h-0 px-5 py-3 space-y-3">
           <table className="w-full text-xs">
             <thead className="text-gray-500"><tr className="text-left border-b border-gray-100">
               <th className="py-1 pr-2">{L("Activity", "Actividad")}</th><th className="py-1 pr-2 text-right">{L("Planned", "Plan.")}</th>
@@ -108,13 +110,14 @@ export function ClosePlanModal({ previous, timeEntries, auth, caseId, newVersion
           <p className="text-[11px] text-gray-400">{L("The hours are added as your time entries, dated today. Approved entries keep their billable mark.", "Las horas se agregan como registros tuyos con fecha de hoy. Los registros ya aprobados mantienen su marca de facturable.")}</p>
           {err && <p className="text-xs text-red-600">{err}</p>}
         </div>
-        <div className="flex justify-end gap-2 px-5 py-3 border-t border-gray-100">
+        <div className="flex justify-end gap-2 px-5 py-3 border-t border-gray-100 shrink-0 bg-white">
           <button onClick={onCancel} className="px-3 py-1.5 text-xs text-gray-600">{L("Cancel", "Cancelar")}</button>
           <button disabled={busy} onClick={save} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 text-white disabled:opacity-50 flex items-center gap-1">
             {busy && <Loader2 size={12} className="animate-spin" />}{L(`Close plan v${oldVersions} and add the new plan`, `Cerrar el plan v${oldVersions} y agregar el plan nuevo`)}</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
