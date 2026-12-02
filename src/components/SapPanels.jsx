@@ -6901,7 +6901,7 @@ Answer ONLY with JSON:
       ] : [
       { k: 'gen', label: L('Code generation', 'Generación del código'),
         state: o.status === 'generating' ? 'run' : o.generatedCode ? 'done' : 'todo',
-        note: o.generatedCode ? `${String(o.generatedCode).split('\n').length} ${L('lines', 'líneas')}${o.reviewSource != null ? L(' · revision of the version in SAP', ' · revisión de la versión en SAP') : ''}` : '' },
+        note: o.generatedCode ? `${String(o.generatedCode).split('\n').length} ${L('lines', 'líneas')}${o.reviewSource != null ? L(' · revision of the version in SAP', ' · revisión de la versión en SAP') : ''}` : o.reviewNotesAll ? L('notes saved for the generation — unfold to see them', 'notas guardadas para la generación — despliega para verlas') : canDevelop ? L('unfold to add notes before generating', 'despliega para agregar notas antes de generar') : '' },
       { k: 'cov', label: L('Coverage check', 'Verificación de cobertura'),
         state: coverageRunning.has(o.id) ? 'run' : !cov ? 'todo' : cov.verdict === 'error' ? 'error' : cov.verdict === 'ok' && !covFlags ? 'done' : 'warn',
         note: coverageRunning.has(o.id) ? L('the AI is comparing the code with the requirements…', 'la IA está comparando el código con los requerimientos…')
@@ -6922,6 +6922,35 @@ Answer ONLY with JSON:
     ];
     // Contents shown when a step is unfolded.
     const box = 'mt-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 px-3 py-2 text-xs text-gray-700 dark:text-white/70';
+    // Notes before the first generation (the review notes exist only once there is code): saved as round 1.
+    const bodiesGen = ob => {
+      if (ob.generatedCode || isManual || !canDevelop) return null;
+      const draft = preNoteDraft[ob.id] ?? '';
+      const save = run => {
+        const note = draft.trim();
+        if (!note) return;
+        const round = (ob.reviewRounds ?? 0) + 1;
+        const patch = { reviewNote: note, reviewNotesAll: [String(ob.reviewNotesAll ?? '').trim(), `Round ${round}:\n${note}`].filter(Boolean).join('\n\n'), reviewRounds: round };
+        updateObj(ob.id, patch);
+        setPreNoteDraft(p => ({ ...p, [ob.id]: '' }));
+        if (run) confirmAndRun([{ ...ob, ...patch }]);
+      };
+      return (
+        <div className="mt-2 rounded-lg border border-violet-200 dark:border-violet-800 bg-white dark:bg-gray-900 px-3 py-2 space-y-1.5">
+          <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">{L('Notes for the generation', 'Notas para la generación')}</p>
+          {ob.reviewNotesAll && <pre className="text-[11px] whitespace-pre-wrap text-gray-600 dark:text-white/60 max-h-40 overflow-auto">{ob.reviewNotesAll}</pre>}
+          <textarea value={draft} onChange={e => setPreNoteDraft(p => ({ ...p, [ob.id]: e.target.value }))} rows={4}
+            placeholder={L('What the generation must do or respect (they apply from the first generation and stay for the next rounds)', 'Qué debe hacer o respetar la generación (aplican desde la primera generación y se mantienen en las rondas siguientes)')}
+            className="w-full text-xs rounded-lg border border-gray-200 dark:border-white/15 bg-white dark:bg-gray-800 px-2 py-1.5 text-gray-800 dark:text-white/80" />
+          <div className="flex gap-2 flex-wrap">
+            <button type="button" onClick={() => save(true)} disabled={!draft.trim() || running}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50">{L('Save and generate', 'Guardar y generar')}</button>
+            <button type="button" onClick={() => save(false)} disabled={!draft.trim()}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/15 text-gray-600 dark:text-white/60 disabled:opacity-50">{L('Save notes', 'Guardar notas')}</button>
+          </div>
+        </div>
+      );
+    };
     const bodies = {
       existing: implPolicy(settings).existing_detect !== 'off' ? existingPanel({ inStep: true }) : null,
       desc: o.description ? <div className={`${box} whitespace-pre-line text-sm`}>{o.description}</div> : null,
@@ -6937,7 +6966,7 @@ Answer ONLY with JSON:
         </ul>) : null,
       verify: stepVerifyDetail(o) ?? (o.error ? <p className={`${box} text-red-600 dark:text-red-400`}>{o.error}</p> : null),
       gen: (o.status === 'review' || o.incomplete) && o.generatedCode ? <div className="mt-2">{reviewPanel(o)}</div>
-        : o.generatedCode ? <pre className="mt-2 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-black/40 text-green-700 dark:text-green-300 text-xs p-3 overflow-auto max-h-[32rem] leading-relaxed">{o.generatedCode}</pre> : null,
+        : o.generatedCode ? <pre className="mt-2 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-black/40 text-green-700 dark:text-green-300 text-xs p-3 overflow-auto max-h-[32rem] leading-relaxed">{o.generatedCode}</pre> : bodiesGen(o),
       cov: null,   // rendered below (detail of the check)
       write: (stepWriteDetail(o) || (o.error && !isManual)) ? (
         <div className="mt-2 space-y-1.5">
@@ -7079,6 +7108,7 @@ Answer ONLY with JSON:
 
   // ── Review before writing ──
   const [reviewNoteDraft, setReviewNoteDraft] = useState('');
+  const [preNoteDraft, setPreNoteDraft] = useState({});   // notes for the FIRST generation of an object, by object id
   const [descOpenId, setDescOpenId] = useState(null);
   const [codeOpenId, setCodeOpenId] = useState(null);    // object whose generated code card is unfolded
   const [openSteps, setOpenSteps] = useState(() => new Set());
