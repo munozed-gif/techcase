@@ -5432,7 +5432,9 @@ ${commentOld ? `2. Code you REPLACE or that is no longer needed is NOT deleted: 
 // code (moved / unchanged) nor commented out in it. Plus: added code lines with no BEGIN mark at all.
 function modificationCheck(prevSrc, newSrc, pol, vals) {
   if (pol.modification_check === 'off' || prevSrc == null || newSrc == null) return { problems: [] };
-  const norm = l => String(l ?? '').replace(/^\s*\*+/, '').replace(/^\s*"+/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  // The final "," or "." of a chained statement changes when the chain ends earlier or later (e.g. a TYPES chain
+  // whose last type was commented out): that line was not removed.
+  const norm = l => String(l ?? '').replace(/^\s*\*+/, '').replace(/^\s*"+/, '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/\s*[.,]$/, '');
   const isComment = l => /^\*/.test(l) || /^\s*"/.test(l);
   const prevLines = String(prevSrc).replace(/\r\n/g, '\n').split('\n');
   const newLines = String(newSrc).replace(/\r\n/g, '\n').split('\n');
