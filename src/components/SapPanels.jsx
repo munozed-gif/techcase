@@ -249,7 +249,8 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   tech_test_max_tool_calls:   40,
   tech_test_keep_runs:        30,         // runs kept in the history of each case
   tech_test_instructions:     '',         // extra instructions for every technical test
-  tech_report_standby:        'on',       // 'on' | 'off' — sending a report with alternatives puts the case on standby until the customer decides
+  tech_report_standby:        'on',
+  tech_report_to_functional:  'on',       // 'on' | 'off' — a report without alternatives and verdict ready / ready with warnings moves the case to Functional Test when sent       // 'on' | 'off' — sending a report with alternatives puts the case on standby until the customer decides
   tech_report_pending_defaults: 'Accesos para mover los objetos a un paquete transportable (incluidos los campos de key user).\nAutorizaciones de los usuarios de prueba en las aplicaciones de la prueba.',
   // Hints per module, added to the technical tests of the cases that mention one of the match terms
   tech_test_module_hints: DEFAULT_MODULE_HINTS,
@@ -10128,7 +10129,9 @@ Answer ONLY with JSON:
  "dev_status":[{"item":"","status":"ok"|"fail"|"partial"|"pending","comment":""}],
  "alternatives":[{"id":"a1","title":"","description":"","clean_core":"Sí"|"No"|"Parcial","evidence":"what the system showed (when investigated)","recommended":true}],
  "discarded":[{"title":"","reason":""}],
- "pending":["…"]}`;
+ "pending":["…"],
+ "test_checklist":[{"item":"what the customer must test, in business words (screen, data, action)","expected":"the result that counts as satisfactory"}]}
+"test_checklist" (only when no alternatives): the points the functional consultant or the customer must test and confirm one by one, taken from the requirements of the case and the expected results of the run (3-12 points, no duplicates, concrete test data when known).`;
       const resp = await callClaude({ feature: 'sap_implementation', model: pol.tech_test_model || genModel,
         system: 'You are an SAP consultant writing a clear, honest report for a customer. Never invent results that are not in the data. Answer only with JSON.',
         messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], max_tokens: 6000 });
@@ -10141,6 +10144,9 @@ Answer ONLY with JSON:
         dev_status: (out.dev_status ?? []).slice(0, 20), discarded: (out.discarded ?? []).slice(0, 10),
         alternatives: (out.alternatives ?? []).slice(0, 6).map((a, i) => ({ id: String(a.id || `a${i + 1}`), title: String(a.title ?? ''), description: String(a.description ?? ''), clean_core: String(a.clean_core ?? ''), evidence: String(a.evidence ?? '').slice(0, 800), effort: '', timeline: '', recommended: !!a.recommended })),
         pending: (out.pending ?? pend).map(String).slice(0, 30),
+        test_checklist: (Array.isArray(out.test_checklist) && out.test_checklist.length ? out.test_checklist
+          : (last.expected ?? []).filter((x, i, a) => a.findIndex(y => y.expected === x.expected) === i).map(x => ({ item: x.case, expected: x.expected })))
+          .slice(0, 20).map((x, i) => ({ id: `t${i + 1}`, item: String(x.item ?? ''), expected: String(x.expected ?? '') })),
         sections: { ...REPORT_SECTION_DEFAULTS, ...(draft?.content?.sections ?? {}) },
       } });
       setOpen(true);
@@ -10149,6 +10155,9 @@ Answer ONLY with JSON:
   }
 
   const setC = patch => setDraft(d => ({ ...d, content: { ...d.content, ...patch } }));
+  // Sending a report with no decision moves the case to Functional Test (setting), when the verdict allows it and the lifecycle has the stage.
+  const toFunctionalOk = c => pol.tech_report_to_functional !== 'off' && !(c?.alternatives ?? []).length
+    && ['ready', 'ready_with_warnings'].includes(c?.verdict) && roadmapStages().some(st => st.key === 'functional_test');
   const setAlt = (i, patch) => setC({ alternatives: draft.content.alternatives.map((a, k) => k === i ? { ...a, ...patch } : (patch.recommended ? { ...a, recommended: false } : a)) });
 
   async function saveDraft() {
@@ -10179,7 +10188,8 @@ Answer ONLY with JSON:
       const html = buildEmailHtml({
         title, preheader: draft.content.headline || '',
         bodyHtml: `<p>${L('Hello', 'Hola')} {{name}},</p><p>${String(draft.content.headline || '').replace(/</g, '&lt;')}</p>`
-          + (alts.length ? `<p>${L('To continue we need you to choose one of the alternatives in the report. Until then the requirement is on hold.', 'Para continuar necesitamos que elija una de las alternativas del informe. Hasta su decisión, el requerimiento queda en espera.')}</p>` : ''),
+          + (alts.length ? `<p>${L('To continue we need you to choose one of the alternatives in the report. Until then the requirement is on hold.', 'Para continuar necesitamos que elija una de las alternativas del informe. Hasta su decisión, el requerimiento queda en espera.')}</p>`
+            : `<p>${L('The development is ready for the functional tests. Please run them and record the results in the report: each point of the checklist, incidents, comments and attachments (notes or screenshots).', 'El desarrollo está listo para las pruebas funcionales. Por favor, ejecútelas y registre los resultados en el informe: cada punto de la lista de pruebas, incidencias, comentarios y adjuntos (notas o pantallas).')}</p>`),
         ctaText: L('Open the report', 'Ver el informe'), ctaUrl: '{{report_url}}',
         platformName: settings['platform_name'] || 'Arena Solutions Platform',
         bottomNote: L(`You receive this e-mail as a participant of the case "${caseData.title ?? ''}".`, `Recibe este correo como participante del caso "${caseData.title ?? ''}".`),
@@ -10209,10 +10219,13 @@ Answer ONLY with JSON:
       const standby = pol.tech_report_standby !== 'off' && alts.length > 0;
       const comment = standby ? L('Technical tests report sent to the customer. Waiting for the customer\'s decision on the alternatives to activate or continue the case.', 'Informe de pruebas técnicas enviado al cliente. En espera de la decisión del cliente sobre las alternativas para activar o continuar el caso.')
         : L('Technical tests report sent to the customer.', 'Informe de pruebas técnicas enviado al cliente.');
-      const { data, error } = await supabase.rpc('tech_report_send', { p_id: d.id, p_recipients: recipients, p_subject: title, p_html: html, p_app_url: window.location.origin, p_standby: standby, p_comment: comment });
+      const toFunctional = toFunctionalOk(draft.content) ? 'functional_test' : null;
+      const { data, error } = await supabase.rpc('tech_report_send_v2', { p_id: d.id, p_recipients: recipients, p_subject: title, p_html: html, p_app_url: window.location.origin, p_standby: standby,
+        p_comment: toFunctional ? L('Technical tests report sent to the customer. The case moves to Functional Test; the results are recorded on the report page.', 'Informe de pruebas técnicas enviado al cliente. El caso pasa a Prueba funcional; los resultados se registran en la página del informe.') : comment,
+        p_to_status: toFunctional });
       if (error) throw error;
       try { await navigator.clipboard.writeText(data.url); } catch { /* ignore */ }
-      setMsg(L(`Sent: ${data.emails} e-mail(s) queued${standby ? ', case on standby' : ''}. Link copied.`, `Enviado: ${data.emails} correo(s) en cola${standby ? ', caso en espera (standby)' : ''}. Enlace copiado.`));
+      setMsg(L(`Sent: ${data.emails} e-mail(s) queued${standby ? ', case on standby' : ''}${data.moved_to ? ', case moved to Functional Test (reload to see it)' : ''}. Link copied.`, `Enviado: ${data.emails} correo(s) en cola${standby ? ', caso en espera (standby)' : ''}${data.moved_to ? ', caso en Prueba funcional (recarga para verlo)' : ''}. Enlace copiado.`));
       setDraft(null); setOpen(false);
       loadReports();
     } catch (e) { setErr(e?.message ?? String(e)); }
@@ -10226,6 +10239,13 @@ Answer ONLY with JSON:
 
   const ST = { draft: [L('Draft', 'Borrador'), 'text-gray-500'], sent: [L('Sent — waiting for the decision', 'Enviado — esperando decisión'), 'text-amber-600'],
     decided: [L('Decided', 'Decidido'), 'text-green-600'], revoked: [L('Revoked', 'Revocado'), 'text-gray-400'] };
+  const TR = { ok: [L('Functional tests: satisfactory', 'Pruebas funcionales: satisfactorias'), 'text-green-600'], incidents: [L('Functional tests: with incidents', 'Pruebas funcionales: con incidencias'), 'text-amber-600'],
+    failed: [L('Functional tests: not satisfactory', 'Pruebas funcionales: no satisfactorias'), 'text-red-600'] };
+  async function openFile(path) {
+    const { data, error } = await supabase.storage.from('tech-report-files').createSignedUrl(path, 600);
+    if (error) { setErr(error.message); return; }
+    window.open(data.signedUrl, '_blank');
+  }
 
   return (
     <div className="mt-4 rounded-2xl border border-gray-200 dark:border-white/10 p-3 space-y-3">
@@ -10326,6 +10346,19 @@ Answer ONLY with JSON:
               onChange={e => setC({ discarded: e.target.value.split('\n').filter(x => x.trim()).map(x => { const [t, ...r] = x.split(' — '); return { title: t.trim(), reason: r.join(' — ').trim() }; }) })} className={`${inp} mt-1`} /></label>
           <label className="block text-xs font-semibold text-gray-600 dark:text-white/55">{L('Pending items of the implementation (one per line)', 'Pendientes de la implementación (uno por línea)')}
             <textarea rows={5} value={(draft.content.pending ?? []).join('\n')} onChange={e => setC({ pending: e.target.value.split('\n') })} className={`${inp} mt-1`} /></label>
+          {!(draft.content.alternatives ?? []).length && (
+            <div>
+              <p className="text-xs font-semibold text-gray-600 dark:text-white/55 mb-1">{L('Functional tests checklist — each point is answered satisfactory / not satisfactory on the report page', 'Lista de pruebas funcionales — cada punto se responde satisfactorio / no satisfactorio en la página del informe')}</p>
+              {(draft.content.test_checklist ?? []).map((t, i) => (
+                <div key={t.id ?? i} className="flex gap-1 mb-1">
+                  <input value={t.item} onChange={e => setC({ test_checklist: draft.content.test_checklist.map((x, k) => k === i ? { ...x, item: e.target.value } : x) })} placeholder={L('What to test', 'Qué probar')} className={`${inp} flex-1`} />
+                  <input value={t.expected ?? ''} onChange={e => setC({ test_checklist: draft.content.test_checklist.map((x, k) => k === i ? { ...x, expected: e.target.value } : x) })} placeholder={L('Expected result', 'Resultado esperado')} className={`${inp} flex-1`} />
+                  <button type="button" onClick={() => setC({ test_checklist: draft.content.test_checklist.filter((_, k) => k !== i) })} className="text-gray-400 hover:text-red-600 px-1"><X size={12} /></button>
+                </div>
+              ))}
+              <button type="button" onClick={() => setC({ test_checklist: [...(draft.content.test_checklist ?? []), { id: `t${Date.now()}`, item: '', expected: '' }] })} className="text-xs font-semibold text-blue-600">+ {L('Add test point', 'Agregar punto de prueba')}</button>
+            </div>
+          )}
 
           <div>
             <p className="text-xs font-semibold text-gray-600 dark:text-white/55 mb-1">{L('Recipients', 'Destinatarios')}</p>
@@ -10352,7 +10385,8 @@ Answer ONLY with JSON:
               {busy === 'test' ? <Loader2 size={12} className="animate-spin" /> : <Mail size={12} />}{L('Send a test to me', 'Enviar prueba a mí')}</button>
             <button type="button" disabled={!!busy || needsManual || !recipients.length} onClick={send} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40 flex items-center gap-1">
               {busy === 'send' ? <Loader2 size={12} className="animate-spin" /> : <Mail size={12} />}{L('Send to the customer', 'Enviar al cliente')}</button>
-            <span className="text-[11px] text-gray-500 self-center">{(draft.content.alternatives ?? []).length && pol.tech_report_standby !== 'off' ? L('With alternatives the case goes on standby until the decision.', 'Con alternativas, el caso queda en espera (standby) hasta la decisión.') : ''}</span>
+            <span className="text-[11px] text-gray-500 self-center">{(draft.content.alternatives ?? []).length && pol.tech_report_standby !== 'off' ? L('With alternatives the case goes on standby until the decision.', 'Con alternativas, el caso queda en espera (standby) hasta la decisión.')
+              : toFunctionalOk(draft.content) ? L('Without alternatives the case moves to Functional Test and the customer records the results on the report page.', 'Sin alternativas, el caso pasa a Prueba funcional y el cliente registra los resultados en la página del informe.') : ''}</span>
           </div>
         </div>
       )}
@@ -10368,13 +10402,27 @@ Answer ONLY with JSON:
             return (
               <div key={r.id} className="flex flex-wrap items-center gap-x-2 text-xs py-1 border-t border-gray-100 dark:border-white/5">
                 <span className="text-gray-500">{new Date(r.sent_at ?? r.created_at).toLocaleString()}</span>
-                <span className={`font-semibold ${sc}`}>{sl}</span>
+                <span className={`font-semibold ${sc}`}>{r.status === 'sent' && !(r.content?.alternatives ?? []).length ? (r.test_results ? L('Sent', 'Enviado') : L('Sent — waiting for the functional test results', 'Enviado — esperando resultados de las pruebas funcionales')) : sl}</span>
+                {r.test_results && <span className={`font-semibold ${(TR[r.test_results.result] ?? TR.incidents)[1]}`}>· {(TR[r.test_results.result] ?? TR.incidents)[0]} ({r.test_results.name})</span>}
                 {r.decision && <span className="text-gray-700 dark:text-white/70">· {r.decision.title} ({r.decision.name})</span>}
                 {r.recipients?.length > 0 && <span className="text-gray-400">· {r.recipients.length} {L('recipient(s)', 'destinatario(s)')}</span>}
                 <a href={`/tech-report/${r.token}`} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">{L('Open', 'Abrir')}</a>
                 <button type="button" onClick={() => navigator.clipboard?.writeText(`${window.location.origin}/tech-report/${r.token}`)} className="text-blue-600 hover:underline">{L('Copy link', 'Copiar enlace')}</button>
                 {r.status === 'draft' && <button type="button" onClick={() => { setDraft({ id: r.id, token: r.token, content: r.content ?? {} }); setOpen(true); }} className="text-blue-600 hover:underline">{L('Edit', 'Editar')}</button>}
                 {['draft', 'sent'].includes(r.status) && <button type="button" onClick={() => revoke(r)} className="text-gray-400 hover:text-red-600">{L('Revoke', 'Revocar')}</button>}
+                {r.test_results && (
+                  <details className="w-full mt-1 rounded-lg border border-gray-100 dark:border-white/10 px-2 py-1">
+                    <summary className="cursor-pointer text-gray-600 dark:text-white/60">{L('Results of the functional tests', 'Resultados de las pruebas funcionales')} · {r.test_results.name} · {r.test_results.email} · {new Date(r.test_results.at).toLocaleString()}</summary>
+                    <div className="mt-1 space-y-0.5 text-gray-700 dark:text-white/70">
+                      {(r.test_results.items ?? []).map((it, k) => (
+                        <p key={k}><span className={it.result === 'ok' ? 'text-green-600' : it.result === 'fail' ? 'text-red-600' : 'text-gray-400'}>{it.result === 'ok' ? L('Satisfactory', 'Satisfactorio') : it.result === 'fail' ? L('Not satisfactory', 'No satisfactorio') : L('Not tested', 'No probado')}</span> — {it.item}{it.comment ? <span className="text-gray-500"> · {it.comment}</span> : null}</p>
+                      ))}
+                      {r.test_results.incidents && <p><span className="font-semibold">{L('Incidents', 'Incidencias')}:</span> {r.test_results.incidents}</p>}
+                      {r.test_results.comment && <p><span className="font-semibold">{L('Comments', 'Comentarios')}:</span> {r.test_results.comment}</p>}
+                      {(r.test_results.files ?? []).length > 0 && <p><span className="font-semibold">{L('Attachments', 'Adjuntos')}:</span> {r.test_results.files.map((f, k) => <button key={k} type="button" onClick={() => openFile(f.path)} className="text-blue-600 hover:underline mr-2">{f.name}</button>)}</p>}
+                    </div>
+                  </details>
+                )}
               </div>
             );
           })}
@@ -12604,6 +12652,8 @@ function SapMcpPolicyPanel({ auth }) {
       { key: 'tech_test_instructions', kind: 'text', label: 'Extra instructions', desc: 'Added to every technical test (e.g. checks your organization always wants).' },
       { key: 'tech_report_standby', kind: 'select', label: 'Report with alternatives', desc: 'Sending a technical tests report that asks the customer to choose an alternative puts the case on standby (with a comment) until the customer decides on the report page.',
         opts: [['on', 'Put the case on standby'], ['off', 'Do not change the case status']] },
+      { key: 'tech_report_to_functional', kind: 'select', label: 'Report without decisions', desc: 'Sending a technical tests report with no alternatives and verdict ready (or ready with warnings) moves the case to Functional Test (when its lifecycle has that stage). The customer then records the results of the functional tests on the report page: the checklist, incidents, comments and attachments.',
+        opts: [['on', 'Move the case to Functional Test'], ['off', 'Do not change the case status']] },
       { key: 'tech_report_pending_defaults', kind: 'textarea', label: 'Pending items always reminded', desc: 'One per line, added to the pending items of every report. The report also adds the objects in a local package and the manual objects not verified.' },
       { key: 'tech_test_module_hints', kind: 'hints', label: 'Hints per module', desc: 'Knowledge of a module (tables, how its enhancements are called, what cannot be read) added to the technical tests of the cases that mention one of the match terms (title, description, SAP area or objects). The general instructions stay the same for every module.' },
     ]},

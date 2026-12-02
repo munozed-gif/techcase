@@ -2,7 +2,7 @@
 // alternatives to choose from (the case waits on standby until the decision), pending items and the detail of
 // the last run. ?full=1 opens every step. A draft is shown as a preview without the decision form.
 import { useEffect, useState } from "react";
-import { AlertTriangle, Archive, BarChart2, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Code2, Flag, Inbox, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, Star, Target, UserCheck, Users, X, XCircle } from "lucide-react";
+import { AlertTriangle, Archive, Paperclip, Upload, BarChart2, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Code2, Flag, Inbox, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, Star, Target, UserCheck, Users, X, XCircle } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
 
@@ -57,6 +57,15 @@ export default function TechReportView({ token }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [open, setOpen] = useState(() => new Set());
+  // Functional test results (report without alternatives): checklist answers, overall result, incidents, comments, files.
+  const [tAns, setTAns] = useState({});          // { [id]: { result: 'ok'|'fail'|'na', comment } }
+  const [tResult, setTResult] = useState("");
+  const [tInc, setTInc] = useState("");
+  const [tCom, setTCom] = useState("");
+  const [tFiles, setTFiles] = useState([]);      // [{ path, name, size }]
+  const [upBusy, setUpBusy] = useState(false);
+  const [tDone, setTDone] = useState(false);
+  const [tEdit, setTEdit] = useState(false);
 
   useEffect(() => {
     supabase.rpc("tech_report_by_token", { p_token: token }).then(({ data, error }) => {
@@ -95,6 +104,38 @@ export default function TechReportView({ token }) {
   const curKey = flow.some(st => st.key === r.case_status) ? r.case_status : (r.prev_case_status ?? r.case_status);
   const curIdx = Math.max(0, flow.findIndex(st => st.key === curKey));
   const progressPct = curIsTerminal ? 100 : flow.length <= 1 ? 0 : (curIdx / (flow.length - 1)) * 100;
+
+  const checklist = (c.test_checklist ?? []).filter(t => String(t.item ?? "").trim());
+  const results = r.test_results;
+  const showResultsForm = !isDraft && !alts.length && !r.expired && (!results || tEdit) && !tDone;
+  async function upload(e) {
+    const files = [...(e.target.files ?? [])].slice(0, 10 - tFiles.length);
+    e.target.value = "";
+    if (!files.length) return;
+    setUpBusy(true); setErr(null);
+    for (const f of files) {
+      if (f.size > 10 * 1024 * 1024) { setErr(`${f.name}: el archivo supera 10 MB.`); continue; }
+      const path = `${token}/${Date.now()}_${f.name.replace(/[^\w.\-]+/g, "_").slice(-80)}`;
+      const { error } = await supabase.storage.from("tech-report-files").upload(path, f, { contentType: f.type || undefined });
+      if (error) { setErr(`${f.name}: ${error.message}`); continue; }
+      setTFiles(p => [...p, { path, name: f.name, size: f.size }]);
+    }
+    setUpBusy(false);
+  }
+  async function submitResults() {
+    setBusy(true); setErr(null);
+    const items = checklist.map((t, i) => ({ id: t.id ?? `t${i + 1}`, item: t.item, result: tAns[t.id ?? `t${i + 1}`]?.result ?? "", comment: tAns[t.id ?? `t${i + 1}`]?.comment ?? "" }));
+    const { error } = await supabase.rpc("tech_report_submit_results", { p_token: token, p_result: tResult, p_items: items, p_incidents: tInc, p_comment: tCom, p_name: name, p_email: email, p_files: tFiles });
+    setBusy(false);
+    if (error) { setErr(error.message); return; }
+    setTDone(true); setTEdit(false);
+    const { data } = await supabase.rpc("tech_report_by_token", { p_token: token });
+    if (data) setR(data);
+  }
+  const ansOf = (t, i) => tAns[t.id ?? `t${i + 1}`] ?? {};
+  const setAns = (t, i, patch) => setTAns(p => ({ ...p, [t.id ?? `t${i + 1}`]: { ...(p[t.id ?? `t${i + 1}`] ?? {}), ...patch } }));
+  const missingAns = checklist.some((t, i) => !ansOf(t, i).result || (ansOf(t, i).result === "fail" && !String(ansOf(t, i).comment ?? "").trim()));
+  const RES = { ok: ["Satisfactorias", "text-green-300"], incidents: ["Con incidencias", "text-amber-300"], failed: ["No satisfactorias", "text-red-300"] };
 
   async function decide() {
     setBusy(true); setErr(null);
@@ -256,6 +297,95 @@ export default function TechReportView({ token }) {
                 {r.expired && <p className="text-xs text-red-300">Este enlace venció. Pida uno nuevo al consultor.</p>}
               </div>
             )}
+          </div>
+        )}
+
+        {!alts.length && (checklist.length > 0 || !isDraft) && (
+          <div className={card}>
+            <H2>Pruebas funcionales</H2>
+            {isDraft && <p className="text-xs text-slate-400 mb-2">En la página enviada, quien haga las pruebas responderá cada punto y registrará el resultado, las incidencias, los comentarios y los adjuntos.</p>}
+            {results && !tEdit && (
+              <div className="rounded-xl border border-white/10 p-3 mb-2">
+                <p className={`text-sm font-semibold ${(RES[results.result] ?? RES.incidents)[1]}`}>Resultado: {(RES[results.result] ?? RES.incidents)[0]}</p>
+                <p className="text-xs text-slate-400 mb-1">Registrado por {results.name} ({results.email}){results.at ? ` · ${new Date(results.at).toLocaleString("es")}` : ""}</p>
+                {(results.items ?? []).map((it, i) => (
+                  <p key={i} className="text-sm text-slate-300 flex gap-1.5 items-start">
+                    {it.result === "ok" ? <CheckCircle2 size={14} className="text-green-400 mt-0.5 shrink-0" /> : it.result === "fail" ? <XCircle size={14} className="text-red-400 mt-0.5 shrink-0" /> : <Circle size={14} className="text-slate-500 mt-0.5 shrink-0" />}
+                    <span>{it.item}{it.comment ? <span className="text-slate-400"> — {it.comment}</span> : null}</span>
+                  </p>
+                ))}
+                {results.incidents && <p className="text-sm text-slate-300 mt-1"><b>Incidencias:</b> {results.incidents}</p>}
+                {results.comment && <p className="text-sm text-slate-300 mt-1"><b>Comentarios:</b> {results.comment}</p>}
+                {(results.files ?? []).length > 0 && <p className="text-xs text-slate-400 mt-1"><Paperclip size={12} className="inline mr-1" />{results.files.map(f => f.name).join(", ")}</p>}
+                {!r.expired && <button type="button" onClick={() => { setTEdit(true); setTDone(false); setTResult(results.result ?? ""); setTInc(results.incidents ?? ""); setTCom(results.comment ?? ""); setName(results.name ?? ""); setEmail(results.email ?? "");
+                  setTAns(Object.fromEntries((results.items ?? []).map(it => [it.id, { result: it.result, comment: it.comment }]))); setTFiles(results.files ?? []); }}
+                  className="mt-2 text-xs text-blue-300 hover:text-blue-200">Actualizar los resultados</button>}
+              </div>
+            )}
+            {(showResultsForm || (isDraft && checklist.length > 0)) && (
+              <div className="space-y-3">
+                {checklist.length > 0 && (
+                  <div>
+                    <p className="text-sm text-slate-300 mb-1">Lista de pruebas: indique para cada punto si el resultado fue satisfactorio.</p>
+                    {checklist.map((t, i) => {
+                      const a = ansOf(t, i);
+                      return (
+                        <div key={t.id ?? i} className="rounded-xl border border-white/10 p-2 mb-1.5">
+                          <p className="text-sm text-slate-100">{i + 1}. {t.item}</p>
+                          {t.expected && <p className="text-xs text-slate-400">Resultado esperado: {t.expected}</p>}
+                          <div className="flex flex-wrap gap-3 mt-1 text-xs text-slate-300">
+                            {[["ok", "Satisfactorio"], ["fail", "No satisfactorio"], ["na", "No probado"]].map(([v, l]) => (
+                              <label key={v} className="flex items-center gap-1"><input type="radio" name={`t_${i}`} disabled={isDraft} checked={a.result === v} onChange={() => setAns(t, i, { result: v })} className="accent-[#4F6EF7]" />{l}</label>
+                            ))}
+                          </div>
+                          {a.result && a.result !== "ok" && (
+                            <textarea rows={2} value={a.comment ?? ""} onChange={e => setAns(t, i, { comment: e.target.value })}
+                              placeholder={a.result === "fail" ? "Explique qué pasó (obligatorio)" : "Motivo (opcional)"} className="mt-1 w-full rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {!isDraft && (<>
+                  <div>
+                    <p className="text-sm text-slate-300 mb-1">Resultado general de las pruebas</p>
+                    <div className="flex flex-wrap gap-3 text-sm text-slate-200">
+                      {[["ok", "Satisfactorias"], ["incidents", "Con incidencias"], ["failed", "No satisfactorias"]].map(([v, l]) => (
+                        <label key={v} className="flex items-center gap-1"><input type="radio" name="tres" checked={tResult === v} onChange={() => setTResult(v)} className="accent-[#4F6EF7]" />{l}</label>
+                      ))}
+                    </div>
+                  </div>
+                  {tResult && tResult !== "ok" && (
+                    <textarea rows={3} value={tInc} onChange={e => setTInc(e.target.value)} placeholder="Incidencias: indique cuáles (pasos, datos usados, qué se esperaba y qué se obtuvo)" className="w-full rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
+                  )}
+                  <textarea rows={3} value={tCom} onChange={e => setTCom(e.target.value)} placeholder="Comentarios sobre las pruebas (opcional)" className="w-full rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
+                  <div>
+                    <label className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 px-3 py-1.5 text-xs text-slate-200 cursor-pointer hover:bg-white/5">
+                      {upBusy ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}Adjuntar notas o pantallas
+                      <input type="file" multiple className="hidden" disabled={upBusy || tFiles.length >= 10} onChange={upload}
+                        accept="image/*,.pdf,.txt,.csv,.doc,.docx,.xls,.xlsx,.pptx" />
+                    </label>
+                    <span className="ml-2 text-[11px] text-slate-500">Hasta 10 archivos de 10 MB (imágenes, PDF, Word, Excel, texto).</span>
+                    {tFiles.length > 0 && (
+                      <ul className="mt-1 text-xs text-slate-300 space-y-0.5">
+                        {tFiles.map((f, i) => <li key={f.path} className="flex items-center gap-1"><Paperclip size={11} />{f.name}<button type="button" onClick={() => setTFiles(p => p.filter((_, k) => k !== i))} className="text-slate-500 hover:text-red-300 ml-1"><X size={11} /></button></li>)}
+                      </ul>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input value={name} onChange={e => setName(e.target.value)} placeholder="Nombre de quien hizo las pruebas" className="rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
+                    <input value={email} onChange={e => setEmail(e.target.value)} placeholder="Correo" type="email" className="rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
+                  </div>
+                  <button type="button" disabled={busy || upBusy || !tResult || missingAns || !name.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim()) || (tResult !== "ok" && !tInc.trim() && !checklist.some((t, i) => ansOf(t, i).result === "fail"))}
+                    onClick={submitResults} className="rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+                    {busy ? <Loader2 size={14} className="animate-spin inline" /> : "Enviar resultados"}</button>
+                  {missingAns && checklist.length > 0 && <p className="text-[11px] text-slate-500">Responda cada punto de la lista; los no satisfactorios necesitan una explicación.</p>}
+                </>)}
+              </div>
+            )}
+            {tDone && <p className="mt-2 text-sm text-green-300 flex items-center gap-1.5"><CheckCircle2 size={15} />Resultados registrados. Gracias, el equipo los revisará.</p>}
+            {!isDraft && !results && r.expired && <p className="text-xs text-red-300">Este enlace venció. Pida uno nuevo al consultor.</p>}
           </div>
         )}
 
