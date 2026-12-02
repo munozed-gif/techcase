@@ -7029,16 +7029,8 @@ Answer ONLY with JSON:
           </div>)}
         {o.parentClass && canDevelop && (
           <div className="mt-2 pt-2 border-t border-gray-200 dark:border-white/10 whitespace-normal space-y-1.5">
-            {environments.length > 1 && (
-              <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-white/60">
-                {L('Environment of the investigation', 'Ambiente de la investigación')}
-                <select value={ctxEnv[o.id] ?? o.investEnvId ?? ''} onChange={e => { const v = e.target.value; setCtxEnv(p => ({ ...p, [o.id]: v })); updateObj(o.id, { investEnvId: v || null }); }}
-                  className="text-xs rounded-lg border border-gray-200 dark:border-white/15 bg-white dark:bg-gray-800 px-2 py-1">
-                  <option value="">{(() => { const ce = environments.find(e => e.id === contextEnvId); const lbl = ce ? `${ce.name}${ce.client ? ` · ${ce.client}` : ''}` : `${sapConfig?.name ?? ''}${sapConfig?.client ? ` · ${sapConfig.client}` : ''}`; return ce ? L(`Compiled context (${lbl})`, `Contexto compilado (${lbl})`) : L(`Implementation (${lbl})`, `Implementación (${lbl})`); })()}</option>
-                  {environments.filter(e => e.host).map(e => <option key={e.id} value={e.id}>{e.name}{e.client ? ` · ${e.client}` : ''}</option>)}
-                </select>
-              </label>
-            )}
+            {(() => { const ie = investEnvFor(o) ?? sapConfig; const fromCtx = !!contextEnvId && ie?.id === contextEnvId; return (
+              <p className="text-xs text-gray-600 dark:text-white/60">{L('Environment of the investigation', 'Ambiente de la investigación')}: <span className="font-medium">{ie?.name ?? '—'}{ie?.client ? ` · ${L('client', 'mandante')} ${ie.client}` : ''}</span>{fromCtx ? L(' (compiled context)', ' (contexto compilado)') : ''}</p>); })()}
             <textarea value={ctxQuestion[o.id] ?? ''} onChange={e => setCtxQuestion(p => ({ ...p, [o.id]: e.target.value }))} rows={2}
               placeholder={L(`What to find in SAP about ${o.parentClass} (optional)`, `Qué buscar en SAP sobre ${o.parentClass} (opcional)`)}
               className="w-full text-xs rounded-lg border border-gray-200 dark:border-white/15 bg-white dark:bg-gray-800 px-2 py-1.5" />
