@@ -5466,6 +5466,30 @@ function codeReferences(code) {
   return [...out.entries()].map(([name, kind]) => ({ name, kind })).filter(x => !/^(?:LCL_|LIF_|ME)$/i.test(x.name)).slice(0, 40);
 }
 
+// JSON in an AI answer: the first object that has the key, also when text follows it or it was cut
+// (open strings / arrays / objects are closed). null when nothing usable is found.
+function parseJsonLoose(text, key) {
+  const t = String(text ?? '');
+  const starts = [];
+  for (let i = t.indexOf('{'); i >= 0 && starts.length < 20; i = t.indexOf('{', i + 1)) starts.push(i);
+  for (const st of starts) {
+    const stack = []; let inStr = false, esc = false, end = -1;
+    for (let i = st; i < t.length; i++) {
+      const ch = t[i];
+      if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+      if (ch === '"') inStr = true;
+      else if (ch === '{' || ch === '[') stack.push(ch === '{' ? '}' : ']');
+      else if (ch === '}' || ch === ']') { stack.pop(); if (!stack.length) { end = i; break; } }
+    }
+    let cand = end >= 0 ? t.slice(st, end + 1) : t.slice(st);
+    if (end < 0) {   // cut: drop a dangling key / comma, close the string and the open brackets
+      cand = (inStr ? cand + '"' : cand).replace(/,\s*("[^"]*"\s*:?\s*)?$/, '').replace(/:\s*$/, ': null') + stack.reverse().join('');
+    }
+    try { const o = JSON.parse(cand); if (o && typeof o === 'object' && (!key || key in o)) { if (end < 0) Object.defineProperty(o, '_cut', { value: true }); return o; } } catch { /* next start */ }
+  }
+  return null;
+}
+
 // Line diff (LCS) between the version in SAP and the proposal, for the review before writing.
 // Returns [{ t: ' ' | '-' | '+', l }]; null when the sources are too large to compare here.
 // ── Changes to existing code: marking rules (prompt) and the check before writing ──
@@ -9780,10 +9804,21 @@ Answer ONLY with this JSON (texts in Spanish):
         }
         const text = typeof resp === 'string' ? resp : (resp?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
         if (Array.isArray(resp?.content)) toolCalls += resp.content.filter(b => b.type === 'mcp_tool_use' || b.type === 'tool_use').length;
-        const m = text.match(/\{[\s\S]*"steps"[\s\S]*\}/);
-        let o = null;
-        try { o = m ? JSON.parse(m[0]) : null; } catch { o = null; }
-        if (!o) throw new Error(L(`The answer (part ${ph.key}) could not be read: ${text.slice(0, 200)}`, `No se pudo leer la respuesta (parte ${ph.key}): ${text.slice(0, 200)}`));
+        let o = parseJsonLoose(text, 'verdict');
+        // Still unreadable (invalid or cut JSON): ask once, without tools, to return the same answer as valid JSON.
+        if (!o && text.trim()) {
+          try {
+            const fixed = await callClaude({ feature: 'sap_implementation', model: pol.tech_test_model || genModel,
+              system: 'You turn an answer into valid JSON. Keep every value as it is (Spanish texts); close what was cut; do not add findings. Answer ONLY with the JSON.',
+              messages: [{ role: 'user', content: [{ type: 'text', text: `Return this technical-test answer as valid JSON with the keys verdict, summary, runtime, steps, expected:\n\n${text.slice(-60000)}` }] }],
+              max_tokens: 32000 });
+            const ft = typeof fixed === 'string' ? fixed : (fixed?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+            o = parseJsonLoose(ft, 'verdict');
+          } catch { /* reported below */ }
+        }
+        if (!o || !Array.isArray(o.steps)) throw new Error(L(`The answer (part ${ph.key}) could not be read: ${text.slice(0, 200)}`, `No se pudo leer la respuesta (parte ${ph.key}): ${text.slice(0, 200)}`));
+        if (o._cut) o.steps.push({ n: (o.steps.at(-1)?.n ?? 0) + 1, title: L('Incomplete answer', 'Respuesta incompleta'), result: 'warn',
+          evidence: L(`The AI answer of part ${ph.key} was cut: the steps after this one are missing.`, `La respuesta de la IA de la parte ${ph.key} se cortó: faltan los pasos posteriores.`), detail: L('Run the technical tests again.', 'Ejecuta de nuevo las pruebas técnicas.') });
         outs.push(o);
       }
       const rank = { no: 2, yes: 1, unknown: 0 };
