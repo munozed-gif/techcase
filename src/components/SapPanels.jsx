@@ -7924,7 +7924,7 @@ Output ONLY the ABAP source code, no explanations.`;
         if (_preserve && _facts.length) addLog(L(`${obj.name}: ${_facts.length} verified fact(s) from the technical tests — their logic is kept.`, `${obj.name}: ${_facts.length} hecho(s) verificados en las pruebas técnicas — se conserva su lógica.`), 'generating');
         const prompt = basePrompt + existingBlock + _consumers + _preserve + abapCloudRule + stagePromptExtras(settings, 'implement')
           + (prevProposal ? `\n\nYOUR PREVIOUS PROPOSAL (start from it: keep everything the notes do not ask to change — every earlier fix must stay):\n${prevProposal}` : '')
-          + (reviewNotes ? `\n\nREVIEWER NOTES — apply ALL of them (earlier rounds still apply):\n${reviewNotes}` : '')
+          + (reviewNotes ? `\n\nREVIEWER NOTES — apply ALL of them (earlier rounds still apply; the LAST round prevails where they differ). They PREVAIL over your previous proposal and over the rule to preserve the verified logic: when a note asks to change a statement, change it even if the previous proposal or the current version in SAP does it differently, and update the comments that describe it:\n${reviewNotes}` : '')
           + (runFeedback ? `\n\nFEEDBACK FROM PREVIOUS RUNS — apply it to this object where relevant:\n${runFeedback}` : '')
           + (obj.previousCode && !existingBlock ? `\n\nPREVIOUS VERSION OF ${obj.name} (revise it per the feedback; keep what still applies):\n${String(obj.previousCode).slice(0, implNum(implPol, 'previous_code_chars', 0))}` : '');
         if (runFeedback) addLog(`${obj.name}: applying run feedback${obj.previousCode ? ' to the previous version' : ''}.`, 'generating');
