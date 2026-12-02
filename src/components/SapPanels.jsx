@@ -265,6 +265,7 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   ref_check:                  'auto',     // 'auto' | 'manual' | 'off' — read-only check in SAP that every table / CDS / class / interface / field used exists and is released
   ref_check_gate:             'block',    // 'block' | 'warn' | 'off' — Write to SAP with a reference that does not exist (or without a current check)
   ref_check_max_tokens:       3000,
+  exception_language_version: 'auto',     // 'auto' | 'off' — a class that inherits from a standard class (Clean Core exception) is set to Standard ABAP when written
   parent_investigation:       'auto',     // 'auto' | 'off' — subclass of a standard class with generic parameters (ANY TABLE): read in SAP the real row type and its components before generating
   parent_investigation_max_tokens: 4000,
   change_justification:       'on',       // 'on' | 'off' — the coverage check explains each change against SAP and lists leftovers
@@ -894,6 +895,7 @@ async function sapWriteSourceDetail(config, objectType, objectName, source, tran
           autoCreate: !!(objCfg.objtype),
           createOnly,
           ...(opts.ddicProperties ? { ddicProperties: opts.ddicProperties, overwriteDdic: !!opts.overwriteDdic } : {}),
+          ...(opts.abapLanguageVersion ? { abapLanguageVersion: opts.abapLanguageVersion } : {}),
           policy: policy ?? SAP_ADT_WRITE_POLICY_DEFAULTS,
           capabilities: capabilities ?? SAP_ADT_CAPABILITIES_DEFAULTS,
         }),
@@ -5344,6 +5346,17 @@ function codeHash(text) {
 }
 
 // ── Generation context and checks before writing (Settings → SAP MCP ADT Policy → Implementation) ──
+// ABAP language version an object must have. A Clean Core exception — a class that inherits from a
+// standard (non-customer) class, e.g. a view exit subclass — cannot be "ABAP for Cloud Development"
+// (only released objects allowed there): it is created / switched to Standard ABAP.
+// obj.abapLanguageVersion ('standard' | 'cloud') set by hand wins over the automatic rule.
+function objLanguageVersion(obj, pol) {
+  if (obj?.abapLanguageVersion === 'standard' || obj?.abapLanguageVersion === 'cloud') return obj.abapLanguageVersion;
+  if ((pol?.exception_language_version ?? 'auto') === 'off' || obj?.type !== 'class') return null;
+  const parent = String(obj.parentClass || (String(obj.generatedCode ?? '').match(/INHERITING\s+FROM\s+([\/\w]+)/i) ?? [])[1] || '').toUpperCase();
+  return parent && !/^(Z|Y)/.test(parent) ? 'standard' : null;
+}
+
 // Blueprint objects that use this one (their description or code names it): what they call must stay public.
 function consumersOf(obj, objs) {
   const nm = String(obj?.name ?? '').trim().toUpperCase();
@@ -6562,6 +6575,14 @@ Header comments, the change marks of the modification rules and formatting are n
       setCoverageRunning(p => { const n = new Set(p); n.delete(o.id); return n; });
     }
   }
+  // Result of the ABAP language version step of a write (Clean Core exception → Standard ABAP).
+  function logLanguageVersion(obj, result) {
+    const lv = result?.languageVersion;
+    if (!lv) return;
+    if (lv.set) addLog(L(`${obj.name}: ABAP language version changed to Standard ABAP (was ${lv.from}) — Clean Core exception.`, `${obj.name}: versión de lenguaje cambiada a ABAP estándar (era ${lv.from}) — excepción de Clean Core.`), 'done');
+    else if (/^already/i.test(lv.reason ?? '')) addLog(L(`${obj.name}: already Standard ABAP.`, `${obj.name}: ya es ABAP estándar.`), 'info');
+    else addLog(L(`${obj.name}: ⚠ the ABAP language version could not be changed to Standard ABAP (${lv.error || lv.reason}). Change it in Eclipse: Properties → General → ABAP Language Version.`, `${obj.name}: ⚠ no se pudo cambiar la versión de lenguaje a ABAP estándar (${lv.error || lv.reason}). Cámbiala en Eclipse: Properties → General → ABAP Language Version.`), 'warn');
+  }
   // Write after the coverage gate (Settings → SAP MCP ADT Policy → Implementation → Writing without full coverage).
   function writeReviewed(o) {
     const pol = implPolicy(settings);
@@ -6983,7 +7004,8 @@ Answer ONLY with JSON:
           : rcStale ? L('out of date — the code changed', 'desactualizada — el código cambió') : L('not run yet', 'aún no ejecutada') }] : []),
       { k: 'write', label: L('Writing in SAP', 'Escritura en SAP'),
         state: o.status === 'applying' ? 'run' : o.status === 'done' ? 'done' : o.status === 'error' ? 'error' : 'todo',
-        note: o.status === 'done' ? (o.appliedTransport || '') : o.status === 'review' ? L('waiting for your approval', 'esperando tu aprobación') : '' },
+        note: [o.status === 'done' ? (o.appliedTransport || '') : o.status === 'review' ? L('waiting for your approval', 'esperando tu aprobación') : o.status === 'inactive' && o.appliedActivateError ? `SAP: ${o.appliedActivateError}` : '',
+          objLanguageVersion(o, implPolicy(settings)) === 'standard' ? L('Standard ABAP (Clean Core exception)', 'ABAP estándar (excepción de Clean Core)') : ''].filter(Boolean).join(' · ') },
       ]),
     ];
     // Contents shown when a step is unfolded.
@@ -8103,7 +8125,10 @@ Output ONLY the ABAP source code, no explanations.`;
         if (reviewNotes) addLog(`${obj.name}: applying your review notes${obj.reviewRounds > 1 ? ` (all ${obj.reviewRounds} rounds)` : ''}.`, 'generating');
         // ABAP Cloud / Clean Core: only released objects may be used — a typing on an SAP data element that is
         // not released fails activation ("The use of Data Element … is not permitted").
-        const abapCloudRule = /abap cloud|clean core|released|liberad/i.test(`${obj.description ?? ''}\n${existingBlock}`)
+        const _stdAbap = objLanguageVersion({ ...obj, parentClass: obj.parentClass || (parentBlock ? (parentBlock.match(/PARENT CLASS ([\/\w]+)/) ?? [])[1] : '') }, implPol) === 'standard';
+        const abapCloudRule = _stdAbap
+          ? `\n\nABAP LANGUAGE VERSION: this object is a Clean Core exception and is created as STANDARD ABAP (it inherits from a standard class that is not released), so it may use that class and the non-released types of its signatures. Keep everything else on released objects where one exists.`
+          : /abap cloud|clean core|released|liberad/i.test(`${obj.description ?? ''}\n${existingBlock}`)
           ? `\n\nABAP CLOUD (language version "ABAP for Cloud Development"): use only RELEASED objects. Never type a variable, field or parameter with an SAP data element, domain, structure or table that is not released (e.g. /SCMTMS/SEQ_NUM, /SCMTMS/LOCATION_ID, /SCMTMS/VDM_TOR_DB_KEY are NOT allowed). Type them with the components of the released interfaces and CDS views instead (e.g. TYPE /scmtms/if_tor_badi_ext_types=>ty_s_transp_order_stage-transpordstagesequence, TYPE i_address_2-country), or with whole released structures (… TYPE /scmtms/if_tor_badi_ext_types=>ty_s_transp_order_stage), or with built-in types (string, i, abap_bool).`
           : '';
         // Who uses this object (their calls must keep compiling) and, for an object that already exists, the
@@ -8206,7 +8231,7 @@ Output ONLY the ABAP source code, no explanations.`;
             : sapConfig.mcp_type === 'abap-adt-both' ? 'mcp-abap-abap-adt-api (127 tools R+W) ← write server from abap-adt-both'
             : 'custom MCP';
           addLog(`${obj.name}: applying via ${applyVia ? `ADT bridge [${mcpTypeLabel}] | tunnel: ${freshMcpUrl} → ${sapConfig.host}` : `browser → ${sapConfig.host}`}`, 'applying');
-          const _writeSrc = (src) => sapWriteSourceDetail(applyCfg, obj.type, obj.name, src, obj.transport || runTransport || undefined, obj.package || packageReq || undefined, obj.description || undefined, writePolicy, sapCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings) });
+          const _writeSrc = (src) => sapWriteSourceDetail(applyCfg, obj.type, obj.name, src, obj.transport || runTransport || undefined, obj.package || packageReq || undefined, obj.description || undefined, writePolicy, sapCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined });
           if (!(await keepSapPrevVersion(obj, applyCfg, code))) { if (stopOnError) { addLog('Stopped on error.', 'error'); break; } continue; }
           let result = await _writeSrc(code);
           // Settings → SAP MCP ADT Policy → Implementation → "Auto-fix syntax errors": ask the
@@ -8235,6 +8260,7 @@ Output ONLY the ABAP source code, no explanations.`;
             const usedTransport = result.transport || obj.transport || runTransport || null;
             if (!obj.transport) adoptTransport(result.transport, result.transportSource);
             const usedPackage   = result.package   || obj.package   || packageReq   || null;
+            logLanguageVersion(obj, result);
             const _out = sapApplyOutcome(result, obj.type);
             updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, ...(_out.status === 'done' ? { reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null } : {}), rebuildBase: null, appliedAt: new Date().toISOString(), appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
             recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
@@ -8395,12 +8421,13 @@ Output ONLY the ABAP source code, no explanations.`;
       requirePackage: resolvePolicies(ssCtx.settings, caseValidationScope(caseData)).sap_require_package.mode === 'block' };
     const applyCaps   = { ...SAP_ADT_CAPABILITIES_DEFAULTS, ...(ssCtx.settings['sap_adt_capabilities'] ?? {}) };
     if (!(await keepSapPrevVersion(obj, applyCfg, code))) return;
-    const result = await sapWriteSourceDetail(applyCfg, obj.type, obj.name, code, obj.transport || transportReq || undefined, obj.package || packageReq || undefined, obj.description || undefined, applyPolicy, applyCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings) });
+    const result = await sapWriteSourceDetail(applyCfg, obj.type, obj.name, code, obj.transport || transportReq || undefined, obj.package || packageReq || undefined, obj.description || undefined, applyPolicy, applyCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined });
     if (result.ok) {
       const usedTransport = result.transport || obj.transport || transportReq || null;
       if (!obj.transport && !transportReq && result.transport && (!result.transportSource || result.transportSource === 'created')) onTransportCreated?.(result.transport);
       const usedPackage   = result.package   || obj.package   || packageReq   || null;
       const _out = sapApplyOutcome(result, obj.type);
+      logLanguageVersion(obj, result);
       updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, ...(_out.status === 'done' ? { reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null } : {}), rebuildBase: null, appliedAt: new Date().toISOString(), error: null, appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
       recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
       if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${result?.activateError ? ` SAP: ${result.activateError}` : ''}`, 'warn');
@@ -12122,6 +12149,8 @@ function SapMcpPolicyPanel({ auth }) {
         opts: [['auto', 'Automatic after generating'], ['manual', 'Manual (button)'], ['off', 'Off']] },
       { key: 'ref_check_gate', kind: 'select', label: 'Writing with references not found', desc: 'What "Write to SAP" does when a reference of the code was not found in SAP. Block = not allowed (regenerate with notes); Warn = asks before writing; Off = writes directly. Without a current check it always asks.',
         opts: [['block', 'Block'], ['warn', 'Warn'], ['off', 'Off']] },
+      { key: 'exception_language_version', kind: 'select', label: 'Standard ABAP for Clean Core exceptions', desc: 'A class that inherits from a standard class that is not released (e.g. a view exit subclass) cannot be "ABAP for Cloud Development": SAP does not activate it. Automatic = when writing it, the bridge switches the class to Standard ABAP (the same property as Eclipse → Properties → ABAP Language Version) before activating, and the generation does not apply the released-only rule to it. Needs the current ADT bridge on the VM.',
+        opts: [['auto', 'Automatic'], ['off', 'Off']] },
       { key: 'parent_investigation', kind: 'select', label: 'Investigate generic parameters of the parent class', desc: 'For a subclass of a standard class whose methods have generic parameters (ANY TABLE / ANY / DATA), before generating the AI reads SAP with read-only tools (the parent implementation, its callers, the list structures) to find the real row type and the component names the code needs. The facts go into the generation prompt and are kept in the object.',
         opts: [['auto', 'Automatic'], ['off', 'Off']] },
       { key: 'parent_investigation_max_tokens', kind: 'number', min: 1000, label: 'Parent investigation max tokens', desc: 'Maximum output tokens of that investigation.' },

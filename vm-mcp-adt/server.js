@@ -247,6 +247,58 @@ async function setDdicProperties({ host, username, password, client, objtype, ob
   }
 }
 
+// ── ABAP language version of a class ─────────────────────────────────────────
+// A class created in a package whose default is "ABAP for Cloud Development" can only use released
+// objects. A Clean Core exception (e.g. a subclass of a non-released view exit class) must be
+// "Standard ABAP". The MCP tools have no way to set it, so read the class metadata (the same ADT
+// resource Eclipse's Properties tab uses), change its abapLanguageVersion attribute and write it back
+// with the same stateful session: lock -> PUT metadata -> unlock.
+// Returns { set: true, from, to } | { set: false, reason }; throws on SAP errors.
+async function setClassLanguageVersion({ host, username, password, client, objectUrl, version, transport }) {
+  if (version !== 'standard') return { set: false, reason: `unsupported version "${version}"` };
+  const { ADTClient, session_types } = loadAdtApi();
+  const c = new ADTClient(host, username, password, client, 'EN', { timeout: 60000 });
+  c.stateful = session_types.stateful;
+  try {
+    await c.login();
+    const h = c.httpClient;
+    const ACCEPTS = ['application/vnd.sap.adt.oo.classes.v4+xml', 'application/vnd.sap.adt.oo.classes.v3+xml',
+      'application/vnd.sap.adt.oo.classes.v2+xml', 'application/vnd.sap.adt.oo.classes+xml'];
+    let xml = null, ctype = null;
+    for (const qs of [{}, { version: 'inactive' }]) {
+      for (const acc of ACCEPTS) {
+        try {
+          const r = await h.request(objectUrl, { headers: { Accept: acc }, qs });
+          if (r?.body) { xml = String(r.body); ctype = acc; break; }
+        } catch { /* try the next media type */ }
+      }
+      if (xml) break;
+    }
+    if (!xml) return { set: false, reason: 'the class metadata could not be read through ADT' };
+    const m = xml.match(/(\s)((?:[\w-]+:)?abapLanguageVersion)="([^"]*)"/);
+    if (!m) return { set: false, reason: 'this system does not expose the ABAP language version through ADT — set it in Eclipse (Properties → General)' };
+    const from = m[3];
+    const isCloud = /cloud/i.test(from) || from === '5';
+    if (!isCloud) return { set: false, reason: `already ${from || 'standard'}` };
+    const to = from === '5' ? 'X' : 'standard';
+    const next = xml.replace(m[0], `${m[1]}${m[2]}="${to}"`);
+    const lock = await c.lock(objectUrl);
+    const handle = lock?.LOCK_HANDLE;
+    if (!handle) throw new Error('could not lock the class to change its ABAP language version');
+    try {
+      await h.request(objectUrl, {
+        method: 'PUT', headers: { 'Content-Type': ctype, Accept: ctype },
+        qs: { lockHandle: handle, ...(transport ? { corrNr: transport } : {}) }, body: next,
+      });
+    } finally {
+      await c.unLock(objectUrl, handle).catch(() => {});
+    }
+    return { set: true, from, to };
+  } finally {
+    await c.logout().catch(() => {});
+  }
+}
+
 // ── Parse SAP credentials from Authorization header ──────────
 // The app sends: Authorization: Bearer <base64(JSON)>
 // JSON shape: { host, username, password, client, type, proxyUrl }
@@ -1700,6 +1752,19 @@ app.post('/sap-write-mcp', async (req, res) => {
     let unlocked = false;
     try { await callTool('unLock', { objectUrl, lockHandle }); unlocked = true; } catch {}
 
+    // 4b. ABAP language version (a Clean Core exception must be Standard ABAP), before activation.
+    let languageVersion = null;
+    const wantVersion = req.body?.abapLanguageVersion || null;
+    if (wantVersion && /^CLAS/i.test(objtype ?? '')) {
+      try {
+        languageVersion = await setClassLanguageVersion({ host, username, password, client: sapClient, objectUrl, version: wantVersion, transport });
+        console.log(`[bridge] language version of ${resolvedName}: ${JSON.stringify(languageVersion)}`);
+      } catch (e) {
+        languageVersion = { set: false, error: (e.message ?? String(e)).slice(0, 200) };
+        console.warn(`[bridge] language version of ${resolvedName} not changed: ${languageVersion.error}`);
+      }
+    }
+
     // 5. Syntax check (optional, conditional on policy)
     let syntaxErrors = null;
     // Always for DDIC sources (tables/structures): a bad definition should fail here with
@@ -1753,7 +1818,9 @@ app.post('/sap-write-mcp', async (req, res) => {
         unlocked,
         activated: activationAttempted ? !activateError : null,
         verified: verify.skipped ? null : verify.ok === true,
+        ...(languageVersion ? { languageVersion: languageVersion.set === true } : {}),
       },
+      ...(languageVersion ? { languageVersion } : {}),
       ...(activateError ? { activateError } : {}), ...(syntaxErrors ? { syntaxErrors } : {}),
     });
   } catch (err) {
