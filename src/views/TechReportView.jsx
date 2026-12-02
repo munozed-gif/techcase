@@ -333,9 +333,11 @@ export default function TechReportView({ token }) {
                         <div key={t.id ?? i} className="rounded-xl border border-white/10 p-2 mb-1.5">
                           <p className="text-sm text-slate-100">{i + 1}. {t.item}</p>
                           {t.expected && <p className="text-xs text-slate-400">Resultado esperado: {t.expected}</p>}
-                          <div className="flex flex-wrap gap-3 mt-1 text-xs text-slate-300">
-                            {[["ok", "Satisfactorio"], ["fail", "No satisfactorio"], ["na", "No probado"]].map(([v, l]) => (
-                              <label key={v} className="flex items-center gap-1"><input type="radio" name={`t_${i}`} disabled={isDraft} checked={a.result === v} onChange={() => setAns(t, i, { result: v })} className="accent-[#4F6EF7]" />{l}</label>
+                          <div className="flex flex-wrap gap-2 mt-2">
+                            {[["ok", "Satisfactorio", CheckCircle2, "border-green-500 bg-green-500/15 text-green-300"], ["fail", "No satisfactorio", XCircle, "border-red-500 bg-red-500/15 text-red-300"], ["na", "No probado", Circle, "border-slate-400 bg-slate-500/20 text-slate-200"]].map(([v, l, Ic, on]) => (
+                              <button key={v} type="button" onClick={() => setAns(t, i, { result: a.result === v ? "" : v })}
+                                className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${a.result === v ? on : "border-white/15 text-slate-300 hover:bg-white/5"}`}>
+                                <Ic size={13} />{l}</button>
                             ))}
                           </div>
                           {a.result && a.result !== "ok" && (
@@ -347,12 +349,14 @@ export default function TechReportView({ token }) {
                     })}
                   </div>
                 )}
-                {!isDraft && (<>
+                {(<>
                   <div>
                     <p className="text-sm text-slate-300 mb-1">Resultado general de las pruebas</p>
-                    <div className="flex flex-wrap gap-3 text-sm text-slate-200">
-                      {[["ok", "Satisfactorias"], ["incidents", "Con incidencias"], ["failed", "No satisfactorias"]].map(([v, l]) => (
-                        <label key={v} className="flex items-center gap-1"><input type="radio" name="tres" checked={tResult === v} onChange={() => setTResult(v)} className="accent-[#4F6EF7]" />{l}</label>
+                    <div className="flex flex-wrap gap-2">
+                      {[["ok", "Satisfactorias", CheckCircle2, "border-green-500 bg-green-500/15 text-green-300"], ["incidents", "Con incidencias", AlertTriangle, "border-amber-500 bg-amber-500/15 text-amber-300"], ["failed", "No satisfactorias", XCircle, "border-red-500 bg-red-500/15 text-red-300"]].map(([v, l, Ic, on]) => (
+                        <button key={v} type="button" onClick={() => setTResult(v)}
+                          className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-sm font-semibold transition-colors ${tResult === v ? on : "border-white/15 text-slate-300 hover:bg-white/5"}`}>
+                          <Ic size={14} />{l}</button>
                       ))}
                     </div>
                   </div>
@@ -363,7 +367,7 @@ export default function TechReportView({ token }) {
                   <div>
                     <label className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 px-3 py-1.5 text-xs text-slate-200 cursor-pointer hover:bg-white/5">
                       {upBusy ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}Adjuntar notas o pantallas
-                      <input type="file" multiple className="hidden" disabled={upBusy || tFiles.length >= 10} onChange={upload}
+                      <input type="file" multiple className="hidden" disabled={isDraft || upBusy || tFiles.length >= 10} onChange={upload}
                         accept="image/*,.pdf,.txt,.csv,.doc,.docx,.xls,.xlsx,.pptx" />
                     </label>
                     <span className="ml-2 text-[11px] text-slate-500">Hasta 10 archivos de 10 MB (imágenes, PDF, Word, Excel, texto).</span>
@@ -377,9 +381,9 @@ export default function TechReportView({ token }) {
                     <input value={name} onChange={e => setName(e.target.value)} placeholder="Nombre de quien hizo las pruebas" className="rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
                     <input value={email} onChange={e => setEmail(e.target.value)} placeholder="Correo" type="email" className="rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
                   </div>
-                  <button type="button" disabled={busy || upBusy || !tResult || missingAns || !name.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim()) || (tResult !== "ok" && !tInc.trim() && !checklist.some((t, i) => ansOf(t, i).result === "fail"))}
+                  {isDraft ? <p className="text-xs text-slate-400">Vista previa: puede probar el formulario, pero los resultados solo se envían desde el informe enviado.</p> : <button type="button" disabled={busy || upBusy || !tResult || missingAns || !name.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim()) || (tResult !== "ok" && !tInc.trim() && !checklist.some((t, i) => ansOf(t, i).result === "fail"))}
                     onClick={submitResults} className="rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
-                    {busy ? <Loader2 size={14} className="animate-spin inline" /> : "Enviar resultados"}</button>
+                    {busy ? <Loader2 size={14} className="animate-spin inline" /> : "Enviar resultados"}</button>}
                   {missingAns && checklist.length > 0 && <p className="text-[11px] text-slate-500">Responda cada punto de la lista; los no satisfactorios necesitan una explicación.</p>}
                 </>)}
               </div>
