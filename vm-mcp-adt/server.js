@@ -312,6 +312,33 @@ async function setClassLanguageVersion({ host, username, password, client, objec
   }
 }
 
+// Where a class is registered in a BOPF configuration. The where-used list does not see these references, so
+// the BOPF tables with a class-name field are found in the dictionary and read for the class name.
+async function bopfClassUsage(c, className) {
+  const N = String(className).toUpperCase().replace(/'/g, '');
+  try {
+    const fields = await c.runQuery(
+      "SELECT d~tabname, d~fieldname FROM dd03l AS d INNER JOIN dd02l AS t ON t~tabname = d~tabname AND t~as4local = d~as4local " +
+      "WHERE d~tabname LIKE '/BOBF/%' AND d~as4local = 'A' AND t~tabclass = 'TRANSP' AND d~leng >= 30 " +
+      "AND ( d~rollname = 'SEOCLSNAME' OR d~fieldname LIKE '%CLASS%' OR d~rollname LIKE '%CLASS%' )", 200);
+    const pairs = (fields?.values ?? []).map(v => [String(v.TABNAME ?? '').trim(), String(v.FIELDNAME ?? '').trim()]).filter(([t, f]) => t && f && !f.startsWith('.'));
+    if (!pairs.length) return { hits: [], error: 'no BOPF configuration table with a class field was found' };
+    const hits = [];
+    for (const [t, f] of pairs.slice(0, 60)) {
+      try {
+        const r = await c.runQuery(`SELECT * FROM ${t} WHERE ${f} = '${N}'`, 5);
+        for (const row of (r?.values ?? [])) {
+          const bo = row.BO_NAME ?? row.EXT_BO_NAME ?? row.NAME ?? row.BO_KEY ?? '';
+          hits.push(`${t}-${f}${bo ? ` (${String(bo).trim()})` : ''}`);
+        }
+      } catch { /* a table that cannot be read in the data preview: skip it */ }
+    }
+    return { hits: [...new Set(hits)] };
+  } catch (e) {
+    return { hits: [], error: String(e?.message ?? e).slice(0, 200) };
+  }
+}
+
 // ── Removal of a cleanup object (platform "Remove in SAP") ────────────────────
 // Only objects the app sends as cleanup of the case (the server validation checks the blueprint, the
 // policy and the name). Here: find the object by its exact name, refuse BOPF objects (removed in
@@ -342,6 +369,13 @@ async function deleteSapObject({ host, username, password, client, name, transpo
       refs = (await c.usageReferences(uri)).filter(r => r.isResult && r['adtcore:name'] && String(r['adtcore:name']).toUpperCase() !== N && !String(r.uri ?? '').startsWith(uri));
     } catch { /* where-used not available for this type */ }
     if (refs.length) return { ok: false, step: 'usage', error: `${N} is still used by: ${[...new Set(refs.map(r => `${r['adtcore:name']}${r['adtcore:type'] ? ` (${r['adtcore:type']})` : ''}`))].slice(0, 8).join(', ')} — remove or change those first` };
+    // A class registered in a BOPF configuration (determination, validation, action, ... of a business object or of
+    // a BOPF enhancement) is not found by the where-used list: look for it in the BOPF configuration tables.
+    if (/^CLAS/i.test(type)) {
+      const bopf = await bopfClassUsage(c, N);
+      if (bopf.error) return { ok: false, step: 'usage', error: `${N}: could not check whether a BOPF configuration uses this class (${bopf.error}) — not removed; remove it by hand after checking /BOBF/CUST_UI` };
+      if (bopf.hits.length) return { ok: false, step: 'usage', error: `${N} is still registered in a BOPF configuration: ${bopf.hits.slice(0, 6).join('; ')} — remove the BOPF entry first (e.g. the enhancement object in /BOBF/CUST_UI), then remove the class` };
+    }
     // Copy of its source before removing it (when it has one).
     let backup = null;
     try { backup = String(await c.getObjectSource(`${uri}/source/main`)).slice(0, 200000); } catch { /* no single source (e.g. ENHO) */ }
