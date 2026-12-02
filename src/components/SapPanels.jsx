@@ -11231,7 +11231,8 @@ FALLBACK:
   const bpTransports = [...new Set(bpSorted.map(o => o.appliedTransport).filter(Boolean))];
   const [bpRunSignal, setBpRunSignal] = useState(null);
   const [rerunPick, setRerunPick] = useState(null); // null = default (objects not done yet)
-  const rerunIds = rerunPick ?? bpSorted.filter(o => o.status !== 'done' && bpIsAi(o)).map(o => o.id);
+  const bpExcluded = o => o.status === 'skipped' || !!o.obsolete;
+  const rerunIds = (rerunPick ?? bpSorted.filter(o => o.status !== 'done' && bpIsAi(o)).map(o => o.id)).filter(id => !bpExcluded(bpSorted.find(o => o.id === id) ?? {}));
   async function handleBpRunAgain() {
     if (!rerunIds.length) return;
     await saveImplFeedback(implFeedback);
@@ -11240,15 +11241,17 @@ FALLBACK:
     setImplStep(4);
   }
   const BP_STATUS_LABEL = { planned: 'Planned', generating: 'Generating', generated: 'Code ready', applying: 'Applying',
-    inactive: 'Not active', unverified: 'Unverified', done: 'Done', error: 'Error', blocked: 'Blocked', manual: 'Manual', skipped: 'Skipped' };
+    inactive: 'Not active', unverified: 'Unverified', done: 'Done', error: 'Error', blocked: 'Blocked', manual: 'Manual', skipped: 'Skipped',
+    removed: L('Removed (cleanup)', 'Eliminado (limpieza)'), to_remove: L('To remove (cleanup)', 'Por eliminar (limpieza)') };
   const BP_STATUS_DARK = {
+    removed: 'bg-gray-100 dark:bg-gray-800 border-gray-400/50 text-gray-600 dark:text-gray-300', to_remove: 'bg-amber-50 dark:bg-amber-900/40 border-amber-500/50 text-amber-700 dark:text-amber-300',
     done: 'bg-green-50 dark:bg-green-900/50 border-green-500/50 text-green-700 dark:text-green-300', error: 'bg-red-50 dark:bg-red-900/50 border-red-500/50 text-red-700 dark:text-red-300',
     inactive: 'bg-orange-50 dark:bg-orange-900/40 border-orange-500/50 text-orange-700 dark:text-orange-300', unverified: 'bg-purple-50 dark:bg-purple-900/40 border-purple-500/50 text-purple-700 dark:text-purple-300',
     applying: 'bg-amber-50 dark:bg-amber-900/40 border-amber-500/50 text-amber-700 dark:text-amber-300', generating: 'bg-blue-50 dark:bg-blue-900/40 border-blue-500/50 text-blue-700 dark:text-blue-300',
     generated: 'bg-teal-50 dark:bg-teal-900/40 border-teal-500/50 text-teal-700 dark:text-teal-300', manual: 'bg-amber-50 dark:bg-amber-900/50 border-amber-500/50 text-amber-700 dark:text-amber-300',
   };
   const BpObjectRow = stableComp('BpObjectRow', ({ o, showTime = false }) => {
-    const st = o.status ?? 'planned';
+    const st = bpShownStatus(o) ?? 'planned';
     return (
       <div className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${
         st === 'done' ? 'border-green-500/30 bg-green-500/10' : st === 'error' ? 'border-red-500/30 bg-red-500/10'
@@ -11932,7 +11935,7 @@ FALLBACK:
             {[
               { label: 'Total',        value: bpActive.length, color: 'text-blue-600 dark:text-blue-400' },
               { label: 'Auto Applied', value: bpDone.filter(bpIsAi).length, color: 'text-green-600 dark:text-green-400' },
-              { label: 'Manual',       value: bpSorted.filter(o => !bpIsAi(o)).length, color: 'text-amber-600 dark:text-amber-400' },
+              { label: 'Manual',       value: bpActive.filter(o => !bpIsAi(o)).length, color: 'text-amber-600 dark:text-amber-400' },
               { label: '% Complete',   value: `${Math.round(bpDone.length / Math.max(1, bpActive.length) * 100)}%`, color: 'text-blue-600 dark:text-blue-400' },
               { label: 'Done in SAP',  value: bpDone.length, color: 'text-green-600 dark:text-green-400' },
               { label: 'Remaining',    value: bpActive.length - bpDone.length, color: bpActive.length - bpDone.length > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500 dark:text-white/30' },
@@ -11956,8 +11959,8 @@ FALLBACK:
           <div className="space-y-1.5">
             {bpSorted.map(o => (
               <div key={o.id} className="flex items-center gap-2">
-                <input type="checkbox" className="accent-blue-500 flex-shrink-0" disabled={!bpIsAi(o)}
-                  title={bpIsAi(o) ? 'Regenerate this object in the next run' : 'Manual object — not generated'}
+                <input type="checkbox" className="accent-blue-500 flex-shrink-0" disabled={!bpIsAi(o) || bpExcluded(o)}
+                  title={bpExcluded(o) ? L('Excluded / cleanup object — not generated', 'Objeto excluido / de limpieza — no se genera') : bpIsAi(o) ? 'Regenerate this object in the next run' : 'Manual object — not generated'}
                   checked={rerunIds.includes(o.id)}
                   onChange={e => setRerunPick(e.target.checked ? [...rerunIds, o.id] : rerunIds.filter(id => id !== o.id))} />
                 <div className="flex-1 min-w-0"><BpObjectRow o={o} showTime /></div>
