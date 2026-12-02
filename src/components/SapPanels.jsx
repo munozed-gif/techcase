@@ -9751,6 +9751,18 @@ function TechTestsPanel({ caseData, auth, environments, enrichEnv, defaultEnvId,
       const hints = (Array.isArray(pol.tech_test_module_hints) ? pol.tech_test_module_hints : [])
         .filter(h => String(h?.hint ?? '').trim() && String(h?.match ?? '').split(',').map(t => t.trim().toLowerCase()).filter(Boolean).some(t => caseText.includes(t)));
       const hintsText = hints.length ? `\nHINTS FOR THE MODULE OF THIS CASE (from the platform settings):\n${hints.map(h => `[${h.name || 'module'}] ${String(h.hint).trim()}`).join('\n')}\n` : '';
+      // Objects whose source the SAP tools cannot open (e.g. the code of an implicit enhancement, ENHO/XHH):
+      // the platform reads it by its explicit ADT path and gives it to the test, which checks it as read.
+      let srcBlock = '';
+      for (const o of objects.filter(x => objAdt(x)).slice(0, 4)) {
+        try {
+          const r = await sapFetchSourceDetail(cfg, ...objSrcRead(o));
+          srcBlock += r.source != null
+            ? `\n--- ${o.name} (${o.type}, read by the platform from ${objAdt(o).path}) ---\n${String(r.source).slice(0, 12000)}\n`
+            : `\n--- ${o.name}: the platform could not read it (${r.notFound ? 'not found' : r.error ?? 'no source'}) ---\n`;
+        } catch (er) { srcBlock += `\n--- ${o.name}: the platform could not read it (${er?.message ?? 'error'}) ---\n`; }
+      }
+      if (srcBlock) srcBlock = `\nSOURCE CODE READ FROM SAP BY THE PLATFORM (the current version in the system; the SAP tools cannot open these objects — check them from this text, do not try to read them again):${srcBlock}`;
       const fullPrompt = `Run the TECHNICAL TESTS of an SAP development case in the live system, client ${e.client ?? ''} (${e.name ?? ''}). Goal: confirm that the case's objects are in place and correct, and that everything needed to START the functional tests is there in this client WITHOUT a transport to QA (same system, other client: repository objects are client-independent; customizing and data are per client).
 Use READ-ONLY tools only (runQuery / tableContents / searchObject / objectStructure / getObjectSource / syntaxCheck / inactiveObjects / ddicElement). Never create, change, lock, activate or release anything. At most ${maxCalls} tool calls in total: prefer one query that returns many rows.
 
@@ -9759,7 +9771,7 @@ Package: ${packageReq || '(not set)'} · Transport request: ${transportReq || '(
 ${caseData.description ? `Case description: ${String(caseData.description).slice(0, 1500)}\n` : ''}
 OBJECTS OF THE SOLUTION (name | type | status in the platform | description):
 ${objects.map(o => `${o.name} | ${o.type} | ${o.status ?? 'planned'} | ${String(o.description ?? '').replace(/\s+/g, ' ').slice(0, 400)}`).join('\n')}
-${rtConfs.length ? `\nRUNTIME CONFIRMATIONS RECORDED BY THE CONSULTANT (FACTS: the process was run in the system and the result was seen on screen — they prove that the standard executes the solution; do not mark the call as unverified, and do not re-check what they prove):\n${rtConfs.map(c => `- ${String(c.at).slice(0, 16).replace('T', ' ')}${c.by ? ` ${c.by}` : ''}${c.client ? ` (client ${c.client})` : ''}: ${c.note}`).join('\n')}\n` : ''}${notes.trim() ? `\nTEST DATA AND INSTRUCTIONS FROM THE CONSULTANT (priority: keep at least half of the tool calls for these checks; read each record's inputs with as few SELECTs as possible, one table per call, and reproduce the logic):\n${notes.trim()}\n` : ''}${pol.tech_test_instructions ? `\nPLATFORM INSTRUCTIONS:\n${pol.tech_test_instructions}\n` : ''}${hintsText}
+${rtConfs.length ? `\nRUNTIME CONFIRMATIONS RECORDED BY THE CONSULTANT (FACTS: the process was run in the system and the result was seen on screen — they prove that the standard executes the solution; do not mark the call as unverified, and do not re-check what they prove):\n${rtConfs.map(c => `- ${String(c.at).slice(0, 16).replace('T', ' ')}${c.by ? ` ${c.by}` : ''}${c.client ? ` (client ${c.client})` : ''}: ${c.note}`).join('\n')}\n` : ''}${notes.trim() ? `\nTEST DATA AND INSTRUCTIONS FROM THE CONSULTANT (priority: keep at least half of the tool calls for these checks; read each record's inputs with as few SELECTs as possible, one table per call, and reproduce the logic):\n${notes.trim()}\n` : ''}${pol.tech_test_instructions ? `\nPLATFORM INSTRUCTIONS:\n${pol.tech_test_instructions}\n` : ''}${hintsText}${srcBlock}
 Plan the checks as numbered steps and run them, for example:
 1. Each repository object exists, is active (no inactive version) and has no syntax errors.
 2. Enhancements / BAdI implementations: active, implement the expected BAdI, call the expected class; no other active implementation of the same BAdI of this case that could interfere (e.g. test implementations).
