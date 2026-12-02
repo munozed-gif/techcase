@@ -5376,6 +5376,21 @@ function linkEnhancementCode(objs) {
     return { ...o, dependsOn: [...(o.dependsOn ?? []), enho.id] };
   });
 }
+// The source of an enhancement implementation (ADT /enhancements/enhox…) may only contain ENHANCEMENT … ENDENHANCEMENT
+// blocks: "Source code outside of enhancements cannot be saved". Comment lines generated before the first block
+// (e.g. the object header) are moved inside it; anything after the last ENDENHANCEMENT is dropped.
+function enhancementBlocksOnly(code) {
+  const lines = String(code ?? '').replace(/\r\n/g, '\n').split('\n');
+  const first = lines.findIndex(l => /^\s*ENHANCEMENT\s+\d+/i.test(l));
+  let last = -1;
+  lines.forEach((l, i) => { if (/^\s*ENDENHANCEMENT\s*\./i.test(l)) last = i; });
+  if (first < 0 || last < first) return { code: String(code ?? ''), changed: false };
+  const before = lines.slice(0, first).filter(l => l.trim() && /^\s*[*"]/.test(l));
+  const out = [lines[first], ...before, ...lines.slice(first + 1, last + 1)];
+  const next = out.join('\n');
+  return { code: next, changed: next !== String(code ?? '') };
+}
+const isEnhancementSource = obj => obj?.type === 'enhancement_code' || /\/adt\/enhancements\/enhox/i.test(obj?.adtPath ?? '');
 const objSrcRead = obj => { const a = objAdt(obj); return a ? ['raw_path', a.path] : [obj?.type, obj?.name]; };
 
 // ABAP language version an object must have. A Clean Core exception — a class that inherits from a
@@ -8123,6 +8138,7 @@ Output ONLY the ABAP source code, no explanations.`;
               : `\n\nCURRENT VERSION IN SAP OF ${obj.name} — this object already exists (developed earlier for this case). Revise it so it meets the description: keep its structure, names, signatures and everything that already complies; change only what is missing or wrong; do not remove methods other objects may use. Output the complete revised source.\n${_cur}`;
             if (_base) addLog(`${obj.name}: rebuilding from the base version ${obj.rebuildBase.label ?? ''} (${_cur.length} characters), not from the current one in SAP.`, 'generating');
             existingBlock += modificationRulesText(implPol, modificationVals(implPol, { caseData, transport: obj.transport || runTransport || transportReq || '', user: auth?.profile?.full_name ?? '' }));
+            if (isEnhancementSource(obj)) existingBlock += `\nENHANCEMENT IMPLEMENTATION SOURCE: it may only contain the ENHANCEMENT n . … ENDENHANCEMENT. block(s) read above — keep their opening and closing lines exactly as they are; put the object header and every comment INSIDE the block; nothing before the first ENHANCEMENT or after the last ENDENHANCEMENT (SAP rejects it: "Source code outside of enhancements cannot be saved").`;
             if (obj.type === 'class') existingBlock += `\nCLASS IMPLEMENTATION: SAP cannot store comments outside METHOD … ENDMETHOD in the implementation part. Put every comment and change mark INSIDE a method (never between methods, before the first one or after the last one). A method that is removed: comment out its declaration in the DEFINITION and put its old implementation, commented out, inside the method that replaces it (or delete it — its old version stays in the SAP version history).`;
             existingBlock += interfaceBlock;
             if (interfaceBlock) updateObj(obj.id, { interfaceContext: interfaceBlock.slice(0, 30000) });
@@ -8235,6 +8251,7 @@ Output ONLY the ABAP source code, no explanations.`;
           continue;
         }
         if (obj.type === 'class') { const _cc = classCommentsInside(code); if (_cc.moved) code = _cc.code; }
+        if (isEnhancementSource(obj)) code = enhancementBlocksOnly(code).code;
         updateObj(obj.id, { status: 'generated', generatedCode: code, incomplete: false });
         addLog(`${obj.name}: code generated.`, 'generated');
         // Review before writing (Settings → SAP MCP ADT Policy → Implementation): stop here and show
@@ -8407,6 +8424,10 @@ Output ONLY the ABAP source code, no explanations.`;
     if (!canDevelop) { addLog('✗ Your role is not allowed to run the SAP implementation (Settings → Roles & Perms).', 'error'); return; }
     let code = obj.generatedCode;
     if (!code) return;
+    if (isEnhancementSource(obj)) {
+      const _eb = enhancementBlocksOnly(code);
+      if (_eb.changed) { code = _eb.code; addLog(L(`${obj.name}: lines outside ENHANCEMENT … ENDENHANCEMENT moved inside the block (SAP only stores code inside it).`, `${obj.name}: líneas fuera de ENHANCEMENT … ENDENHANCEMENT movidas dentro del bloque (SAP solo guarda código dentro).`), 'applying'); }
+    }
     if (obj.type === 'class') {
       const _cc = classCommentsInside(code);
       if (_cc.moved) { code = _cc.code; addLog(L(`${obj.name}: ${_cc.moved} comment line(s) outside the methods moved inside them (SAP does not store comments between methods).`, `${obj.name}: ${_cc.moved} línea(s) de comentario fuera de los métodos se movieron dentro de ellos (SAP no guarda comentarios entre métodos).`), 'applying'); }
