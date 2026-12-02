@@ -6648,6 +6648,51 @@ Header comments, the change marks of the modification rules, formatting and remo
     }
   }
   // Result of the ABAP language version step of a write (Clean Core exception → Standard ABAP).
+  // Cleanup objects (obsolete: a previous solution to remove before the transport): one read-only check in SAP
+  // for all of them — does each one still exist (TADIR) and in which request of the case is it (E071).
+  const [cleanupRunning, setCleanupRunning] = useState(false);
+  async function verifyCleanup() {
+    const objs = objectsRef.current.map(liveObj).filter(x => x.obsolete);
+    if (!objs.length) return;
+    setCleanupRunning(true);
+    addLog(L(`Checking in SAP whether the ${objs.length} cleanup object(s) were removed…`, `Verificando en SAP si se eliminaron los ${objs.length} objeto(s) de limpieza…`), 'generating');
+    try {
+      const url = String(await sapVerifyMcpUrl() || '').replace(/\/mcp\/?$/, '').replace(/\/$/, '');
+      const isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConfig?.mcp_type);
+      const cfg = { ...sapConfig, ...(isAdt ? { adt_mcp_url: url } : {}), proxyUrl: sapConfig.proxyUrl || sapConfig._vpnProxyUrl || '' };
+      const mcp = url ? await buildSapMcpConfig(cfg, url) : undefined;
+      if (!mcp?.length) throw new Error(L('No SAP MCP connection is available for this environment.', 'No hay conexión SAP MCP para este ambiente.'));
+      let trs = [];
+      try { const { data } = await supabase.from('case_transport_requests').select('request_number').eq('case_id', caseData.id); trs = (data ?? []).map(r => r.request_number); } catch { /* none */ }
+      const prompt = `Check in the live SAP system, with READ-ONLY tools only (runQuery / tableContents / searchObject; at most 10 tool calls; never change anything), whether these objects of a previous solution were REMOVED before the transport.
+OBJECTS (name | blueprint type):
+${objs.map(x => `${x.name} | ${x.type}`).join('\n')}
+${trs.length ? `TRANSPORT REQUESTS OF THE CASE: ${trs.join(', ')} (and their tasks: E070-STRKORR)` : ''}
+For each object: does it still exist in the repository (TADIR, PGMID R3TR, any OBJECT type: CLAS, ENHO, ENHS, …; or searchObject) — "yes", "no" or "unknown"; and is it in one of the case's requests or their tasks (E071, OBJ_NAME) — the request number or empty. Prefer ONE query per table for all names.
+Answer ONLY with JSON: {"summary":"one sentence","items":[{"name":"","type":"","exists":"yes"|"no"|"unknown","transport":"","evidence":""}]}`;
+      const resp = await callClaude({ feature: 'sap_implementation', model: implPolicy(settings).implementation_model || genModel,
+        system: 'You are an SAP consultant who checks, with read-only tools, whether obsolete development objects were removed. Answer only with JSON.',
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], max_tokens: 4000, mcp_servers: mcp });
+      const text = typeof resp === 'string' ? resp : (resp?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+      const m = text.match(/\{[\s\S]*"items"[\s\S]*\}/);
+      let out = null; try { out = m ? JSON.parse(m[0]) : null; } catch { out = null; }
+      if (!out) throw new Error(L('the answer could not be read', 'no se pudo leer la respuesta'));
+      const at = new Date().toISOString();
+      const items = (Array.isArray(out.items) ? out.items : []).map(x => ({ name: String(x.name ?? '').toUpperCase(), type: String(x.type ?? ''), exists: ['yes', 'no', 'unknown'].includes(x.exists) ? x.exists : 'unknown', transport: String(x.transport ?? '').trim(), evidence: String(x.evidence ?? '').slice(0, 300) }));
+      let left = 0;
+      for (const o of objs) {
+        const it = items.find(x => x.name === String(o.name).toUpperCase());
+        const result = !it || it.exists === 'unknown' ? 'unknown' : it.exists === 'no' ? 'deleted' : 'still_exists';
+        if (result !== 'deleted') left++;
+        updateObj(o.id, { cleanupVerify: { at, result, transports: it?.transport ? [it.transport] : [], summary: String(out.summary ?? '').slice(0, 400), items: it ? [it] : [] } });
+      }
+      addLog(left ? L(`⚠ ${left} of ${objs.length} cleanup object(s) still in SAP (or not read) — remove them before releasing the request.`, `⚠ ${left} de ${objs.length} objeto(s) de limpieza siguen en SAP (o no se pudieron leer) — elimínalos antes de liberar la orden.`)
+        : L(`✓ the ${objs.length} cleanup object(s) are no longer in SAP.`, `✓ los ${objs.length} objeto(s) de limpieza ya no están en SAP.`), left ? 'warn' : 'done');
+    } catch (e) {
+      addLog(L(`The cleanup check failed — ${e?.message ?? e}`, `La verificación de limpieza falló — ${e?.message ?? e}`), 'warn');
+    } finally { setCleanupRunning(false); }
+  }
+
   // Verification by reading the source back from SAP (objects the read-only search cannot find by name).
   const _normSrc = t => String(t ?? '').replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n{2,}/g, '\n').trim().toLowerCase();
   async function verifyBySourceReadBack(obj, cfg, code) {
@@ -7099,7 +7144,7 @@ Answer ONLY with JSON:
     const rc = o.refCheck && o.refCheck.codeHash === codeHash(o.generatedCode) ? o.refCheck : null;
     const rcStale = o.refCheck && !rc;
     // state: done | warn | run | todo | error
-    const steps = [
+    let steps = [
       { k: 'existing', label: L('Existing objects in SAP', 'Verificación de objetos existentes en SAP'),
         state: detecting ? 'run' : match && (match.state === 'pending' || match.state === 'duplicate') ? 'warn' : chk?.at ? 'done' : 'todo',
         note: match ? `${match.sapName} · ${match.state}` : o.existingInSap ? L('exists in SAP — revised from its current version', 'existe en SAP — se revisa su versión actual') : chk?.at ? L('not in SAP — new object', 'no está en SAP — objeto nuevo') : L('not detected yet', 'aún no detectado') },
@@ -7141,6 +7186,13 @@ Answer ONLY with JSON:
         note: [o.status === 'done' ? (o.appliedTransport || '') : o.status === 'review' ? L('waiting for your approval', 'esperando tu aprobación') : o.status === 'inactive' && o.appliedActivateError ? `SAP: ${o.appliedActivateError}` : '',
           objLanguageVersion(o, implPolicy(settings)) === 'standard' ? L('Standard ABAP (Clean Core exception)', 'ABAP estándar (excepción de Clean Core)') : ''].filter(Boolean).join(' · ') },
       ]),
+    ];
+    // Object of a previous solution to remove before the transport: its only step is to verify that it is gone.
+    const cv = o.cleanupVerify;
+    if (o.obsolete) steps = [
+      { k: 'cleanup', label: L('Removed from SAP (cleanup before the transport)', 'Eliminado de SAP (limpieza antes del transporte)'),
+        state: cleanupRunning ? 'run' : !cv ? 'todo' : cv.result === 'deleted' ? 'done' : cv.result === 'unknown' ? 'warn' : 'error',
+        note: cleanupRunning ? L('reading SAP…', 'leyendo SAP…') : cv ? `${(uiLang === 'es' ? { deleted: 'ya no existe en SAP', still_exists: 'todavía existe en SAP', unknown: 'no se pudo leer' } : { deleted: 'no longer in SAP', still_exists: 'still in SAP', unknown: 'could not be read' })[cv.result] ?? cv.result}${cv.transports?.length ? ` · ${L('in request', 'en la orden')} ${cv.transports.join(', ')}` : ''} · ${new Date(cv.at).toLocaleString()}` : L('not verified yet — remove it in SAP (ADT / SE80) or take it out of the request, then verify', 'aún no verificado — elimínalo en SAP (ADT / SE80) o sácalo de la orden y luego verifica') },
     ];
     // Contents shown when a step is unfolded.
     const box = 'mt-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 px-3 py-2 text-xs text-gray-700 dark:text-white/70';
@@ -7220,6 +7272,7 @@ Answer ONLY with JSON:
       gen: (o.status === 'review' || o.incomplete || o.status === 'inactive') && o.generatedCode ? <div className="mt-2">{reviewPanel(o)}</div>
         : o.generatedCode ? <pre className="mt-2 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-black/40 text-green-700 dark:text-green-300 text-xs p-3 overflow-auto max-h-[32rem] leading-relaxed">{o.generatedCode}</pre> : bodiesGen(o),
       cov: null,   // rendered below (detail of the check)
+      cleanup: o.cleanupVerify ? <div className={box}><p>{o.cleanupVerify.summary}</p>{(o.cleanupVerify.items ?? []).map((x, n) => <p key={n} className="mt-0.5"><span className="font-mono">{x.name}</span> ({x.type}) — {x.exists === 'no' ? L('not in SAP', 'no está en SAP') : x.exists === 'yes' ? L('still in SAP', 'todavía en SAP') : L('not read', 'sin leer')}{x.transport ? ` · ${x.transport}` : ''}{x.evidence ? <span className="text-gray-500 dark:text-white/45"> — {x.evidence}</span> : null}</p>)}</div> : null,
       write: (stepWriteDetail(o) || (o.error && !isManual)) ? (
         <div className="mt-2 space-y-1.5">
           {o.error && !isManual && <p className="text-xs text-red-600 dark:text-red-400 flex items-start gap-1"><AlertTriangle size={11} className="mt-0.5 shrink-0" />{o.error}</p>}
@@ -7269,6 +7322,11 @@ Answer ONLY with JSON:
                     {st.k === 'verify' && canDevelop && mvp.on && !verifyingIds.has(o.id) && o.status !== 'skipped' && !running && (
                       <button type="button" onClick={() => verifyManualInSap(o)} className="text-[11px] text-blue-700 dark:text-blue-300 underline">
                         {o.sapVerify ? L('Verify again', 'Verificar de nuevo') : L('Verify in SAP', 'Verificar en SAP')}
+                      </button>
+                    )}
+                    {st.k === 'cleanup' && canDevelop && !cleanupRunning && (
+                      <button type="button" onClick={() => verifyCleanup()} className="text-[11px] text-blue-700 dark:text-blue-300 underline">
+                        {L('Verify removal in SAP (all cleanup objects)', 'Verificar eliminación en SAP (todos los de limpieza)')}
                       </button>
                     )}
                     {st.k === 'write' && canDevelop && o.status === 'unverified' && o.generatedCode && objAdt(o) && !running && (
