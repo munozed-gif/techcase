@@ -848,7 +848,11 @@ function sapSyntaxErrorText(result) {
 }
 
 async function sapWriteSourceDetail(config, objectType, objectName, source, transportRequest, pkg, description, policy, capabilities, globalObjectMap, opts = {}) {
-  const objCfg = resolveObjectTypeConfig(objectType, objectName, globalObjectMap, config.adt_object_map);
+  const _baseCfg = resolveObjectTypeConfig(objectType, objectName, globalObjectMap, config.adt_object_map);
+  // Explicit ADT path of the object (obj.adtPath): it already exists there, so it is never auto-created.
+  const objCfg = opts.adtPath
+    ? { ..._baseCfg, path: opts.adtPath, url: opts.adtPath.replace(/\/source\/main$/, ''), objtype: opts.adtObjtype || _baseCfg.objtype, createOnly: false, _explicit: true }
+    : _baseCfg;
   const path = objCfg.path;
   // No source = "create the skeleton only" (adt-create-only policy, e.g. tables).
   // Use the bridge's create-only path, which treats "already exists" as success and
@@ -892,7 +896,7 @@ async function sapWriteSourceDetail(config, objectType, objectName, source, tran
           objectType,
           description: sapShortText(description),
           objtype: objCfg.objtype,
-          autoCreate: !!(objCfg.objtype),
+          autoCreate: !!(objCfg.objtype) && !objCfg._explicit,
           createOnly,
           ...(opts.ddicProperties ? { ddicProperties: opts.ddicProperties, overwriteDdic: !!opts.overwriteDdic } : {}),
           ...(opts.abapLanguageVersion ? { abapLanguageVersion: opts.abapLanguageVersion } : {}),
@@ -1129,7 +1133,8 @@ function sapIsCreateOnly(objectType) {
 // Only an explicit 404 means "not in SAP"; a timeout or another error means "unknown".
 async function sapFetchSourceDetail(config, objectType, objectName) {
   const enc = encodeURIComponent(String(objectName ?? '').toLowerCase());
-  const path = objectType === 'interface_def' ? `/sap/bc/adt/oo/interfaces/${enc}/source/main`
+  const path = objectType === 'raw_path' ? String(objectName ?? '')   // explicit ADT source path of the object (obj.adtPath)
+    : objectType === 'interface_def' ? `/sap/bc/adt/oo/interfaces/${enc}/source/main`
     : objectType === 'class_def' ? `/sap/bc/adt/oo/classes/${enc}/source/main`   // any class, namespaced too (/SCMTMS/CL_…)
     : objectType === 'structure_def' ? `/sap/bc/adt/ddic/structures/${enc}/source/main`
     : objectType === 'ddls_def' ? `/sap/bc/adt/ddic/ddl/sources/${enc}/source/main`
@@ -5346,6 +5351,10 @@ function codeHash(text) {
 }
 
 // ── Generation context and checks before writing (Settings → SAP MCP ADT Policy → Implementation) ──
+// ADT source path of an object: obj.adtPath (e.g. an enhancement implementation whose ADT resource differs from
+// the type's default, /sap/bc/adt/enhancements/enhoxhh/<name>/source/main) wins over the type map.
+const objSrcRead = obj => (obj?.adtPath ? ['raw_path', obj.adtPath] : [obj?.type, obj?.name]);
+
 // ABAP language version an object must have. A Clean Core exception — a class that inherits from a
 // standard (non-customer) class, e.g. a view exit subclass — cannot be "ABAP for Cloud Development"
 // (only released objects allowed there): it is created / switched to Standard ABAP.
@@ -6192,7 +6201,7 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
     const pol = implPolicy(settings);
     const keep = Math.min(20, Math.floor(implNum(pol, 'keep_prev_versions', 0)));
     if ((!keep && pol.modification_check === 'off') || !newCode || !obj?.name) return true;
-    const r = await sapFetchSourceDetail(cfg, obj.type, obj.name);
+    const r = await sapFetchSourceDetail(cfg, ...objSrcRead(obj));
     if (r.notFound) return true;                      // new object: nothing to keep
     if (r.error || r.source == null) {
       if (pol.prev_version_on_fail === 'warn') { addLog(`${obj.name}: ! its current version in SAP could not be read (${r.error ?? 'no source'}) — written without keeping a copy.`, 'warn'); return true; }
@@ -8013,7 +8022,7 @@ Output ONLY the ABAP source code, no explanations.`;
           const _via = freshMcpUrl ? `${freshMcpUrl}/sap-proxy` : null;
           // "Rebuild from a previous version": the chosen version (SAP history or pasted) is the base, not the current one.
           const _base = obj.rebuildBase?.source ? String(obj.rebuildBase.source) : null;
-          const _rd = _base ? { source: _base } : await sapFetchSourceDetail(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, obj.type, obj.name);
+          const _rd = _base ? { source: _base } : await sapFetchSourceDetail(_via ? { ...sapConfig, proxyUrl: _via } : sapConfig, ...objSrcRead(obj));
           const _cur = _rd.source ?? null;
           // Never overwrite an object whose current version could not be read: it may exist (e.g. a
           // previous consultant's class) and a version written from scratch would replace it.
@@ -8231,7 +8240,7 @@ Output ONLY the ABAP source code, no explanations.`;
             : sapConfig.mcp_type === 'abap-adt-both' ? 'mcp-abap-abap-adt-api (127 tools R+W) ← write server from abap-adt-both'
             : 'custom MCP';
           addLog(`${obj.name}: applying via ${applyVia ? `ADT bridge [${mcpTypeLabel}] | tunnel: ${freshMcpUrl} → ${sapConfig.host}` : `browser → ${sapConfig.host}`}`, 'applying');
-          const _writeSrc = (src) => sapWriteSourceDetail(applyCfg, obj.type, obj.name, src, obj.transport || runTransport || undefined, obj.package || packageReq || undefined, obj.description || undefined, writePolicy, sapCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined });
+          const _writeSrc = (src) => sapWriteSourceDetail(applyCfg, obj.type, obj.name, src, obj.transport || runTransport || undefined, obj.package || packageReq || undefined, obj.description || undefined, writePolicy, sapCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined, adtPath: obj.adtPath || undefined, adtObjtype: obj.adtObjtype || undefined });
           if (!(await keepSapPrevVersion(obj, applyCfg, code))) { if (stopOnError) { addLog('Stopped on error.', 'error'); break; } continue; }
           let result = await _writeSrc(code);
           // Settings → SAP MCP ADT Policy → Implementation → "Auto-fix syntax errors": ask the
@@ -8421,7 +8430,7 @@ Output ONLY the ABAP source code, no explanations.`;
       requirePackage: resolvePolicies(ssCtx.settings, caseValidationScope(caseData)).sap_require_package.mode === 'block' };
     const applyCaps   = { ...SAP_ADT_CAPABILITIES_DEFAULTS, ...(ssCtx.settings['sap_adt_capabilities'] ?? {}) };
     if (!(await keepSapPrevVersion(obj, applyCfg, code))) return;
-    const result = await sapWriteSourceDetail(applyCfg, obj.type, obj.name, code, obj.transport || transportReq || undefined, obj.package || packageReq || undefined, obj.description || undefined, applyPolicy, applyCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined });
+    const result = await sapWriteSourceDetail(applyCfg, obj.type, obj.name, code, obj.transport || transportReq || undefined, obj.package || packageReq || undefined, obj.description || undefined, applyPolicy, applyCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined, adtPath: obj.adtPath || undefined, adtObjtype: obj.adtObjtype || undefined });
     if (result.ok) {
       const usedTransport = result.transport || obj.transport || transportReq || null;
       if (!obj.transport && !transportReq && result.transport && (!result.transportSource || result.transportSource === 'created')) onTransportCreated?.(result.transport);
