@@ -6994,7 +6994,7 @@ Answer ONLY with JSON:
       const draft = preNoteDraft[ob.id] ?? '';
       const save = run => {
         const note = draft.trim();
-        if (!note) return;
+        if (!note) { if (run && ob.reviewNotesAll) confirmAndRun([{ ...ob, status: 'planned', error: null }]); return; }
         const round = (ob.reviewRounds ?? 0) + 1;
         const patch = { reviewNote: note, reviewNotesAll: [String(ob.reviewNotesAll ?? '').trim(), `Round ${round}:\n${note}`].filter(Boolean).join('\n\n'), reviewRounds: round };
         updateObj(ob.id, patch);
@@ -7009,8 +7009,8 @@ Answer ONLY with JSON:
             placeholder={L('What the generation must do or respect (they apply from the first generation and stay for the next rounds)', 'Qué debe hacer o respetar la generación (aplican desde la primera generación y se mantienen en las rondas siguientes)')}
             className="w-full text-xs rounded-lg border border-gray-200 dark:border-white/15 bg-white dark:bg-gray-800 px-2 py-1.5 text-gray-800 dark:text-white/80" />
           <div className="flex gap-2 flex-wrap">
-            <button type="button" onClick={() => save(true)} disabled={!draft.trim() || running}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50">{L('Save and generate', 'Guardar y generar')}</button>
+            <button type="button" onClick={() => save(true)} disabled={(!draft.trim() && !ob.reviewNotesAll) || running}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50">{draft.trim() ? L('Save and generate', 'Guardar y generar') : L('Generate with these notes', 'Generar con estas notas')}</button>
             <button type="button" onClick={() => save(false)} disabled={!draft.trim()}
               className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/15 text-gray-600 dark:text-white/60 disabled:opacity-50">{L('Save notes', 'Guardar notas')}</button>
           </div>
