@@ -6596,6 +6596,7 @@ ${String(o.generatedCode).slice(0, 30000)}
 
 List each point this object is responsible for — the points of its description and reviewer notes, and the case requirements that apply to it — with its status:
 covered (the code does it; cite the method or statement), partial (say what is missing), missing, other_object (another object of the solution does it; name it), pending_decision (depends on an open customer decision).
+Points that are NOT done by code — documentation, approvals or minutes (actas), Code Inspector, tests, customizing, transport or cleanup of other objects — are "other_object" (name who does it), never partial or missing for this code. A requirement whose wording was replaced by the reviewer notes or by facts verified in SAP (e.g. field names seen in the debugger) is judged against the notes / facts. Exceptions or dumps are only a risk when the called method can actually raise them.
 Also list RISKS in the code: compile risks (names or fields that may not exist — but remember ABAP call syntax: a method's EXPORTING parameter is received in the call with IMPORTING, its IMPORTING parameter is passed with EXPORTING; that is correct, not an error), behaviour different from the description, data truncation, performance (reads inside loops without cache).
 Answer ONLY with this JSON (texts in the language of the description):
 {"verdict":"ok"|"gaps","summary":"one or two sentences","items":[{"ref":"REQ-xx or D1, D2… for description points or N1… for notes","point":"what is required","status":"covered"|"partial"|"missing"|"other_object"|"pending_decision","evidence":"where / what is missing"}],"risks":["…"]}
@@ -6604,7 +6605,7 @@ ALSO compare the generated code with the CURRENT VERSION IN SAP and add to the J
 "changes":[{"where":"method / section","what":"what changed","why":"D1 / N1 / REQ-xx it implements, or \\"none\\"","basis":"spec"|"note"|"none"}] — one entry per block that really changed (never list a block without changes); basis "none" when no point of the description or notes asks for it.
 "deviations":["logic changed without being asked: e.g. a SELECT that now reads another view or other fields, a condition or derivation order that changed, a verified fact contradicted"],
 "leftovers":["what the change left behind or forgot: interfaces no longer used (e.g. IF_BADI_INTERFACE when the object is no longer a BAdI implementation), a header / description that no longer matches, dead methods or variables, a method another object calls that is not PUBLIC"]
-Header comments, the change marks of the modification rules and formatting are not deviations; code COMMENTED OUT following the modification rules (old lines kept as comments with their mark) is not a leftover — report it only when it is still active.` : ''}`;
+Header comments, the change marks of the modification rules, formatting and removing (or commenting out) debugging statements (BREAK, BREAK-POINT) are not deviations; code COMMENTED OUT following the modification rules (old lines kept as comments with their mark) is not a leftover — report it only when it is still active.` : ''}`;
       const resp = await callClaude({
         feature: 'sap_implementation', model: pol.implementation_model || genModel,
         system: 'You are a senior SAP ABAP reviewer. You check generated code against its requirements before it is written to SAP. Answer only with JSON.',
@@ -6707,7 +6708,7 @@ Header comments, the change marks of the modification rules and formatting are n
     const pol = implPolicy(settings);
     const gate = ['confirm', 'block', 'off'].includes(pol.coverage_gate) ? pol.coverage_gate : 'confirm';
     const cov = o.coverage && o.coverage.codeHash === codeHash(o.generatedCode) ? o.coverage : null;
-    if (gate !== 'off' && (!cov || cov.verdict !== 'ok')) {
+    if (gate !== 'off' && (!cov || (cov.verdict !== 'ok' && !cov.accepted))) {
       const why = !cov ? L('the code has no coverage check', 'el código no tiene verificación de cobertura')
         : cov.verdict === 'error' ? L('the coverage check failed', 'la verificación de cobertura falló')
         : L(`${cov.items.filter(x => x.status === 'partial' || x.status === 'missing').length} point(s) are partial or missing`, `${cov.items.filter(x => x.status === 'partial' || x.status === 'missing').length} punto(s) están parciales o faltan`);
@@ -7122,8 +7123,9 @@ Answer ONLY with JSON:
         state: o.status === 'generating' ? 'run' : o.generatedCode ? 'done' : 'todo',
         note: o.generatedCode ? `${String(o.generatedCode).split('\n').length} ${L('lines', 'líneas')}${o.reviewSource != null ? L(' · revision of the version in SAP', ' · revisión de la versión en SAP') : ''}` : o.reviewNotesAll ? L('notes saved for the generation — unfold to see them', 'notas guardadas para la generación — despliega para verlas') : canDevelop ? L('unfold to add notes before generating', 'despliega para agregar notas antes de generar') : '' },
       { k: 'cov', label: L('Coverage check', 'Verificación de cobertura'),
-        state: coverageRunning.has(o.id) ? 'run' : !cov ? 'todo' : cov.verdict === 'error' ? 'error' : cov.verdict === 'ok' && !covFlags ? 'done' : 'warn',
+        state: coverageRunning.has(o.id) ? 'run' : !cov ? 'todo' : cov.verdict === 'error' ? 'error' : (cov.verdict === 'ok' && !covFlags) || cov.accepted ? 'done' : 'warn',
         note: coverageRunning.has(o.id) ? L('the AI is comparing the code with the requirements…', 'la IA está comparando el código con los requerimientos…')
+          : cov?.accepted ? L(`gaps accepted by ${cov.accepted.by}: ${cov.accepted.note}`, `brechas aceptadas por ${cov.accepted.by}: ${cov.accepted.note}`)
           : cov && covFlags && cov.verdict === 'ok' ? L(`${cov.items.length} point(s) covered · ${cov.deviations.length} deviation(s), ${cov.changes.filter(c => c.basis === 'none').length} change(s) without a basis, ${cov.leftovers.length} leftover(s)`, `${cov.items.length} punto(s) cubiertos · ${cov.deviations.length} desviación(es), ${cov.changes.filter(c => c.basis === 'none').length} cambio(s) sin respaldo, ${cov.leftovers.length} pendiente(s) por limpiar`)
           : cov ? (cov.verdict === 'ok' ? L(`${cov.items.length} point(s) covered`, `${cov.items.length} punto(s) cubiertos`) : cov.verdict === 'error' ? cov.summary : L(`${covGaps} point(s) partial or missing`, `${covGaps} punto(s) parciales o faltantes`))
           : covStale ? L('out of date — the code changed', 'desactualizada — el código cambió') : covPol === 'off' ? L('off in the settings', 'desactivada en la configuración') : L('not run yet', 'aún no ejecutada') },
@@ -7347,6 +7349,18 @@ Answer ONLY with JSON:
                         <div className="mt-1.5">
                           <p className="font-semibold text-amber-700 dark:text-amber-300">{L('Leftovers to clean up', 'Pendientes por limpiar')}</p>
                           <ul className="list-disc pl-5 text-gray-700 dark:text-white/70">{cov.leftovers.map((r, n) => <li key={n}>{r}</li>)}</ul>
+                        </div>
+                      )}
+                      {cov.verdict !== 'ok' && canDevelop && (
+                        <div className="mt-2 pt-2 border-t border-gray-200 dark:border-white/10">
+                          {cov.accepted
+                            ? <p className="text-green-700 dark:text-green-400">{L('Gaps accepted', 'Brechas aceptadas')} · {cov.accepted.by} · {new Date(cov.accepted.at).toLocaleString()}{cov.accepted.note ? ` — ${cov.accepted.note}` : ''}</p>
+                            : <button type="button" onClick={() => {
+                                const note = window.prompt(L('Why are these points accepted? (recorded in the object)', '¿Por qué se aceptan estos puntos? (queda registrado en el objeto)'), '');
+                                if (note == null || !note.trim()) return;
+                                updateObj(o.id, { coverage: { ...cov, accepted: { by: auth?.profile?.full_name ?? auth?.user?.email ?? '', at: new Date().toISOString(), note: note.trim().slice(0, 500) } } });
+                                addLog(L(`${o.name}: coverage gaps accepted — ${note.trim()}`, `${o.name}: brechas de cobertura aceptadas — ${note.trim()}`), 'done');
+                              }} className="text-[11px] text-green-700 dark:text-green-300 underline">{L('Accept the gaps with a reason', 'Aceptar las brechas con justificación')}</button>}
                         </div>
                       )}
                       {cov.risks.length > 0 && (
