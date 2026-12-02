@@ -18,7 +18,7 @@ const SVC_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 const PRE_DEV = ['open', 'new', 'confirmed', 'returned', 'estimated', 'assigned', 'screening', 'shortlisted', 'triage', 'in_analysis'];
 const CLOSED  = ['completed', 'cancelled', 'terminated', 'closed', 'resolved', 'approved'];
 const SETTING_KEYS = ['role_permissions', 'validation_policies', 'validation_overrides', 'sap_integration',
-  'sap_blueprint', 'transport_approvals', 'sap_adt_write_policy'];
+  'sap_blueprint', 'transport_approvals', 'sap_adt_write_policy', 'sap_impl_policy'];
 
 const normHost = (h) => String(h ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
 
@@ -116,7 +116,15 @@ export async function validateSapAction(token, action, body) {
   let objectName = null;
   let transport = null;
 
-  if (action === 'write') {
+  if (action === 'write' && body?.deleteObject === true) {
+    // Removal of a cleanup object: only when the setting allows it, only a customer object, and only
+    // an object the case's blueprint marks as cleanup (obsolete) of this case.
+    objectName = String(body?.name ?? '').trim().toUpperCase() || null;
+    if ((settings.sap_impl_policy ?? {}).cleanup_delete !== 'on') return fail(403, 'removing objects in SAP is off (Settings → SAP MCP ADT Policy → Implementation → Remove cleanup objects in SAP)');
+    if (!objectName || !/^(Z|Y)/.test(objectName)) return fail(403, `${objectName ?? '(no name)'}: only customer objects (Z / Y) can be removed`);
+    const bpObj = ((settings.sap_blueprint ?? {})[caseId]?.objects ?? []).find(o => String(o?.name ?? '').trim().toUpperCase() === objectName);
+    if (!bpObj || bpObj.obsolete !== true) return fail(403, `${objectName}: only objects marked as cleanup in this case's blueprint can be removed`);
+  } else if (action === 'write') {
     objectName = String(body?.name ?? '').trim().toUpperCase() || null;
 
     // Spec approved and case In Progress (or later, not closed).

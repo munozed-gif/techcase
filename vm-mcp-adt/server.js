@@ -312,6 +312,58 @@ async function setClassLanguageVersion({ host, username, password, client, objec
   }
 }
 
+// ── Removal of a cleanup object (platform "Remove in SAP") ────────────────────
+// Only objects the app sends as cleanup of the case (the server validation checks the blueprint, the
+// policy and the name). Here: find the object by its exact name, refuse BOPF objects (removed in
+// /BOBF/CUST_UI), refuse when another object still uses it, keep a copy of its source, then
+// lock -> delete in the transport request (the one SAP already locks it in, if any).
+async function deleteSapObject({ host, username, password, client, name, transport, packageName }) {
+  const N = String(name ?? '').trim().toUpperCase();
+  if (!/^(Z|Y)[A-Z0-9_\/]{2,}$/.test(N)) return { ok: false, step: 'name', error: `${N}: only customer objects (Z / Y) can be removed` };
+  const { ADTClient, session_types } = loadAdtApi();
+  const c = new ADTClient(host, username, password, client, 'EN', await adtClientOptions(host));
+  c.stateful = session_types.stateful;
+  try {
+    await c.login();
+    const found = (await c.searchObject(N, undefined, 50)).filter(o => String(o['adtcore:name'] ?? '').toUpperCase() === N);
+    if (!found.length) return { ok: true, alreadyGone: true, note: `${N} is not in SAP (already removed)` };
+    const obj = found[0];
+    const type = String(obj['adtcore:type'] ?? '');
+    const uri = String(obj['adtcore:uri'] ?? '');
+    const pkg = String(obj['adtcore:packageName'] ?? '').toUpperCase();
+    if (/^BOBF|^BOBX|bobf/i.test(type) || /\/bobf\//i.test(uri)) return { ok: false, step: 'type', type, error: `${N} is a BOPF object (${type}): remove it in transaction /BOBF/CUST_UI (Enhancement Workbench), then verify the removal` };
+    if (packageName && pkg && pkg !== String(packageName).toUpperCase()) return { ok: false, step: 'package', error: `${N} is in package ${pkg}, not in the case package ${String(packageName).toUpperCase()} — not removed` };
+    // Still used by another object?
+    let refs = [];
+    try {
+      refs = (await c.usageReferences(uri)).filter(r => r.isResult && r['adtcore:name'] && String(r['adtcore:name']).toUpperCase() !== N && !String(r.uri ?? '').startsWith(uri));
+    } catch { /* where-used not available for this type */ }
+    if (refs.length) return { ok: false, step: 'usage', error: `${N} is still used by: ${[...new Set(refs.map(r => `${r['adtcore:name']}${r['adtcore:type'] ? ` (${r['adtcore:type']})` : ''}`))].slice(0, 8).join(', ')} — remove or change those first` };
+    // Copy of its source before removing it (when it has one).
+    let backup = null;
+    try { backup = String(await c.getObjectSource(`${uri}/source/main`)).slice(0, 200000); } catch { /* no single source (e.g. ENHO) */ }
+    // Request: the one SAP already locks it in, else the case request.
+    let tr = transport || null, trSource = tr ? 'request' : null;
+    try {
+      const ti = await c.transportInfo(uri, pkg || packageName || '');
+      const locked = ti?.LOCKS?.HEADER?.TRKORR;
+      if (locked && locked !== tr) { tr = locked; trSource = 'locked'; }
+    } catch { /* keep the given one */ }
+    const lock = await c.lock(uri);
+    const handle = lock?.LOCK_HANDLE;
+    if (!handle) throw new Error(`could not lock ${N}`);
+    try {
+      await c.deleteObject(uri, handle, tr || undefined);
+    } catch (e) {
+      await c.unLock(uri, handle).catch(() => {});
+      throw e;
+    }
+    return { ok: true, deleted: true, name: N, type, uri, package: pkg, transport: tr, transportSource: trSource, requestedTransport: transport || null, backup };
+  } finally {
+    await c.logout().catch(() => {});
+  }
+}
+
 // ── Parse SAP credentials from Authorization header ──────────
 // The app sends: Authorization: Bearer <base64(JSON)>
 // JSON shape: { host, username, password, client, type, proxyUrl }
@@ -1323,6 +1375,17 @@ app.post('/sap-write-mcp', async (req, res) => {
     // Callers must bring their own SAP credentials: never fall back to the VM's .env user.
     if (!username || !password) return res.status(401).json({ ok: false, error: 'SAP credentials required' });
     const sapClient  = creds.client    || req.body?.client   || process.env.SAP_CLIENT   || '100';
+    // Removal of a cleanup object (validated by the server ticket like a write).
+    if (req.body?.deleteObject === true) {
+      try {
+        const r = await deleteSapObject({ host, username, password, client: sapClient, name: req.body?.name,
+          transport: req.body?.transport || null, packageName: req.body?.parentName || null });
+        console.log(`[bridge] delete ${req.body?.name}: ${JSON.stringify({ ...r, backup: r.backup ? `${r.backup.length} chars` : null }).slice(0, 300)}`);
+        return res.json(r);
+      } catch (e) {
+        return res.json({ ok: false, step: 'delete', error: String(e?.message ?? e).slice(0, 300) });
+      }
+    }
     const adtPath    = req.body?.path;
     const source     = req.body?.source;
     let   transport  = req.body?.transport || null;

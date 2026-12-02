@@ -265,6 +265,7 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   ref_check:                  'auto',     // 'auto' | 'manual' | 'off' — read-only check in SAP that every table / CDS / class / interface / field used exists and is released
   ref_check_gate:             'block',    // 'block' | 'warn' | 'off' — Write to SAP with a reference that does not exist (or without a current check)
   ref_check_max_tokens:       3000,
+  cleanup_delete:             'off',      // 'on' | 'off' — the platform may remove cleanup objects in SAP (by ADT, with confirmations)
   prefer_released_cds:        'block',    // 'block' | 'warn' | 'off' — read data through RELEASED CDS views, never standard DB tables when a CDS view exists (also inside Clean Core exceptions)
   exception_language_version: 'auto',     // 'auto' | 'off' — a class that inherits from a standard class (Clean Core exception) is set to Standard ABAP when written
   parent_investigation:       'auto',     // 'auto' | 'off' — subclass of a standard class with generic parameters (ANY TABLE): read in SAP the real row type and its components before generating
@@ -863,7 +864,7 @@ async function sapWriteSourceDetail(config, objectType, objectName, source, tran
   const createOnly = (objCfg.createOnly ?? false) || source == null;
 
   // For types with no ABAP source and not createOnly: must be done manually
-  if (!path && !createOnly) {
+  if (!path && !createOnly && !opts.deleteObject) {
     return { ok: false, error: `Object type '${objectType}' (${objectName}) has no ABAP source — create it manually` };
   }
 
@@ -887,7 +888,7 @@ async function sapWriteSourceDetail(config, objectType, objectName, source, tran
           bridgeUrl: adtWriteBase,
           host: config.host, username: config.username,
           password: config.password, client: config.client || '100',
-          path: path || objCfg.url,
+          path: path || objCfg.url || (opts.deleteObject ? `/remove/${objectName}` : undefined),
           source: createOnly ? '' : source,
           transport: transportRequest,
           // Used only if the bridge has to create a transport (one per case, not per object)
@@ -903,6 +904,7 @@ async function sapWriteSourceDetail(config, objectType, objectName, source, tran
           createOnly,
           ...(opts.ddicProperties ? { ddicProperties: opts.ddicProperties, overwriteDdic: !!opts.overwriteDdic } : {}),
           ...(opts.abapLanguageVersion ? { abapLanguageVersion: opts.abapLanguageVersion } : {}),
+          ...(opts.deleteObject ? { deleteObject: true } : {}),
           policy: policy ?? SAP_ADT_WRITE_POLICY_DEFAULTS,
           capabilities: capabilities ?? SAP_ADT_CAPABILITIES_DEFAULTS,
         }),
@@ -6655,6 +6657,39 @@ Header comments, the change marks of the modification rules, formatting and remo
   // Cleanup objects (obsolete: a previous solution to remove before the transport): one read-only check in SAP
   // for all of them — does each one still exist (TADIR) and in which request of the case is it (E071).
   const [cleanupRunning, setCleanupRunning] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
+  // "Remove in SAP" of a cleanup object (Settings → Implementation → Remove cleanup objects in SAP).
+  async function deleteFromSap(o) {
+    if (!sapConfig?.host || !autoImplEnabled) return;
+    if (isProtectedSapEnv(sapConfig)) { alert(L('This is a QA / production system: the platform never removes objects there.', 'Es un sistema de QA / producción: la plataforma nunca elimina objetos ahí.')); return; }
+    const typed = window.prompt(L(`Removing ${o.name} in SAP (${sapConfig.name ?? sapConfig.host}) cannot be undone. A copy of its source is kept in the blueprint. Type the object name to confirm:`, `Eliminar ${o.name} en SAP (${sapConfig.name ?? sapConfig.host}) no tiene vuelta atrás. Se guarda una copia de su código en el blueprint. Escribe el nombre del objeto para confirmar:`), '');
+    if (typed == null) return;
+    if (typed.trim().toUpperCase() !== String(o.name).toUpperCase()) { alert(L('The name does not match — nothing was removed.', 'El nombre no coincide — no se eliminó nada.')); return; }
+    setDeletingId(o.id);
+    addLog(L(`${o.name}: removing it in SAP (checks: customer object, case package, not used by other objects)…`, `${o.name}: eliminando en SAP (comprobaciones: objeto de cliente, paquete del caso, no usado por otros objetos)…`), 'applying');
+    try {
+      const _isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConfig?.mcp_type);
+      const _base = _isAdt ? String(await sapVerifyMcpUrl() || '').replace(/\/mcp\/?$/, '').replace(/\/$/, '') : '';
+      const _cfg = _base ? { ...sapConfig, proxyUrl: `${_base}/sap-proxy` } : sapConfig;
+      const r = await sapWriteSourceDetail(_cfg, o.type, o.name, '', transportReq || undefined, packageReq || undefined, undefined,
+        { ...SAP_ADT_WRITE_POLICY_DEFAULTS, ...(ssCtx.settings['sap_adt_write_policy'] ?? {}) }, { ...SAP_ADT_CAPABILITIES_DEFAULTS, ...(ssCtx.settings['sap_adt_capabilities'] ?? {}) },
+        ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings), caseId: caseData.id, deleteObject: true });
+      if (r?.ok) {
+        if (r.alreadyGone) addLog(L(`${o.name}: ✓ it was no longer in SAP.`, `${o.name}: ✓ ya no estaba en SAP.`), 'done');
+        else {
+          addLog(L(`${o.name}: ✓ removed in SAP (${r.type ?? ''}${r.transport ? `, request ${r.transport}` : ''}).`, `${o.name}: ✓ eliminado en SAP (${r.type ?? ''}${r.transport ? `, orden ${r.transport}` : ''}).`), 'done');
+          logLockedTransport(o, r);
+          if (r.transport) recordCaseTransport(caseData.id, r.transport, o.name, o.type);
+        }
+        updateObj(o.id, { removedInSap: { at: new Date().toISOString(), by: auth?.profile?.full_name ?? null, transport: r.transport ?? null, type: r.type ?? null, alreadyGone: !!r.alreadyGone, backup: r.backup ?? null } });
+        await verifyCleanup();
+      } else {
+        addLog(L(`${o.name}: ✗ not removed — ${r?.error ?? 'unknown error'}`, `${o.name}: ✗ no se eliminó — ${r?.error ?? 'error desconocido'}`), 'error');
+      }
+    } catch (e) {
+      addLog(L(`${o.name}: ✗ not removed — ${e?.message ?? e}`, `${o.name}: ✗ no se eliminó — ${e?.message ?? e}`), 'error');
+    } finally { setDeletingId(null); }
+  }
   async function verifyCleanup() {
     const objs = objectsRef.current.map(liveObj).filter(x => x.obsolete);
     if (!objs.length) return;
@@ -7280,7 +7315,7 @@ Answer ONLY with JSON:
       gen: (o.status === 'review' || o.incomplete || o.status === 'inactive') && o.generatedCode ? <div className="mt-2">{reviewPanel(o)}</div>
         : o.generatedCode ? <pre className="mt-2 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-black/40 text-green-700 dark:text-green-300 text-xs p-3 overflow-auto max-h-[32rem] leading-relaxed">{o.generatedCode}</pre> : bodiesGen(o),
       cov: null,   // rendered below (detail of the check)
-      cleanup: o.cleanupVerify ? <div className={box}><p>{o.cleanupVerify.summary}</p>{(o.cleanupVerify.items ?? []).map((x, n) => <p key={n} className="mt-0.5"><span className="font-mono">{x.name}</span> ({x.type}) — {x.exists === 'no' ? L('not in SAP', 'no está en SAP') : x.exists === 'yes' ? L('still in SAP', 'todavía en SAP') : L('not read', 'sin leer')}{x.transport ? ` · ${x.transport}` : ''}{x.evidence ? <span className="text-gray-500 dark:text-white/45"> — {x.evidence}</span> : null}</p>)}</div> : null,
+      cleanup: o.cleanupVerify || o.removedInSap ? <div className={box}>{o.removedInSap && <p className="mb-1 text-green-700 dark:text-green-400">{L('Removed by the platform', 'Eliminado por la plataforma')} · {new Date(o.removedInSap.at).toLocaleString()}{o.removedInSap.by ? ` · ${o.removedInSap.by}` : ''}{o.removedInSap.transport ? ` · ${o.removedInSap.transport}` : ''}{o.removedInSap.backup ? ` · ${L('copy of its source kept', 'copia de su código guardada')} (${o.removedInSap.backup.length} ${L('chars', 'caracteres')})` : ''}</p>}<p>{o.cleanupVerify?.summary}</p>{(o.cleanupVerify?.items ?? []).map((x, n) => <p key={n} className="mt-0.5"><span className="font-mono">{x.name}</span> ({x.type}) — {x.exists === 'no' ? L('not in SAP', 'no está en SAP') : x.exists === 'yes' ? L('still in SAP', 'todavía en SAP') : L('not read', 'sin leer')}{x.transport ? ` · ${x.transport}` : ''}{x.evidence ? <span className="text-gray-500 dark:text-white/45"> — {x.evidence}</span> : null}</p>)}</div> : null,
       write: (stepWriteDetail(o) || (o.error && !isManual)) ? (
         <div className="mt-2 space-y-1.5">
           {o.error && !isManual && <p className="text-xs text-red-600 dark:text-red-400 flex items-start gap-1"><AlertTriangle size={11} className="mt-0.5 shrink-0" />{o.error}</p>}
@@ -7330,6 +7365,13 @@ Answer ONLY with JSON:
                     {st.k === 'verify' && canDevelop && mvp.on && !verifyingIds.has(o.id) && o.status !== 'skipped' && !running && (
                       <button type="button" onClick={() => verifyManualInSap(o)} className="text-[11px] text-blue-700 dark:text-blue-300 underline">
                         {o.sapVerify ? L('Verify again', 'Verificar de nuevo') : L('Verify in SAP', 'Verificar en SAP')}
+                      </button>
+                    )}
+                    {st.k === 'cleanup' && canDevelop && autoImplEnabled && implPolicy(settings).cleanup_delete === 'on' && o.cleanupVerify?.result !== 'deleted'
+                      && /^(Z|Y)/i.test(String(o.name)) && !isProtectedSapEnv(sapConfig) && !cleanupRunning && (
+                      <button type="button" onClick={() => deleteFromSap(o)} disabled={!!deletingId || running}
+                        className="text-[11px] text-red-700 dark:text-red-300 underline disabled:opacity-50">
+                        {deletingId === o.id ? L('Removing…', 'Eliminando…') : L('Remove in SAP', 'Eliminar en SAP')}
                       </button>
                     )}
                     {st.k === 'cleanup' && canDevelop && !cleanupRunning && (
@@ -12457,6 +12499,8 @@ function SapMcpPolicyPanel({ auth }) {
         opts: [['auto', 'Automatic after generating'], ['manual', 'Manual (button)'], ['off', 'Off']] },
       { key: 'ref_check_gate', kind: 'select', label: 'Writing with references not found', desc: 'What "Write to SAP" does when a reference of the code was not found in SAP. Block = not allowed (regenerate with notes); Warn = asks before writing; Off = writes directly. Without a current check it always asks.',
         opts: [['block', 'Block'], ['warn', 'Warn'], ['off', 'Off']] },
+      { key: 'cleanup_delete', kind: 'select', label: 'Remove cleanup objects in SAP', desc: 'Adds "Remove in SAP" to the cleanup objects of a case (objects of a previous solution marked obsolete in the blueprint). Protections: only customer objects (Z / Y) of the case package and of the blueprint cleanup list, never QA / production, the user types the object name to confirm, the bridge refuses when another object still uses it, keeps a copy of its source in the blueprint, records the removal in the case request (or the one SAP already locks it in) and then verifies it. BOPF objects are removed by hand in /BOBF/CUST_UI. Server-checked: the role needs permission to write to SAP.',
+        opts: [['off', 'Off'], ['on', 'On']] },
       { key: 'prefer_released_cds', kind: 'select', label: 'Released CDS views before tables', desc: 'Data is read through RELEASED CDS views (I_*, C1 contract) whenever one exists, never with a SELECT on a standard SAP table — also inside an approved Clean Core exception: the exception covers only the point that needs it (e.g. the enhanced standard method), the rest stays as Clean Core as possible. The generation gets this rule and the reference check reports every standard table read with its CDS alternative. Block = "Write to SAP" is not allowed while one is found; Warn = asks; Off = no rule.',
         opts: [['block', 'Block'], ['warn', 'Warn'], ['off', 'Off']] },
       { key: 'exception_language_version', kind: 'select', label: 'Standard ABAP for Clean Core exceptions', desc: 'A class that inherits from a standard class that is not released (e.g. a view exit subclass) cannot be "ABAP for Cloud Development": SAP does not activate it. Automatic = when writing it, the bridge switches the class to Standard ABAP (the same property as Eclipse → Properties → ABAP Language Version) before activating, and the generation does not apply the released-only rule to it. Needs the current ADT bridge on the VM.',
