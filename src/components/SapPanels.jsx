@@ -6623,10 +6623,10 @@ Header comments, the change marks of the modification rules, formatting and remo
         status: ST.includes(x.status) ? x.status : 'partial', evidence: String(x.evidence ?? '').slice(0, 400) }));
       const gaps = items.filter(x => x.status === 'partial' || x.status === 'missing').length;
       const strs = (v, n, len) => (Array.isArray(v) ? v : []).slice(0, n).map(r => String(r).slice(0, len)).filter(Boolean);
-      const changes = _justify ? (Array.isArray(out.changes) ? out.changes : []).filter(x => !/^(sin cambios|no changes?|unchanged)\b/i.test(String(x.what ?? '').trim())).slice(0, 30).map(x => ({
+      const changes = _justify ? (Array.isArray(out.changes) ? out.changes : []).filter(x => !/^(sin cambios|no changes?|unchanged)\b/i.test(String(x.what ?? '').trim()) && !/\bBREAK(-POINT)?\b/i.test(String(x.what ?? ''))).slice(0, 30).map(x => ({
         where: String(x.where ?? '').slice(0, 120), what: String(x.what ?? '').slice(0, 300), why: String(x.why ?? '').slice(0, 200),
         basis: ['spec', 'note', 'none'].includes(x.basis) ? x.basis : 'none' })) : [];
-      const deviations = _justify ? strs(out.deviations, 12, 400) : [];
+      const deviations = _justify ? strs(out.deviations, 12, 400).filter(d => !/\bBREAK(-POINT)?\b/i.test(d)) : [];
       const leftovers = _justify ? strs(out.leftovers, 12, 400) : [];
       const coverage = { at: new Date().toISOString(), codeHash: codeHash(o.generatedCode), verdict: gaps ? 'gaps' : 'ok',
         summary: String(out.summary ?? '').slice(0, 500), items, risks: (Array.isArray(out.risks) ? out.risks : []).slice(0, 10).map(r => String(r).slice(0, 300)),
@@ -7351,7 +7351,7 @@ Answer ONLY with JSON:
                           <ul className="list-disc pl-5 text-gray-700 dark:text-white/70">{cov.leftovers.map((r, n) => <li key={n}>{r}</li>)}</ul>
                         </div>
                       )}
-                      {cov.verdict !== 'ok' && canDevelop && (
+                      {(cov.verdict !== 'ok' || covFlags > 0) && canDevelop && (
                         <div className="mt-2 pt-2 border-t border-gray-200 dark:border-white/10">
                           {cov.accepted
                             ? <p className="text-green-700 dark:text-green-400">{L('Gaps accepted', 'Brechas aceptadas')} · {cov.accepted.by} · {new Date(cov.accepted.at).toLocaleString()}{cov.accepted.note ? ` — ${cov.accepted.note}` : ''}</p>
