@@ -170,6 +170,19 @@ const DDIC_TYPE_RE = /^[A-Z][A-Z0-9_]{1,9}$/;
 const ddicInt = (v, d = 0) => { const n = Math.trunc(Number(v)); return Number.isFinite(n) && n >= 0 ? n : d; };
 const ddicLabel = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
+// HTTP options for abap-adt-api's ADTClient (axios): the same route to SAP as sapFetch — the SOCKS proxy
+// of the project's VPN namespace, or the VM's SOCKS proxy — so its direct calls reach SAP behind a VPN.
+async function adtClientOptions(host) {
+  const vnet = currentNet();
+  if (vnet) touchNetwork(vnet.id);
+  const useSocks = vnet ? false : (process.env.NO_SOCKS ? false : await isSocksUp());
+  const isHttps = /^https:/i.test(host);
+  const agent = vnet ? new SocksProxyAgent(vnet.socksUrl)
+    : useSocks ? new SocksProxyAgent(SOCKS_URL)
+    : (isHttps ? new https.Agent({ rejectUnauthorized: false }) : new http.Agent());
+  return { timeout: 60000, proxy: false, ...(isHttps ? { httpsAgent: agent } : { httpAgent: agent }) };
+}
+
 // Returns { set: true } | { set: false, reason } ; throws on SAP errors.
 async function setDdicProperties({ host, username, password, client, objtype, objectUrl, props, transport, overwrite }) {
   const isDoma = /^DOMA/i.test(objtype ?? '');
@@ -178,7 +191,7 @@ async function setDdicProperties({ host, username, password, client, objtype, ob
   if (!props || typeof props !== 'object') return { set: false, reason: 'no properties sent' };
 
   const { ADTClient, session_types } = loadAdtApi();
-  const c = new ADTClient(host, username, password, client, 'EN', { timeout: 60000 });
+  const c = new ADTClient(host, username, password, client, 'EN', await adtClientOptions(host));
   c.stateful = session_types.stateful;
   try {
     await c.login();
@@ -257,7 +270,7 @@ async function setDdicProperties({ host, username, password, client, objtype, ob
 async function setClassLanguageVersion({ host, username, password, client, objectUrl, version, transport }) {
   if (version !== 'standard') return { set: false, reason: `unsupported version "${version}"` };
   const { ADTClient, session_types } = loadAdtApi();
-  const c = new ADTClient(host, username, password, client, 'EN', { timeout: 60000 });
+  const c = new ADTClient(host, username, password, client, 'EN', await adtClientOptions(host));
   c.stateful = session_types.stateful;
   try {
     await c.login();
