@@ -265,6 +265,8 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   ref_check:                  'auto',     // 'auto' | 'manual' | 'off' — read-only check in SAP that every table / CDS / class / interface / field used exists and is released
   ref_check_gate:             'block',    // 'block' | 'warn' | 'off' — Write to SAP with a reference that does not exist (or without a current check)
   ref_check_max_tokens:       3000,
+  parent_investigation:       'auto',     // 'auto' | 'off' — subclass of a standard class with generic parameters (ANY TABLE): read in SAP the real row type and its components before generating
+  parent_investigation_max_tokens: 4000,
   change_justification:       'on',       // 'on' | 'off' — the coverage check explains each change against SAP and lists leftovers
   coverage_max_tokens:        4000, // 'existing' | 'all' | 'off' — stop after generating and show the changes; write only when the consultant approves      // largest current source sent for revision; a larger object is not rewritten (it would be truncated)
   ddic_definition_max_tokens: 1500,       // max_tokens of the domain / data element definition (JSON)
@@ -6598,6 +6600,58 @@ Header comments, the change marks of the modification rules and formatting are n
     handleApplyOne(o);
   }
 
+  // ── Subclass of a standard class with generic parameters: find in SAP the real row type and its components ──
+  async function investigateParentContext(objIn, parent, parentDef) {
+    const o = liveObj(objectsRef.current.find(x => x.id === objIn.id) ?? objIn);
+    const pol = implPolicy(settings);
+    addLog(L(`${o.name}: investigating in SAP the real data of ${parent} (generic parameters)…`, `${o.name}: investigando en SAP los datos reales de ${parent} (parámetros genéricos)…`), 'generating');
+    const save = sapContext => { updateObj(o.id, { sapContext }); return sapContext; };
+    try {
+      const url = String(await sapVerifyMcpUrl() || '').replace(/\/mcp\/?$/, '').replace(/\/$/, '');
+      const isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConfig?.mcp_type);
+      const cfg = { ...sapConfig, ...(isAdt ? { adt_mcp_url: url } : {}), proxyUrl: sapConfig.proxyUrl || sapConfig._vpnProxyUrl || '' };
+      const mcp = url ? await buildSapMcpConfig(cfg, url) : undefined;
+      if (!mcp?.length) throw new Error(L('No SAP MCP connection is available for this environment.', 'No hay conexión SAP MCP para este ambiente.'));
+      const prompt = `INVESTIGATE in the live SAP system, with READ-ONLY tools only (getObjectSource / objectStructure / searchObject / ddicElement / runQuery / tableContents; at most 25 tool calls; never create, change, lock or activate anything), the REAL data a subclass of ${parent} receives, so its code can be written with the exact names.
+
+SUBCLASS TO BUILD: ${o.name}
+WHAT IT MUST DO:
+${o.description ?? ''}
+${o.reviewNotesAll ? `\nREVIEWER NOTES:\n${o.reviewNotesAll}\n` : ''}
+DEFINITION OF ${parent} (its methods have generic parameters such as ANY TABLE):
+${String(parentDef).slice(0, 20000)}
+
+Find, reading the IMPLEMENTATION of ${parent} (the methods the subclass redefines and the methods that call them, e.g. ADAPT_DATA), and the structures / table types they use:
+1. For each generic parameter the subclass needs (e.g. CT_DATA of _MODIFY_FU_DATA): the real line type at runtime for this case (which DDIC structure / table type is passed, and how the parent itself reads it: ASSIGN COMPONENT names, CAST, field-symbols).
+2. In that line type, the exact component names for: the custom fields the subclass fills (e.g. ZZ1_*), the key / number of the freight unit, the stage (sequence) and the destination location of the stage — whatever the description needs — and their types.
+3. Whether one line is one freight unit or one stage, and how to get the stages / final destination of a freight unit from the data available there.
+4. The exact parameters of the other methods the subclass redefines (e.g. _SET_FU_DESCRIPTION: the line type of its table and its components).
+Never invent a name: list only what the tools returned, with the source line or structure that shows it. If something could not be found, say so in the summary.
+
+Answer ONLY with JSON:
+{"summary":"3-6 sentences: what the parameters really contain and how the subclass must read and fill them","line_type":"","components":[{"name":"","meaning":"","evidence":""}],"facts":["other verified fact with its evidence"]}`;
+      const resp = await callClaude({
+        feature: 'sap_implementation', model: pol.implementation_model || genModel,
+        system: 'You are a senior SAP ABAP developer who reads standard code in a live system with read-only tools to find the exact data structures a subclass receives. Answer only with JSON.',
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+        max_tokens: implNum(pol, 'parent_investigation_max_tokens', 1000), mcp_servers: mcp,
+      });
+      const text = typeof resp === 'string' ? resp : (resp?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+      const m = text.match(/\{[\s\S]*"summary"[\s\S]*\}/);
+      let out = null;
+      try { out = m ? JSON.parse(m[0]) : null; } catch { out = null; }
+      if (!out) throw new Error(L('the answer could not be read', 'no se pudo leer la respuesta'));
+      const ctx = save({ at: new Date().toISOString(), parent, summary: String(out.summary ?? '').slice(0, 1500), lineType: String(out.line_type ?? '').slice(0, 200),
+        components: (Array.isArray(out.components) ? out.components : []).slice(0, 40).map(c => ({ name: String(c.name ?? '').slice(0, 80), meaning: String(c.meaning ?? '').slice(0, 300), evidence: String(c.evidence ?? '').slice(0, 300) })).filter(c => c.name),
+        facts: (Array.isArray(out.facts) ? out.facts : []).slice(0, 15).map(f => String(f).slice(0, 400)) });
+      addLog(L(`${o.name}: ✓ real data of ${parent} read from SAP — ${ctx.components.length} component(s)${ctx.lineType ? ` of ${ctx.lineType}` : ''}.`, `${o.name}: ✓ datos reales de ${parent} leídos de SAP — ${ctx.components.length} componente(s)${ctx.lineType ? ` de ${ctx.lineType}` : ''}.`), 'done');
+      return ctx;
+    } catch (e) {
+      addLog(L(`${o.name}: ⚠ the investigation of ${parent} failed — ${e?.message ?? e}. The generation goes on without it.`, `${o.name}: ⚠ la investigación de ${parent} falló — ${e?.message ?? e}. La generación sigue sin ella.`), 'warn');
+      return save({ at: new Date().toISOString(), parent, error: String(e?.message ?? e).slice(0, 300) });
+    }
+  }
+
   // ── Verify in SAP before writing: every table / CDS view / class / interface / field the code uses ──
   const [refRunning, setRefRunning] = useState(() => new Set());
   async function runRefCheck(objIn) {
@@ -6886,7 +6940,7 @@ Answer ONLY with JSON:
         note: match ? `${match.sapName} · ${match.state}` : o.existingInSap ? L('exists in SAP — revised from its current version', 'existe en SAP — se revisa su versión actual') : chk?.at ? L('not in SAP — new object', 'no está en SAP — objeto nuevo') : L('not detected yet', 'aún no detectado') },
       { k: 'desc', label: L('Requirement description', 'Descripción del requerimiento'),
         state: String(o.description ?? '').trim().length > 30 ? 'done' : 'warn',
-        note: o.reviewRounds ? L(`spec + ${o.reviewRounds} round(s) of review notes`, `spec + ${o.reviewRounds} ronda(s) de notas de revisión`) : L('from the approved spec and the compiled context', 'de la spec aprobada y el contexto compilado') },
+        note: (o.sapContext && !o.sapContext.error ? L('read from SAP · ', 'leído de SAP · ') : '') + (o.reviewRounds ? L(`spec + ${o.reviewRounds} round(s) of review notes`, `spec + ${o.reviewRounds} ronda(s) de notas de revisión`) : L('from the approved spec and the compiled context', 'de la spec aprobada y el contexto compilado')) },
       { k: 'pkgtr', label: L('Package and transport request', 'Determinación de paquete y orden de transporte'),
         state: packageReq && transportReq ? 'done' : 'warn',
         note: `${packageReq || L('no package', 'sin paquete')} · ${transportReq || L('a new request will be created', 'se creará una orden nueva')}` },
@@ -6954,7 +7008,14 @@ Answer ONLY with JSON:
     };
     const bodies = {
       existing: implPolicy(settings).existing_detect !== 'off' ? existingPanel({ inStep: true }) : null,
-      desc: o.description ? <div className={`${box} whitespace-pre-line text-sm`}>{o.description}</div> : null,
+      desc: o.description ? <div className={`${box} whitespace-pre-line text-sm`}>{o.description}
+        {o.sapContext && !o.sapContext.error && (
+          <div className="mt-2 pt-2 border-t border-gray-200 dark:border-white/10 whitespace-normal">
+            <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">{L(`Read from SAP (${o.sapContext.parent})`, `Leído de SAP (${o.sapContext.parent})`)} · {new Date(o.sapContext.at).toLocaleString()}</p>
+            <p className="text-xs mt-0.5">{o.sapContext.summary}</p>
+            {o.sapContext.components?.length > 0 && <ul className="mt-1 text-xs space-y-0.5">{o.sapContext.components.map((c, n) => <li key={n}><span className="font-mono">{c.name}</span> — {c.meaning}</li>)}</ul>}
+          </div>)}
+      </div> : null,
       pkgtr: (
         <div className={box}>
           <p>{L('Package', 'Paquete')}: <span className="font-mono">{packageReq || '—'}</span></p>
@@ -7990,6 +8051,11 @@ Output ONLY the ABAP source code, no explanations.`;
               parentBlock = `\n\nDEFINITION OF THE PARENT CLASS ${_cand.toUpperCase()} (read from SAP). Rules for a subclass: redefine ONLY methods declared here that are not FINAL and not PRIVATE; declare each redefinition in the SAME section as in the parent (a PROTECTED method is redefined under PROTECTED SECTION, a PUBLIC one under PUBLIC SECTION) with "METHODS name REDEFINITION."; use EXACTLY the parent's parameter names and types in the implementation and in the super-> call; never guess a parameter name:\n${_def.slice(0, 40000)}`;
               addLog(L(`${obj.name}: read the definition of the parent class ${_cand.toUpperCase()} from SAP.`, `${obj.name}: se leyó de SAP la definición de la clase padre ${_cand.toUpperCase()}.`), 'generating');
               updateObj(obj.id, { interfaceContext: `${obj.interfaceContext ?? ''}${parentBlock}`.slice(0, 45000), parentClass: _cand.toUpperCase() });
+              // Generic parameters (ANY TABLE …) say nothing about the fields: investigate the real row type in SAP.
+              if (implPol.parent_investigation !== 'off' && /TYPE\s+(?:ANY\s+TABLE|ANY|INDEX\s+TABLE|STANDARD\s+TABLE)\b|TYPE\s+DATA\b/i.test(_def)) {
+                const _ctx = obj.sapContext && obj.sapContext.parent === _cand.toUpperCase() && !obj.sapContext.error ? obj.sapContext : await investigateParentContext(obj, _cand.toUpperCase(), _def);
+                if (_ctx && !_ctx.error) parentBlock += `\n\nFACTS READ FROM SAP FOR THIS SUBCLASS (investigation ${String(_ctx.at).slice(0, 16).replace('T', ' ')} — use exactly these names; with a generic parameter access the components with ASSIGN COMPONENT '<NAME>' OF STRUCTURE and check sy-subrc):\n${_ctx.summary}\n${(_ctx.components ?? []).map(c => `- ${c.name}: ${c.meaning}${c.evidence ? ` [${c.evidence}]` : ''}`).join('\n')}${(_ctx.facts ?? []).length ? `\n${_ctx.facts.map(f => `- ${f}`).join('\n')}` : ''}`;
+              }
             } else addLog(L(`${obj.name}: ⚠ could not read the parent class ${_cand.toUpperCase()} (${_pr.error ?? 'not found'}) — its signatures are not known.`, `${obj.name}: ⚠ no se pudo leer la clase padre ${_cand.toUpperCase()} (${_pr.error ?? 'no encontrada'}) — no se conocen sus firmas.`), 'warn');
           }
         }
@@ -12017,6 +12083,9 @@ function SapMcpPolicyPanel({ auth }) {
         opts: [['auto', 'Automatic after generating'], ['manual', 'Manual (button)'], ['off', 'Off']] },
       { key: 'ref_check_gate', kind: 'select', label: 'Writing with references not found', desc: 'What "Write to SAP" does when a reference of the code was not found in SAP. Block = not allowed (regenerate with notes); Warn = asks before writing; Off = writes directly. Without a current check it always asks.',
         opts: [['block', 'Block'], ['warn', 'Warn'], ['off', 'Off']] },
+      { key: 'parent_investigation', kind: 'select', label: 'Investigate generic parameters of the parent class', desc: 'For a subclass of a standard class whose methods have generic parameters (ANY TABLE / ANY / DATA), before generating the AI reads SAP with read-only tools (the parent implementation, its callers, the list structures) to find the real row type and the component names the code needs. The facts go into the generation prompt and are kept in the object.',
+        opts: [['auto', 'Automatic'], ['off', 'Off']] },
+      { key: 'parent_investigation_max_tokens', kind: 'number', min: 1000, label: 'Parent investigation max tokens', desc: 'Maximum output tokens of that investigation.' },
       { key: 'ref_check_max_tokens', kind: 'number', min: 1000, label: 'Reference check max tokens', desc: 'Maximum output tokens of one check of references in SAP.' },
       { key: 'coverage_max_tokens', kind: 'number', min: 1000, label: 'Coverage check max tokens', desc: 'Maximum output tokens of one coverage check.' },
     ]},
