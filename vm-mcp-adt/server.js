@@ -1472,14 +1472,18 @@ app.post('/sap-write-mcp', async (req, res) => {
     // mcp-abap-abap-adt-api README: "Obtain the transport request number (e.g., from
     // transportInfo or from the user)". If SAP reports the object is already locked in a
     // request, it must be written into that request — reuse it instead of creating one.
-    if (!transport && parentName && parentName !== '$TMP' && effectiveCaps.hasCts !== false) {
+    // Also when a request was given: SAP only lets the object be written into the request that already
+    // locks it (e.g. the one created when the object was made by hand) — use it and say so, it is not an error.
+    let requestedTransport = null;
+    if (parentName && parentName !== '$TMP' && effectiveCaps.hasCts !== false) {
       try {
         const ti = parseMcpText(await callTool('transportInfo', { objSourceUrl: objectUrl }));
         const lockedTr = ti?.LOCKS?.HEADER?.TRKORR || ti?.transportInfo?.LOCKS?.HEADER?.TRKORR || ti?.TRKORR || null;
-        if (lockedTr) {
+        if (lockedTr && String(lockedTr).trim() !== String(transport ?? '').trim()) {
+          requestedTransport = transport || null;
           transport = String(lockedTr).trim();
           transportSource = 'locked';
-          console.log(`[bridge] transportInfo: ${resolvedName} is already in ${transport} — reusing it`);
+          console.log(`[bridge] transportInfo: ${resolvedName} is already in ${transport}${requestedTransport ? ` (requested ${requestedTransport})` : ''} — using it`);
         }
       } catch (tiErr) {
         // Typical for objects that don't exist yet; fall through to creating a request.
@@ -1824,6 +1828,7 @@ app.post('/sap-write-mcp', async (req, res) => {
       : { ok: false, skipped: true, reason: 'verifyAfterWrite disabled in policy' };
     res.json({
       ok: true, status: 200, transport: transport || null, transportSource, verify,
+      ...(requestedTransport ? { requestedTransport } : {}),
       steps: {
         updated: true,
         ...(existedBefore === false && autoCreate ? { created: true } : {}),

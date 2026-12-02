@@ -6647,6 +6647,11 @@ Header comments, the change marks of the modification rules and formatting are n
     }
   }
   // Result of the ABAP language version step of a write (Clean Core exception → Standard ABAP).
+  // SAP writes an object into the request that already locks it (e.g. created by hand): note it, not an error.
+  function logLockedTransport(obj, result) {
+    if (result?.transportSource === 'locked' && result?.requestedTransport && result.transport !== result.requestedTransport)
+      addLog(L(`${obj.name}: ⚠ already locked in request ${result.transport} (its own task in SAP) — written there instead of ${result.requestedTransport}. Not an error; it travels with that request.`, `${obj.name}: ⚠ ya estaba bloqueado en la orden ${result.transport} (su propia tarea en SAP) — se escribió ahí en lugar de ${result.requestedTransport}. No es un error; viaja con esa orden.`), 'warn');
+  }
   function logLanguageVersion(obj, result) {
     const lv = result?.languageVersion;
     if (!lv) return;
@@ -8363,7 +8368,7 @@ Output ONLY the ABAP source code, no explanations.`;
             const usedTransport = result.transport || obj.transport || runTransport || null;
             if (!obj.transport) adoptTransport(result.transport, result.transportSource);
             const usedPackage   = result.package   || obj.package   || packageReq   || null;
-            logLanguageVersion(obj, result);
+            logLanguageVersion(obj, result); logLockedTransport(obj, result);
             const _out = sapApplyOutcome(result, obj.type);
             updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, ...(_out.status === 'done' ? { reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, draftBase: null } : {}), rebuildBase: null, appliedAt: new Date().toISOString(), appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
             recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
@@ -8534,7 +8539,7 @@ Output ONLY the ABAP source code, no explanations.`;
       if (!obj.transport && !transportReq && result.transport && (!result.transportSource || result.transportSource === 'created')) onTransportCreated?.(result.transport);
       const usedPackage   = result.package   || obj.package   || packageReq   || null;
       const _out = sapApplyOutcome(result, obj.type);
-      logLanguageVersion(obj, result);
+      logLanguageVersion(obj, result); logLockedTransport(obj, result);
       updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, ...(_out.status === 'done' ? { reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, draftBase: null } : {}), rebuildBase: null, appliedAt: new Date().toISOString(), error: null, appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
       recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
       if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${result?.activateError ? ` SAP: ${result.activateError}` : ''}`, 'warn');
@@ -10213,6 +10218,23 @@ function SapImplementationTab({ caseData, auth, activities, updateActivity }) {
   const [actState, setActState] = useState({});
   const [checkedActIds, setCheckedActIds] = useState(new Set());
   const [transportReq, setTransportReq] = useState(settings['sap_impl_transport']?.[caseData.id] ?? '');
+  // No request set for the case: use the one already created for the case's package, preferably by this user
+  // (case_transport_requests, recorded by the pipeline), instead of creating a new one.
+  const [transportFromCase, setTransportFromCase] = useState(null);
+  useEffect(() => {
+    if (transportReq || !caseData?.id) return;
+    let alive = true;
+    (async () => {
+      try {
+        const { data } = await supabase.from('case_transport_requests').select('request_number, created_by, created_at')
+          .eq('case_id', caseData.id).eq('request_type', 'workbench').order('created_at', { ascending: true });
+        const uid = auth?.user?.id ?? null;
+        const pick = (data ?? []).find(r => uid && r.created_by === uid) ?? (data ?? [])[0];
+        if (alive && pick?.request_number) { setTransportReq(pick.request_number); setTransportFromCase(pick.request_number); }
+      } catch { /* none recorded */ }
+    })();
+    return () => { alive = false; };
+  }, [caseData?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [savingTransport, setSavingTransport] = useState(false);
   const [packageReq, setPackageReq] = useState(settings['sap_impl_package']?.[caseData.id] ?? '');
   const [savingPackage, setSavingPackage] = useState(false);
