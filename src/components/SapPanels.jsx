@@ -6668,7 +6668,11 @@ Header comments, the change marks of the modification rules, formatting and remo
 OBJECTS (name | blueprint type):
 ${objs.map(x => `${x.name} | ${x.type}`).join('\n')}
 ${trs.length ? `TRANSPORT REQUESTS OF THE CASE: ${trs.join(', ')} (and their tasks: E070-STRKORR)` : ''}
-For each object: does it still exist in the repository (TADIR, PGMID R3TR, any OBJECT type: CLAS, ENHO, ENHS, …; or searchObject) — "yes", "no" or "unknown"; and is it in one of the case's requests or their tasks (E071, OBJ_NAME) — the request number or empty. Prefer ONE query per table for all names.
+For each object decide whether it still EXISTS as a working object — "yes", "no" or "unknown":
+- TADIR (PGMID R3TR, any OBJECT type: CLAS, ENHO, BOBX, …): read also DELFLAG. A row with DELFLAG = 'X' is an object DELETED and waiting for its transport: that is "no".
+- Confirm with the definition of its type: classes SEOCLASS (CLSNAME), enhancement implementations ENHHEADER (ENHNAME, VERSION 'A'), BOPF business objects / enhancements /BOBF/OBM_BO (NAME) — not there = "no".
+- A deletion recorded in a request is normal (E071 keeps an entry for the deletion).
+And is it in one of the case's requests or their tasks (E071, OBJ_NAME) — the request number or empty. Prefer ONE query per table for all names.
 Answer ONLY with JSON: {"summary":"one sentence","items":[{"name":"","type":"","exists":"yes"|"no"|"unknown","transport":"","evidence":""}]}`;
       const resp = await callClaude({ feature: 'sap_implementation', model: implPolicy(settings).implementation_model || genModel,
         system: 'You are an SAP consultant who checks, with read-only tools, whether obsolete development objects were removed. Answer only with JSON.',
