@@ -5464,6 +5464,39 @@ function modificationProblemText(problems, es = false) {
     : (es ? `${p.count} línea(s) de código agregadas sin la marca BEGIN / END del caso` : `${p.count} added code line(s) without the case's BEGIN / END mark`)).join('; ');
 }
 
+// ADT cannot store comments of a class IMPLEMENTATION that are outside METHOD … ENDMETHOD (between methods,
+// before the first one or after the last one): "The class contains unknown comments which can't be stored".
+// Move each such block inside the next method (right after its METHOD line) or, at the end, inside the last one.
+function classCommentsInside(code) {
+  const lines = String(code ?? '').replace(/\r\n/g, '\n').split('\n');
+  const isComment = l => /^\*/.test(l) || /^\s*"/.test(l);
+  const out = [];
+  let inImpl = false, inMethod = false, pending = [], moved = 0, lastEndMethod = -1;
+  for (const l of lines) {
+    if (!inImpl) { out.push(l); if (/^\s*CLASS\s+\S+\s+IMPLEMENTATION\b/i.test(l)) inImpl = true; continue; }
+    if (inMethod) { out.push(l); if (/^\s*ENDMETHOD\s*\./i.test(l)) { inMethod = false; lastEndMethod = out.length - 1; } continue; }
+    if (/^\s*METHOD\s+\S+/i.test(l)) {
+      out.push(l);
+      if (pending.length) { out.push(...pending); moved += pending.length; pending = []; }
+      inMethod = true; continue;
+    }
+    if (/^\s*ENDCLASS\s*\./i.test(l)) {
+      if (pending.length && lastEndMethod >= 0) { out.splice(lastEndMethod, 0, ...pending); moved += pending.length; pending = []; }
+      out.push(...pending); pending = [];
+      out.push(l); inImpl = false; continue;
+    }
+    if (isComment(l)) { pending.push(l); continue; }
+    out.push(l);   // blank line or code
+  }
+  // Comments after the last ENDCLASS of the source: inside the last method too.
+  const tail = [];
+  while (out.length && (isComment(out[out.length - 1]) || !out[out.length - 1].trim())) tail.unshift(out.pop());
+  const tailComments = tail.filter(isComment);
+  if (tailComments.length && lastEndMethod >= 0) { out.splice(lastEndMethod, 0, ...tailComments); moved += tailComments.length; }
+  else out.push(...tail.filter(isComment));
+  return { code: out.join('\n'), moved };
+}
+
 function lineDiff(oldText, newText) {
   const a = String(oldText ?? '').replace(/\r\n/g, '\n').split('\n');
   const b = String(newText ?? '').replace(/\r\n/g, '\n').split('\n');
@@ -7903,6 +7936,7 @@ Output ONLY the ABAP source code, no explanations.`;
               : `\n\nCURRENT VERSION IN SAP OF ${obj.name} — this object already exists (developed earlier for this case). Revise it so it meets the description: keep its structure, names, signatures and everything that already complies; change only what is missing or wrong; do not remove methods other objects may use. Output the complete revised source.\n${_cur}`;
             if (_base) addLog(`${obj.name}: rebuilding from the base version ${obj.rebuildBase.label ?? ''} (${_cur.length} characters), not from the current one in SAP.`, 'generating');
             existingBlock += modificationRulesText(implPol, modificationVals(implPol, { caseData, transport: obj.transport || runTransport || transportReq || '', user: auth?.profile?.full_name ?? '' }));
+            if (obj.type === 'class') existingBlock += `\nCLASS IMPLEMENTATION: SAP cannot store comments outside METHOD … ENDMETHOD in the implementation part. Put every comment and change mark INSIDE a method (never between methods, before the first one or after the last one). A method that is removed: comment out its declaration in the DEFINITION and put its old implementation, commented out, inside the method that replaces it (or delete it — its old version stays in the SAP version history).`;
             existingBlock += interfaceBlock;
             if (interfaceBlock) updateObj(obj.id, { interfaceContext: interfaceBlock.slice(0, 30000) });
           } else if (obj.existingInSap) {
@@ -7980,6 +8014,7 @@ Output ONLY the ABAP source code, no explanations.`;
           if (stopOnError) { addLog('Stopped on error.', 'error'); break; }
           continue;
         }
+        if (obj.type === 'class') { const _cc = classCommentsInside(code); if (_cc.moved) code = _cc.code; }
         updateObj(obj.id, { status: 'generated', generatedCode: code, incomplete: false });
         addLog(`${obj.name}: code generated.`, 'generated');
         // Review before writing (Settings → SAP MCP ADT Policy → Implementation): stop here and show
@@ -8149,8 +8184,12 @@ Output ONLY the ABAP source code, no explanations.`;
       if (_nm.length) { updateObj(obj.id, { status: 'error', error: `SAP naming: ${_nm.join('; ')}` }); addLog(`${obj.name}: ✗ SAP naming: ${_nm.join('; ')}`, 'error'); return; }
     }
     if (!canDevelop) { addLog('✗ Your role is not allowed to run the SAP implementation (Settings → Roles & Perms).', 'error'); return; }
-    const code = obj.generatedCode;
+    let code = obj.generatedCode;
     if (!code) return;
+    if (obj.type === 'class') {
+      const _cc = classCommentsInside(code);
+      if (_cc.moved) { code = _cc.code; addLog(L(`${obj.name}: ${_cc.moved} comment line(s) outside the methods moved inside them (SAP does not store comments between methods).`, `${obj.name}: ${_cc.moved} línea(s) de comentario fuera de los métodos se movieron dentro de ellos (SAP no guarda comentarios entre métodos).`), 'applying'); }
+    }
     if (!confirmed) {
       setWriteConfirm({ objects: [obj], onConfirm: () => handleApplyOne(obj, { confirmed: true }) });
       return;
