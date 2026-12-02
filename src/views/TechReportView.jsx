@@ -6,6 +6,8 @@ import { AlertTriangle, Archive, Paperclip, Upload, BarChart2, Check, CheckCircl
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
 import { CardCarousel } from "../components/CardCarousel.jsx";
+import { NovaLogo } from "../components/Sidebar.jsx";
+import { Tm } from "../components/BrandMark.jsx";
 
 const BG = { minHeight: "100dvh", background: "#0B0F1A", color: "#e5e7eb" };
 const card = "rounded-2xl border border-white/10 bg-[#111827] p-4 mb-3";
@@ -364,12 +366,37 @@ export default function TechReportView({ token }) {
   const firstSlide = slides.find(s => s.id === (alts.length ? "alts" : "tests"))?.id ?? slides[0]?.id;
 
   return (
-    <div className="arena-dark" style={{ ...BG, height: "100dvh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+    <div className="arena-dark" style={{ ...BG, height: "100dvh", display: "flex", overflow: "hidden" }}>
+      {/* Side bar (full height): logo and name of the platform, case information */}
+      <aside className="hidden sm:flex flex-col w-56 lg:w-64 flex-shrink-0 border-r border-white/10 text-white"
+        style={{ background: "#0B0F1A", backgroundImage: "radial-gradient(circle at 50% -10%,rgba(79,110,247,.22) 0%,transparent 65%),linear-gradient(rgba(79,110,247,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(79,110,247,.07) 1px,transparent 1px)", backgroundSize: "100% 100%,48px 48px,48px 48px" }}>
+        <div className="py-5 px-4 border-b border-blue-900 flex flex-col items-center gap-2 flex-shrink-0">
+          <NovaLogo size={80} />
+          <div className="text-center">
+            <div className="font-bold text-sm">
+              {(() => { const parts = String(r.platform?.name || "Arena Solutions Platform").split(" ");
+                return parts.length > 1 ? <><span style={{ color: "#4F6EF7" }}>{parts[0]}</span> <span className="text-white">{parts.slice(1).join(" ")}<Tm /></span></> : <span style={{ color: "#4F6EF7" }}>{parts[0]}<Tm /></span>; })()}
+            </div>
+            <div className="text-xs text-blue-300">Informe de pruebas técnicas</div>
+          </div>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Información del caso</p>
+          <div className="space-y-2.5 text-sm">
+            {infoRows.map(([l, v]) => (
+              <div key={l}><span className="text-slate-500 block text-[10px] uppercase tracking-wide">{l}</span>
+                <span className={`block break-words ${l === "Veredicto" ? vc + " inline-block rounded-full px-2 py-0.5 text-xs font-bold mt-0.5" : "text-slate-100"}`}>{v}</span></div>
+            ))}
+          </div>
+        </div>
+      </aside>
+
+      <div className="flex-1 min-w-0 flex flex-col">
       {/* Fixed header: report, case detail and lifecycle */}
       <header className="flex-shrink-0 border-b border-white/10 bg-[#0B0F1A]/95">
         <div className="px-4 pt-3 pb-2">
           <div className="flex items-center gap-3">
-            <div style={{ position: "relative", zIndex: 0, isolation: "isolate" }}><NovaLandingMark size={36} /></div>
+            <div className="sm:hidden" style={{ position: "relative", zIndex: 0, isolation: "isolate" }}><NovaLandingMark size={36} /></div>
             <div className="min-w-0 flex-1">
               <h1 className="text-base sm:text-lg font-bold leading-tight truncate">Informe de pruebas técnicas{r.case_ref ? ` — ${r.case_ref}` : ""}</h1>
               <p className="text-xs text-slate-400 truncate">{r.case_title}{r.project ? ` · Proyecto ${r.project}` : ""}{r.creator_name ? ` · Preparado por ${r.creator_name}` : ""}</p>
@@ -426,24 +453,14 @@ export default function TechReportView({ token }) {
         </div>
       </header>
 
-      <div className="flex-1 min-h-0 flex">
-        {/* Side bar: case information */}
-        <aside className="hidden sm:block w-56 lg:w-64 flex-shrink-0 border-r border-white/10 overflow-y-auto px-4 py-3">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Información del caso</p>
-          <div className="space-y-2.5 text-sm">
-            {infoRows.map(([l, v]) => (
-              <div key={l}><span className="text-slate-500 block text-[10px] uppercase tracking-wide">{l}</span>
-                <span className={`block break-words ${l === "Veredicto" ? vc + " inline-block rounded-full px-2 py-0.5 text-xs font-bold mt-0.5" : "text-slate-100"}`}>{v}</span></div>
-            ))}
-          </div>
-        </aside>
+        <div className="flex-1 min-h-0 flex">
         {/* Cards */}
         <main ref={mainRef} className="flex-1 min-w-0 min-h-0 overflow-y-auto sm:overflow-hidden pt-3">
           <div className="px-2 sm:px-3">
             <CardCarousel slides={slides} active={slide ?? firstSlide} onActiveChange={setSlide} height={Math.max(320, mainH - 56)} />
           </div>
         </main>
-      </div>
+        </div>
 
       {/* Fixed footer: who answers and the send button */}
       <footer className="flex-shrink-0 border-t border-white/10 bg-[#0B0F1A]/95">
@@ -470,6 +487,7 @@ export default function TechReportView({ token }) {
           </div>
         )}
       </footer>
+      </div>
     </div>
   );
 }
