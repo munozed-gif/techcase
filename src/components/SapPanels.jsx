@@ -6512,7 +6512,7 @@ ${String(o.generatedCode).slice(0, 30000)}
 
 List each point this object is responsible for — the points of its description and reviewer notes, and the case requirements that apply to it — with its status:
 covered (the code does it; cite the method or statement), partial (say what is missing), missing, other_object (another object of the solution does it; name it), pending_decision (depends on an open customer decision).
-Also list RISKS in the code: compile risks (names or fields that may not exist), behaviour different from the description, data truncation, performance (reads inside loops without cache).
+Also list RISKS in the code: compile risks (names or fields that may not exist — but remember ABAP call syntax: a method's EXPORTING parameter is received in the call with IMPORTING, its IMPORTING parameter is passed with EXPORTING; that is correct, not an error), behaviour different from the description, data truncation, performance (reads inside loops without cache).
 Answer ONLY with this JSON (texts in the language of the description):
 {"verdict":"ok"|"gaps","summary":"one or two sentences","items":[{"ref":"REQ-xx or D1, D2… for description points or N1… for notes","point":"what is required","status":"covered"|"partial"|"missing"|"other_object"|"pending_decision","evidence":"where / what is missing"}],"risks":["…"]}
 verdict = ok only when no item is partial or missing.${_justify ? `
