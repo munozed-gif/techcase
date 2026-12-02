@@ -564,6 +564,7 @@ function blueprintObjectRule(name, type, customNamespace = '') {
   const ns = String(customNamespace ?? '').trim().toUpperCase().replace(/^\/|\/$/g, '');
   const custom = /^(Z|Y)/.test(n) || (ns && n.startsWith(`/${ns}/`));
   if (/^(ZZ1_|YY1_)/.test(n)) return { aiCapable: false, prefix: '[Manual] Campo personalizado de clave de usuario: se crea o mantiene en la app Campos personalizados, no por ADT. ' };
+  if (type === 'enhancement') return { aiCapable: false, prefix: '[Manual en SE24/ADT] Implementación de mejora: crear la ampliación (post-método o plug-in al inicio del método) en la clase y el método estándar indicados; su código lo escribe el pipeline (objeto ' + n + '_CODE). ' };
   if (type === 'badi') return { aiCapable: false, prefix: '[Manual en ADT] Implementación de BAdI (ampliación): crear con el asistente de ADT y asignar la clase implementadora que genera el pipeline. ' };
   if (type !== 'config' && n && !custom) return { aiCapable: false, status: 'skipped', prefix: '[Excluido] Objeto estándar de SAP: solo se lee, no se crea ni se modifica. ' };
   return null;
@@ -576,7 +577,8 @@ Rules for the list:
 - Do NOT include SAP standard objects that are only read or called (CDS views, standard tables, BAPIs, standard classes): mention them in the description of the object that uses them.
 - Key-user custom fields (ZZ1_*, YY1_*) are created in the Custom Fields app: include them with type "config".
 - Objects the specification marks "Modify" / "Modificar" ALREADY EXIST in SAP: keep their exact SAP name and start the description with "[Modificar existente] " followed by what changes. Objects marked "Reuse" / "Reutilizar" are used as is: do NOT list them; mention them in the description of the objects that use them.
-- For a BAdI, add TWO objects: the BAdI implementation (type "badi", named as in the spec) AND its implementing class (type "class"), whose description states the BAdI, its enhancement spot, the interface, the method to implement and the logic (filters, what it reads and which fields it sets).`;
+- For a BAdI, add TWO objects: the BAdI implementation (type "badi", named as in the spec) AND its implementing class (type "class"), whose description states the BAdI, its enhancement spot, the interface, the method to implement and the logic (filters, what it reads and which fields it sets).
+- For an implicit enhancement or a class enhancement of a standard object (post-method / pre-method / source code plug-in), add TWO objects: (1) the enhancement implementation, type "enhancement", named as in the spec (e.g. ZXX_EI_...): created BY HAND in SE24 / ADT on the standard class and method — its description states the class, the method, the kind (post-method, or plug-in at the START of the method) and the package / transport; (2) its code, type "enhancement_code", named <name of (1)>_CODE, depending on (1): the pipeline writes the body by ADT — its description states the enhanced class and method, the parameters it uses and the logic.`;
 
 async function buildSapMcpConfig(sapConfig, mcpServerUrl) {
   if (!sapConfig?.host) return undefined;
@@ -890,7 +892,7 @@ async function sapWriteSourceDetail(config, objectType, objectName, source, tran
           // Used only if the bridge has to create a transport (one per case, not per object)
           transportDescription: opts.transportDescription || undefined,
           parentName: pkg || '$TMP',
-          name: objectName.toUpperCase(),
+          name: (opts.adtName || objectName).toUpperCase(),
           // Server-side validation (/api/adt-write): which case and blueprint type this is for
           caseId: opts.caseId || undefined,
           objectType,
@@ -5353,7 +5355,28 @@ function codeHash(text) {
 // ── Generation context and checks before writing (Settings → SAP MCP ADT Policy → Implementation) ──
 // ADT source path of an object: obj.adtPath (e.g. an enhancement implementation whose ADT resource differs from
 // the type's default, /sap/bc/adt/enhancements/enhoxhh/<name>/source/main) wins over the type map.
-const objSrcRead = obj => (obj?.adtPath ? ['raw_path', obj.adtPath] : [obj?.type, obj?.name]);
+// An "enhancement_code" object (<ENHO>_CODE) is the code of an enhancement implementation created by hand
+// (object <ENHO>): its source lives in the ENHO itself.
+const enhoNameOf = obj => String(obj?.name ?? '').replace(/_CODE$/i, '');
+function objAdt(obj) {
+  if (obj?.adtPath) return { path: obj.adtPath, objtype: obj.adtObjtype || undefined, name: obj.adtName || (obj.type === 'enhancement_code' ? enhoNameOf(obj) : undefined) };
+  if (obj?.type === 'enhancement_code') {
+    const n = enhoNameOf(obj);
+    return { path: `/sap/bc/adt/enhancements/enhoxhh/${n.toLowerCase()}/source/main`, objtype: 'ENHO/XHH', name: n };
+  }
+  return null;
+}
+// The code object (<ENHO>_CODE) always depends on its enhancement implementation (<ENHO>, created by hand).
+function linkEnhancementCode(objs) {
+  if (!Array.isArray(objs)) return objs;
+  return objs.map(o => {
+    if (o?.type !== 'enhancement_code') return o;
+    const enho = objs.find(x => x !== o && x.type === 'enhancement' && String(x.name ?? '').toUpperCase() === enhoNameOf(o).toUpperCase());
+    if (!enho || (o.dependsOn ?? []).includes(enho.id)) return o;
+    return { ...o, dependsOn: [...(o.dependsOn ?? []), enho.id] };
+  });
+}
+const objSrcRead = obj => { const a = objAdt(obj); return a ? ['raw_path', a.path] : [obj?.type, obj?.name]; };
 
 // ABAP language version an object must have. A Clean Core exception — a class that inherits from a
 // standard (non-customer) class, e.g. a view exit subclass — cannot be "ABAP for Cloud Development"
@@ -5557,6 +5580,7 @@ const BP_TYPES = {
   odata:          { label: 'OData Service',      short: 'ODATA',ai: false, phase: 'integration' },
   badi:           { label: 'BAdI Impl',          short: 'BADI', ai: true,  phase: 'enhancement' },
   enhancement:    { label: 'Enhancement',        short: 'ENHO', ai: true,  phase: 'enhancement' },
+  enhancement_code: { label: 'Enhancement code', short: 'ENHC', ai: true, phase: 'enhancement' },
   report:         { label: 'Report (ALV)',        short: 'RPT',  ai: true,  phase: 'ui'          },
   smartform:      { label: 'SmartForm',          short: 'SF',   ai: false, phase: 'ui'          },
 };
@@ -6099,6 +6123,7 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
     return run;
   }
   function saveBlueprint(newObjects, newStopOnError) {
+    newObjects = linkEnhancementCode(newObjects);
     return bpWrite(() => saveBlueprintNow(newObjects, newStopOnError));
   }
   async function saveBlueprintNow(newObjects, newStopOnError) {
@@ -8101,6 +8126,12 @@ Output ONLY the ABAP source code, no explanations.`;
             if (obj.type === 'class') existingBlock += `\nCLASS IMPLEMENTATION: SAP cannot store comments outside METHOD … ENDMETHOD in the implementation part. Put every comment and change mark INSIDE a method (never between methods, before the first one or after the last one). A method that is removed: comment out its declaration in the DEFINITION and put its old implementation, commented out, inside the method that replaces it (or delete it — its old version stays in the SAP version history).`;
             existingBlock += interfaceBlock;
             if (interfaceBlock) updateObj(obj.id, { interfaceContext: interfaceBlock.slice(0, 30000) });
+          } else if (obj.type === 'enhancement_code' || obj.adtPath) {
+            // The code of an enhancement goes into an implementation created by hand: never create it here.
+            updateObj(obj.id, { status: 'error', error: L(`The enhancement implementation ${objAdt(obj)?.name ?? obj.name} was not found in SAP — create it first (manual object of the blueprint), then generate its code.`, `La implementación de mejora ${objAdt(obj)?.name ?? obj.name} no está en SAP — créala primero (objeto manual del blueprint) y luego genera su código.`) });
+            addLog(L(`${obj.name}: ✗ the enhancement implementation is not in SAP yet — nothing generated.`, `${obj.name}: ✗ la implementación de mejora aún no está en SAP — no se generó nada.`), 'error');
+            if (stopOnError) { addLog('Stopped on error.', 'error'); break; }
+            continue;
           } else if (obj.existingInSap) {
             addLog(`${obj.name}: ⚠ the spec marks it as an existing object to modify, but it was not found in SAP — it will be created new. Check the name.`, 'warn');
           }
@@ -8240,7 +8271,7 @@ Output ONLY the ABAP source code, no explanations.`;
             : sapConfig.mcp_type === 'abap-adt-both' ? 'mcp-abap-abap-adt-api (127 tools R+W) ← write server from abap-adt-both'
             : 'custom MCP';
           addLog(`${obj.name}: applying via ${applyVia ? `ADT bridge [${mcpTypeLabel}] | tunnel: ${freshMcpUrl} → ${sapConfig.host}` : `browser → ${sapConfig.host}`}`, 'applying');
-          const _writeSrc = (src) => sapWriteSourceDetail(applyCfg, obj.type, obj.name, src, obj.transport || runTransport || undefined, obj.package || packageReq || undefined, obj.description || undefined, writePolicy, sapCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined, adtPath: obj.adtPath || undefined, adtObjtype: obj.adtObjtype || undefined });
+          const _writeSrc = (src) => sapWriteSourceDetail(applyCfg, obj.type, obj.name, src, obj.transport || runTransport || undefined, obj.package || packageReq || undefined, obj.description || undefined, writePolicy, sapCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined, adtPath: objAdt(obj)?.path, adtObjtype: objAdt(obj)?.objtype, adtName: objAdt(obj)?.name });
           if (!(await keepSapPrevVersion(obj, applyCfg, code))) { if (stopOnError) { addLog('Stopped on error.', 'error'); break; } continue; }
           let result = await _writeSrc(code);
           // Settings → SAP MCP ADT Policy → Implementation → "Auto-fix syntax errors": ask the
@@ -8430,7 +8461,7 @@ Output ONLY the ABAP source code, no explanations.`;
       requirePackage: resolvePolicies(ssCtx.settings, caseValidationScope(caseData)).sap_require_package.mode === 'block' };
     const applyCaps   = { ...SAP_ADT_CAPABILITIES_DEFAULTS, ...(ssCtx.settings['sap_adt_capabilities'] ?? {}) };
     if (!(await keepSapPrevVersion(obj, applyCfg, code))) return;
-    const result = await sapWriteSourceDetail(applyCfg, obj.type, obj.name, code, obj.transport || transportReq || undefined, obj.package || packageReq || undefined, obj.description || undefined, applyPolicy, applyCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined, adtPath: obj.adtPath || undefined, adtObjtype: obj.adtObjtype || undefined });
+    const result = await sapWriteSourceDetail(applyCfg, obj.type, obj.name, code, obj.transport || transportReq || undefined, obj.package || packageReq || undefined, obj.description || undefined, applyPolicy, applyCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined, adtPath: objAdt(obj)?.path, adtObjtype: objAdt(obj)?.objtype, adtName: objAdt(obj)?.name });
     if (result.ok) {
       const usedTransport = result.transport || obj.transport || transportReq || null;
       if (!obj.transport && !transportReq && result.transport && (!result.transportSource || result.transportSource === 'created')) onTransportCreated?.(result.transport);
