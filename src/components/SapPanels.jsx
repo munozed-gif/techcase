@@ -5775,7 +5775,7 @@ function SapWriteConfirmDialog({ request, sapConfig, packageName, transport, onC
   );
 }
 
-function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEnabled, genModel, transportReq, packageReq, ssCtx, configOps, onTransportCreated, runSignal, existingSlot, checklistSlots }) {
+function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEnabled, genModel, transportReq, packageReq, ssCtx, configOps, onTransportCreated, runSignal, existingSlot, checklistSlots, environments = [], enrichEnv = e => e }) {
   const { settings } = ssCtx;
   const caseId = caseData.id;
   const bpKey = 'sap_blueprint';
@@ -6601,18 +6601,28 @@ Header comments, the change marks of the modification rules and formatting are n
   }
 
   // ── Subclass of a standard class with generic parameters: find in SAP the real row type and its components ──
-  async function investigateParentContext(objIn, parent, parentDef, question = '') {
+  async function investigateParentContext(objIn, parent, parentDef, question = '', envOverride = null) {
     const o = liveObj(objectsRef.current.find(x => x.id === objIn.id) ?? objIn);
     const pol = implPolicy(settings);
-    addLog(L(`${o.name}: investigating in SAP the real data of ${parent} (generic parameters)…`, `${o.name}: investigando en SAP los datos reales de ${parent} (parámetros genéricos)…`), 'generating');
-    const save = sapContext => { updateObj(o.id, { sapContext }); return sapContext; };
+    // The investigation may read another environment than the implementation one (e.g. the client with data).
+    const env = envOverride ? enrichEnv(envOverride) : sapConfig;
+    const envLabel = `${env?.name ?? ''}${env?.client ? ` · ${L('client', 'mandante')} ${env.client}` : ''}`;
+    addLog(L(`${o.name}: investigating in SAP (${envLabel}) the real data of ${parent} (generic parameters)…`, `${o.name}: investigando en SAP (${envLabel}) los datos reales de ${parent} (parámetros genéricos)…`), 'generating');
+    const save = sapContext => { updateObj(o.id, { sapContext: { ...sapContext, env: envLabel } }); return sapContext; };
     try {
-      const url = String(await sapVerifyMcpUrl() || '').replace(/\/mcp\/?$/, '').replace(/\/$/, '');
-      const isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConfig?.mcp_type);
-      const cfg = { ...sapConfig, ...(isAdt ? { adt_mcp_url: url } : {}), proxyUrl: sapConfig.proxyUrl || sapConfig._vpnProxyUrl || '' };
+      if (!env?.host) throw new Error(L('No SAP environment is selected.', 'No hay ambiente SAP seleccionado.'));
+      const isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(env?.mcp_type);
+      let url = '';
+      if (!isAdt) url = (await resolveVmUrl(env?.mcp_server_url?.trim() || settings['sap_mcp_server_url'] || '')) || env?.mcp_server_url?.trim() || settings['sap_mcp_server_url'] || '';
+      else {
+        url = env?.adt_mcp_url?.trim() || '';
+        try { const { data } = await supabase.from('system_settings').select('value').eq('key', 'adt_bridge_tunnel_url').maybeSingle(); if (data?.value) url = String(data.value).trim(); } catch { /* best-effort */ }
+      }
+      url = String(url || '').replace(/\/mcp\/?$/, '').replace(/\/$/, '');
+      const cfg = { ...env, ...(isAdt ? { adt_mcp_url: url } : {}), proxyUrl: env.proxyUrl || env._vpnProxyUrl || '' };
       const mcp = url ? await buildSapMcpConfig(cfg, url) : undefined;
       if (!mcp?.length) throw new Error(L('No SAP MCP connection is available for this environment.', 'No hay conexión SAP MCP para este ambiente.'));
-      const prompt = `INVESTIGATE in the live SAP system, with READ-ONLY tools only (getObjectSource / objectStructure / searchObject / ddicElement / runQuery / tableContents; at most 25 tool calls; never create, change, lock or activate anything), the REAL data a subclass of ${parent} receives, so its code can be written with the exact names.
+      const prompt = `INVESTIGATE in the live SAP system ${envLabel} (repository objects are client-independent; table data is per client), with READ-ONLY tools only (getObjectSource / objectStructure / searchObject / ddicElement / runQuery / tableContents; at most 25 tool calls; never create, change, lock or activate anything), the REAL data a subclass of ${parent} receives, so its code can be written with the exact names.
 
 SUBCLASS TO BUILD: ${o.name}
 WHAT IT MUST DO:
@@ -7012,13 +7022,23 @@ Answer ONLY with JSON:
       desc: o.description ? <div className={`${box} whitespace-pre-line text-sm`}>{o.description}
         {o.sapContext && !o.sapContext.error && (
           <div className="mt-2 pt-2 border-t border-gray-200 dark:border-white/10 whitespace-normal">
-            <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">{L(`Read from SAP (${o.sapContext.parent})`, `Leído de SAP (${o.sapContext.parent})`)} · {new Date(o.sapContext.at).toLocaleString()}</p>
+            <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">{L(`Read from SAP (${o.sapContext.parent}${o.sapContext.env ? ` · ${o.sapContext.env}` : ''})`, `Leído de SAP (${o.sapContext.parent}${o.sapContext.env ? ` · ${o.sapContext.env}` : ''})`)} · {new Date(o.sapContext.at).toLocaleString()}</p>
             <p className="text-xs mt-0.5">{o.sapContext.summary}</p>
             {o.sapContext.components?.length > 0 && <ul className="mt-1 text-xs space-y-0.5">{o.sapContext.components.map((c, n) => <li key={n}><span className="font-mono">{c.name}</span> — {c.meaning}</li>)}</ul>}
             {(o.sapContext.facts ?? []).length > 0 && <ul className="mt-1 text-xs list-disc pl-4 text-gray-500 dark:text-white/50">{o.sapContext.facts.map((f, n) => <li key={n}>{f}</li>)}</ul>}
           </div>)}
         {o.parentClass && canDevelop && (
           <div className="mt-2 pt-2 border-t border-gray-200 dark:border-white/10 whitespace-normal space-y-1.5">
+            {environments.length > 1 && (
+              <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-white/60">
+                {L('Environment of the investigation', 'Ambiente de la investigación')}
+                <select value={ctxEnv[o.id] ?? o.investEnvId ?? ''} onChange={e => { const v = e.target.value; setCtxEnv(p => ({ ...p, [o.id]: v })); updateObj(o.id, { investEnvId: v || null }); }}
+                  className="text-xs rounded-lg border border-gray-200 dark:border-white/15 bg-white dark:bg-gray-800 px-2 py-1">
+                  <option value="">{L(`Implementation (${sapConfig?.name ?? ''}${sapConfig?.client ? ` · ${sapConfig.client}` : ''})`, `Implementación (${sapConfig?.name ?? ''}${sapConfig?.client ? ` · ${sapConfig.client}` : ''})`)}</option>
+                  {environments.filter(e => e.host).map(e => <option key={e.id} value={e.id}>{e.name}{e.client ? ` · ${e.client}` : ''}</option>)}
+                </select>
+              </label>
+            )}
             <textarea value={ctxQuestion[o.id] ?? ''} onChange={e => setCtxQuestion(p => ({ ...p, [o.id]: e.target.value }))} rows={2}
               placeholder={L(`What to find in SAP about ${o.parentClass} (optional)`, `Qué buscar en SAP sobre ${o.parentClass} (opcional)`)}
               className="w-full text-xs rounded-lg border border-gray-200 dark:border-white/15 bg-white dark:bg-gray-800 px-2 py-1.5" />
@@ -7028,7 +7048,8 @@ Answer ONLY with JSON:
                 try {
                   const _pr = await sapFetchSourceDetail(sapConfig, 'class_def', o.parentClass);
                   const _def = _pr.source ? _pr.source.split(/^\s*CLASS\s+\S+\s+IMPLEMENTATION\b/im)[0] : (o.interfaceContext ?? '');
-                  await investigateParentContext(o, o.parentClass, _def, ctxQuestion[o.id] ?? '');
+                  const _envSel = environments.find(e => e.id === (ctxEnv[o.id] ?? o.investEnvId ?? '')) ?? null;
+                  await investigateParentContext(o, o.parentClass, _def, ctxQuestion[o.id] ?? '', _envSel);
                   setCtxQuestion(p => ({ ...p, [o.id]: '' }));
                 } finally { setCtxRunning(p => { const n = new Set(p); n.delete(o.id); return n; }); }
               }}
@@ -7193,7 +7214,8 @@ Answer ONLY with JSON:
   const [reviewNoteDraft, setReviewNoteDraft] = useState('');
   const [preNoteDraft, setPreNoteDraft] = useState({});
   const [ctxQuestion, setCtxQuestion] = useState({});   // question for a new SAP investigation of an object's parent class
-  const [ctxRunning, setCtxRunning] = useState(() => new Set());   // notes for the FIRST generation of an object, by object id
+  const [ctxRunning, setCtxRunning] = useState(() => new Set());
+  const [ctxEnv, setCtxEnv] = useState({});   // environment of the SAP investigation, by object id (may differ from the implementation one)   // notes for the FIRST generation of an object, by object id
   const [descOpenId, setDescOpenId] = useState(null);
   const [codeOpenId, setCodeOpenId] = useState(null);    // object whose generated code card is unfolded
   const [openSteps, setOpenSteps] = useState(() => new Set());
@@ -8076,7 +8098,7 @@ Output ONLY the ABAP source code, no explanations.`;
               updateObj(obj.id, { interfaceContext: `${obj.interfaceContext ?? ''}${parentBlock}`.slice(0, 45000), parentClass: _cand.toUpperCase() });
               // Generic parameters (ANY TABLE …) say nothing about the fields: investigate the real row type in SAP.
               if (implPol.parent_investigation !== 'off' && /TYPE\s+(?:ANY\s+TABLE|ANY|INDEX\s+TABLE|STANDARD\s+TABLE)\b|TYPE\s+DATA\b/i.test(_def)) {
-                const _ctx = obj.sapContext && obj.sapContext.parent === _cand.toUpperCase() && !obj.sapContext.error ? obj.sapContext : await investigateParentContext(obj, _cand.toUpperCase(), _def);
+                const _ctx = obj.sapContext && obj.sapContext.parent === _cand.toUpperCase() && !obj.sapContext.error ? obj.sapContext : await investigateParentContext(obj, _cand.toUpperCase(), _def, '', environments.find(e => e.id === obj.investEnvId) ?? null);
                 if (_ctx && !_ctx.error) parentBlock += `\n\nFACTS READ FROM SAP FOR THIS SUBCLASS (investigation ${String(_ctx.at).slice(0, 16).replace('T', ' ')} — use exactly these names; with a generic parameter access the components with ASSIGN COMPONENT '<NAME>' OF STRUCTURE and check sy-subrc; NEVER access a component that is not listed here — if a needed component is missing, read the data another way that IS listed (e.g. by the key) and say so in a comment):\n${_ctx.summary}\n${(_ctx.components ?? []).map(c => `- ${c.name}: ${c.meaning}${c.evidence ? ` [${c.evidence}]` : ''}`).join('\n')}${(_ctx.facts ?? []).length ? `\n${_ctx.facts.map(f => `- ${f}`).join('\n')}` : ''}`;
               }
             } else addLog(L(`${obj.name}: ⚠ could not read the parent class ${_cand.toUpperCase()} (${_pr.error ?? 'not found'}) — its signatures are not known.`, `${obj.name}: ⚠ no se pudo leer la clase padre ${_cand.toUpperCase()} (${_pr.error ?? 'no encontrada'}) — no se conocen sus firmas.`), 'warn');
@@ -11099,7 +11121,7 @@ FALLBACK:
       {/* Blueprint canvas stays on top */}
       <SapBlueprintCanvas
         caseData={caseData} auth={auth} activities={implActivities}
-        sapConfig={enrichedSapConfig} autoImplEnabled={autoImplEnabled}
+        sapConfig={enrichedSapConfig} autoImplEnabled={autoImplEnabled} environments={sapEnvironments} enrichEnv={enrichWithVpn}
         genModel={genModel} transportReq={transportReq} packageReq={packageReq} ssCtx={ssCtx}
         onTransportCreated={tr => { if (tr && !transportReq) setTransportReq(tr); }}
         runSignal={bpRunSignal}
