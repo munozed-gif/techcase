@@ -9538,12 +9538,20 @@ Answer ONLY with this JSON (texts in Spanish):
       let toolCalls = 0;
       for (const ph of PHASES) {
         const prompt = fullPrompt.replace(`At most ${maxCalls} tool calls in total`, `At most ${half} tool calls in total`) + `\n\nSCOPE OF THIS CALL: ${ph.scope}`;
-        const resp = await callClaude({
+        // An answer cut by max_tokens is incomplete JSON: ask again once with more room.
+        let _stopTT = null;
+        const _ttArgs = {
           feature: 'sap_implementation', model: pol.tech_test_model || genModel,
-          system: 'You are an SAP technical consultant who runs read-only technical tests of a development in a live system before the functional tests. You never change anything. Answer only with JSON.',
+          system: 'You are an SAP technical consultant who runs read-only technical tests of a development in a live system before the functional tests. You never change anything. Answer only with JSON, concise: evidence and detail of each step in at most 2 sentences.',
           messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
-          max_tokens: implNum(pol, 'tech_test_max_tokens', 1000), mcp_servers: mcp,
-        });
+          max_tokens: implNum(pol, 'tech_test_max_tokens', 1000), mcp_servers: mcp, onStop: r => { _stopTT = r; },
+        };
+        let resp = await callClaude(_ttArgs);
+        if (_stopTT === 'max_tokens') {
+          _ttArgs.max_tokens = Math.min(64000, Math.max(32000, _ttArgs.max_tokens * 2));
+          _stopTT = null;
+          resp = await callClaude(_ttArgs);
+        }
         const text = typeof resp === 'string' ? resp : (resp?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
         if (Array.isArray(resp?.content)) toolCalls += resp.content.filter(b => b.type === 'mcp_tool_use' || b.type === 'tool_use').length;
         const m = text.match(/\{[\s\S]*"steps"[\s\S]*\}/);
