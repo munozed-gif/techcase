@@ -6901,7 +6901,7 @@ Answer ONLY with JSON:
           {deps.map(d => <li key={d.id}><span className="font-mono">{d.name}</span> · {(uiLang === 'es' ? { planned: 'planificado', manual: 'manual', done: 'listo', skipped: 'excluido', review: 'en revisión', error: 'error', inactive: 'inactivo', blocked: 'bloqueado' } : {})[d.status] ?? d.status}{d.sapVerify ? ` · ${L('SAP', 'SAP')}: ${d.sapVerify.result}` : ''}</li>)}
         </ul>) : null,
       verify: stepVerifyDetail(o) ?? (o.error ? <p className={`${box} text-red-600 dark:text-red-400`}>{o.error}</p> : null),
-      gen: o.status === 'review' && o.generatedCode ? <div className="mt-2">{reviewPanel(o)}</div>
+      gen: (o.status === 'review' || o.incomplete) && o.generatedCode ? <div className="mt-2">{reviewPanel(o)}</div>
         : o.generatedCode ? <pre className="mt-2 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-black/40 text-green-700 dark:text-green-300 text-xs p-3 overflow-auto max-h-[32rem] leading-relaxed">{o.generatedCode}</pre> : null,
       cov: null,   // rendered below (detail of the check)
       write: (stepWriteDetail(o) || (o.error && !isManual)) ? (
@@ -6911,7 +6911,7 @@ Answer ONLY with JSON:
         </div>) : null,
     };
     // A step under review (code generation) starts unfolded; clicking toggles it either way.
-    const isStepOpen = k => openSteps.has(`${o.id}:${k}`) !== (k === 'gen' && o.status === 'review');
+    const isStepOpen = k => openSteps.has(`${o.id}:${k}`) !== (k === 'gen' && (o.status === 'review' || !!o.incomplete));
     const icon = st => st === 'run' ? <Loader2 size={14} className="animate-spin text-blue-600 dark:text-blue-400" />
       : st === 'done' ? <CheckCircle2 size={14} className="text-green-500" />
       : st === 'warn' ? <AlertTriangle size={14} className="text-amber-600 dark:text-amber-400" />
@@ -7104,13 +7104,13 @@ Answer ONLY with JSON:
       }
     }
     const regenerate = () => {
-      const note = reviewNoteDraft.trim();
+      const note = reviewNoteDraft.trim() || (o.incomplete ? L('Output the COMPLETE source (the previous one was cut).', 'Entrega el código COMPLETO (el anterior se cortó).') : '');
       if (!note) return;
       // Every round keeps all the notes of this review and starts from the last proposal, so a fix asked
       // in an earlier round is not lost.
       const round = (o.reviewRounds ?? 0) + 1;
       const notes = [String(o.reviewNotesAll ?? '').trim(), `Round ${round}:\n${note}`].filter(Boolean).join('\n\n');
-      const patch = { status: 'planned', generatedCode: null, reviewNote: note, reviewNotesAll: notes, reviewRounds: round, reviewPrevProposal: o.generatedCode };
+      const patch = { status: 'planned', generatedCode: null, incomplete: false, error: null, reviewNote: note, reviewNotesAll: notes, reviewRounds: round, reviewPrevProposal: o.generatedCode };
       updateObj(o.id, patch);
       setReviewNoteDraft('');
       confirmAndRun([{ ...o, ...patch }]);
@@ -7145,8 +7145,10 @@ Answer ONLY with JSON:
         {canDevelop && (
           <div className="px-3 py-2 border-t border-violet-200 dark:border-violet-800 space-y-2">
             <div className="flex items-center gap-2 flex-wrap">
-              <button type="button" onClick={() => writeReviewed(o)} disabled={!autoImplEnabled || coverageRunning.has(o.id) || refRunning.has(o.id)}
-                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 hover:bg-amber-600 text-white disabled:opacity-50">{L('Write to SAP', 'Escribir en SAP')}</button>
+              {o.incomplete
+                ? <span className="text-xs text-red-600 dark:text-red-400">{L('Incomplete code — regenerate it (with notes if needed); it cannot be written.', 'Código incompleto — regenéralo (con notas si hace falta); no se puede escribir.')}</span>
+                : <button type="button" onClick={() => writeReviewed(o)} disabled={!autoImplEnabled || coverageRunning.has(o.id) || refRunning.has(o.id)}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 hover:bg-amber-600 text-white disabled:opacity-50">{L('Write to SAP', 'Escribir en SAP')}</button>}
               <button type="button" onClick={() => updateObj(o.id, { status: 'planned', generatedCode: null, reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, error: null })}
                 className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/15 text-gray-600 dark:text-white/60 hover:bg-gray-50 dark:hover:bg-white/5">{L('Discard', 'Descartar')}</button>
               <span className="text-[11px] text-gray-500 dark:text-white/40">{L("Write to SAP asks for confirmation and uses the case's package and transport.", 'Escribir en SAP pide confirmación y usa el paquete y la orden de transporte del caso.')}</span>
@@ -7161,7 +7163,7 @@ Answer ONLY with JSON:
               <textarea value={reviewNoteDraft} onChange={e => setReviewNoteDraft(e.target.value)} rows={2}
                 placeholder={L('What should change? e.g. keep the existing cache method; do not remove the commented code yet', '¿Qué debe cambiar? p. ej. mantener el método de caché existente; no borrar aún el código comentado')}
                 className="flex-1 text-xs border border-gray-200 dark:border-white/15 rounded-lg px-2 py-1.5 bg-white dark:bg-gray-800 dark:text-white" />
-              <button type="button" onClick={regenerate} disabled={!reviewNoteDraft.trim() || running}
+              <button type="button" onClick={regenerate} disabled={(!reviewNoteDraft.trim() && !o.incomplete) || running}
                 className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50 whitespace-nowrap">{L('Regenerate with notes', 'Regenerar con notas')}</button>
             </div>
           </div>
@@ -7971,12 +7973,12 @@ Output ONLY the ABAP source code, no explanations.`;
         const _cut = _stop === 'max_tokens' || /^```/.test(code)
           || (!ddicPrompt && /^\s*CLASS\s+\S+\s+DEFINITION/im.test(code) && !/ENDCLASS\s*\.\s*$/i.test(code.replace(/("[^\n]*|^\*[^\n]*)$/gm, '').trim()));
         if (_cut) {
-          updateObj(obj.id, { status: 'error', generatedCode: code, error: L(`The generated code is incomplete (cut at ${callArgs.max_tokens} tokens) — not shown for writing. Raise "Code max tokens" (Settings → SAP MCP ADT Policy → Implementation) and generate again.`, `El código generado está incompleto (cortado en ${callArgs.max_tokens} tokens) — no se presenta para escribir. Sube "Code max tokens" (Configuración → SAP MCP ADT Policy → Implementación) y genera de nuevo.`) });
+          updateObj(obj.id, { status: 'error', incomplete: true, reviewSource: existingSource, generatedCode: code, error: L(`The generated code is incomplete (cut at ${callArgs.max_tokens} tokens) — not shown for writing. Raise "Code max tokens" (Settings → SAP MCP ADT Policy → Implementation) and generate again.`, `El código generado está incompleto (cortado en ${callArgs.max_tokens} tokens) — no se presenta para escribir. Sube "Code max tokens" (Configuración → SAP MCP ADT Policy → Implementación) y genera de nuevo.`) });
           addLog(L(`${obj.name}: ✗ the generated code is incomplete (cut) — not written.`, `${obj.name}: ✗ el código generado está incompleto (cortado) — no se escribe.`), 'error');
           if (stopOnError) { addLog('Stopped on error.', 'error'); break; }
           continue;
         }
-        updateObj(obj.id, { status: 'generated', generatedCode: code });
+        updateObj(obj.id, { status: 'generated', generatedCode: code, incomplete: false });
         addLog(`${obj.name}: code generated.`, 'generated');
         // Review before writing (Settings → SAP MCP ADT Policy → Implementation): stop here and show
         // the changes against the version in SAP; the consultant writes it with "Write to SAP".
