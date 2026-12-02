@@ -6682,6 +6682,20 @@ Header comments, the change marks of the modification rules and formatting are n
   // so the object never stays with "pending" checks after it is written.
   async function writeReviewed(oIn) {
     let o = liveObj(objectsRef.current.find(x => x.id === oIn.id) ?? oIn);
+    // Retry of a write that SAP already activated (e.g. left "unverified"): if the source in SAP is the one
+    // to write, do not write it again — mark it activated and verified.
+    if (['unverified', 'error', 'inactive'].includes(o.status) && o.sapSteps?.activated === true && o.appliedAt && o.generatedCode) {
+      addLog(L(`${o.name}: checking whether SAP already has this code before writing it again…`, `${o.name}: comprobando si SAP ya tiene este código antes de escribirlo otra vez…`), 'applying');
+      const _isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConfig?.mcp_type);
+      const _base = _isAdt ? String(await sapVerifyMcpUrl() || '').replace(/\/mcp\/?$/, '').replace(/\/$/, '') : '';
+      const _cfg = _base ? { ...sapConfig, proxyUrl: `${_base}/sap-proxy` } : sapConfig;
+      const _code = isEnhancementSource(o) ? enhancementBlocksOnly(o.generatedCode).code : o.generatedCode;
+      if (await verifyBySourceReadBack(o, _cfg, _code)) {
+        updateObj(o.id, { status: 'done', sapSteps: { ...(o.sapSteps ?? {}), verified: true }, error: null });
+        addLog(L(`${o.name}: ✓ already active in SAP with this code — not written again.`, `${o.name}: ✓ ya está activo en SAP con este código — no se vuelve a escribir.`), 'done');
+        return;
+      }
+    }
     const pol0 = implPolicy(settings);
     const _h = codeHash(o.generatedCode);
     if (pol0.coverage_check !== 'off' && !(o.coverage && o.coverage.codeHash === _h)) {
