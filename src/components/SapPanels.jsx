@@ -7221,6 +7221,13 @@ Answer ONLY with JSON:
                         {o.sapVerify ? L('Verify again', 'Verificar de nuevo') : L('Verify in SAP', 'Verificar en SAP')}
                       </button>
                     )}
+                    {st.k === 'write' && canDevelop && autoImplEnabled && o.generatedCode && !o.incomplete && !isManual && !running
+                      && ['error', 'inactive', 'unverified', 'generated', 'review'].includes(o.status) && (
+                      <button type="button" onClick={() => writeReviewed(o)} disabled={coverageRunning.has(o.id) || refRunning.has(o.id)}
+                        className="text-[11px] text-amber-700 dark:text-amber-300 underline disabled:opacity-50">
+                        {o.status === 'review' || o.status === 'generated' ? L('Write to SAP', 'Escribir en SAP') : L('Retry writing to SAP', 'Reintentar escritura en SAP')}
+                      </button>
+                    )}
                     {st.k === 'ref' && canDevelop && o.generatedCode && !refRunning.has(o.id) && (
                       <button type="button" onClick={() => runRefCheck(o)} className="text-[11px] text-violet-700 dark:text-violet-300 underline">
                         {rc || rcStale ? L('Check again', 'Verificar de nuevo') : L('Check in SAP', 'Verificar en SAP')}
