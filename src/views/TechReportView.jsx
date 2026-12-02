@@ -355,13 +355,19 @@ export default function TechReportView({ token }) {
             })}
     </div>) },
   ].filter(Boolean);
+  const infoRows = [["Caso", `${r.case_ref ? r.case_ref + " — " : ""}${r.case_title ?? ""}`], ["Proyecto", r.project],
+    ["Estado", stLabel(r.case_status) + (r.case_status === "standby" && r.prev_case_status ? ` (desde ${stLabel(r.prev_case_status)})` : "")],
+    ["Prioridad", PRIORITY_ES[r.priority] ?? r.priority], ["Área SAP", r.area_sap], ["Consultor(es)", (r.consultants ?? []).join(", ") || r.creator_name],
+    ["Ambiente de las pruebas", run.env ? `${run.env}${run.client ? ` · mandante ${run.client}` : ""}` : null],
+    ["Fecha del informe", r.sent_at ? new Date(r.sent_at).toLocaleDateString("es") : null], ["Preparado por", r.creator_name], ["Veredicto", vl],
+    ["Enlace válido hasta", r.expires_at ? new Date(r.expires_at).toLocaleDateString("es") : null]].filter(([, v]) => v);
   const firstSlide = slides.find(s => s.id === (alts.length ? "alts" : "tests"))?.id ?? slides[0]?.id;
 
   return (
     <div className="arena-dark" style={{ ...BG, height: "100dvh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
       {/* Fixed header: report, case detail and lifecycle */}
       <header className="flex-shrink-0 border-b border-white/10 bg-[#0B0F1A]/95">
-        <div className="max-w-6xl mx-auto px-4 pt-3 pb-2">
+        <div className="px-4 pt-3 pb-2">
           <div className="flex items-center gap-3">
             <div style={{ position: "relative", zIndex: 0, isolation: "isolate" }}><NovaLandingMark size={36} /></div>
             <div className="min-w-0 flex-1">
@@ -372,14 +378,11 @@ export default function TechReportView({ token }) {
             <button type="button" onClick={() => toggle("hdr")} className="sm:hidden text-xs text-blue-300 flex items-center gap-1">{open.has("hdr") ? <ChevronDown size={13} /> : <ChevronRight size={13} />}Detalle</button>
           </div>
           {isDraft && <div className="mt-2 rounded-lg border border-dashed border-slate-500 bg-slate-800/60 px-3 py-1 text-[11px] text-slate-300">VISTA PREVIA — el informe todavía no se ha enviado; el cliente verá esta misma página.</div>}
-          <div className={`${open.has("hdr") ? "grid" : "hidden"} sm:grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-x-4 gap-y-1 mt-2 text-xs`}>
-            {[["Estado", stLabel(r.case_status) + (r.case_status === "standby" && r.prev_case_status ? ` (desde ${stLabel(r.prev_case_status)})` : "")],
-              ["Prioridad", PRIORITY_ES[r.priority] ?? r.priority], ["Área SAP", r.area_sap], ["Consultor(es)", (r.consultants ?? []).join(", ") || r.creator_name],
-              ["Ambiente", run.env ? `${run.env}${run.client ? ` · mandante ${run.client}` : ""}` : null], ["Fecha del informe", r.sent_at ? new Date(r.sent_at).toLocaleDateString("es") : null],
-              ["Veredicto", vl]]
-              .filter(([, v]) => v).map(([l, v]) => (
-                <div key={l} className="min-w-0"><span className="text-slate-500 block text-[10px] uppercase tracking-wide">{l}</span><span className="text-slate-100 block truncate" title={String(v)}>{v}</span></div>
-              ))}
+          {/* Case information on phones (on wider screens it is in the side bar) */}
+          <div className={`${open.has("hdr") ? "grid" : "hidden"} sm:hidden grid-cols-2 gap-x-4 gap-y-1.5 mt-2 text-xs`}>
+            {infoRows.map(([l, v]) => (
+              <div key={l} className="min-w-0"><span className="text-slate-500 block text-[10px] uppercase tracking-wide">{l}</span><span className="text-slate-100 block break-words">{v}</span></div>
+            ))}
           </div>
           {sec.roadmap && <div className={`${open.has("hdr") ? "block" : "hidden"} sm:block mt-2`}>
           <div className="overflow-x-auto -mx-1 px-1">
@@ -423,16 +426,28 @@ export default function TechReportView({ token }) {
         </div>
       </header>
 
-      {/* Cards */}
-      <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto sm:overflow-hidden pt-3">
-        <div className="max-w-6xl mx-auto px-2 sm:px-4">
-          <CardCarousel slides={slides} active={slide ?? firstSlide} onActiveChange={setSlide} height={Math.max(320, mainH - 56)} />
-        </div>
-      </main>
+      <div className="flex-1 min-h-0 flex">
+        {/* Side bar: case information */}
+        <aside className="hidden sm:block w-56 lg:w-64 flex-shrink-0 border-r border-white/10 overflow-y-auto px-4 py-3">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Información del caso</p>
+          <div className="space-y-2.5 text-sm">
+            {infoRows.map(([l, v]) => (
+              <div key={l}><span className="text-slate-500 block text-[10px] uppercase tracking-wide">{l}</span>
+                <span className={`block break-words ${l === "Veredicto" ? vc + " inline-block rounded-full px-2 py-0.5 text-xs font-bold mt-0.5" : "text-slate-100"}`}>{v}</span></div>
+            ))}
+          </div>
+        </aside>
+        {/* Cards */}
+        <main ref={mainRef} className="flex-1 min-w-0 min-h-0 overflow-y-auto sm:overflow-hidden pt-3">
+          <div className="px-2 sm:px-3">
+            <CardCarousel slides={slides} active={slide ?? firstSlide} onActiveChange={setSlide} height={Math.max(320, mainH - 56)} />
+          </div>
+        </main>
+      </div>
 
       {/* Fixed footer: who answers and the send button */}
       <footer className="flex-shrink-0 border-t border-white/10 bg-[#0B0F1A]/95">
-        <div className="max-w-6xl mx-auto px-3 sm:px-4 py-2 grid grid-cols-2 sm:flex sm:items-center gap-2">
+        <div className="px-3 sm:px-4 py-2 grid grid-cols-2 sm:flex sm:items-center gap-2">
           {footerMode ? (<>
             <input value={name} onChange={e => setName(e.target.value)} disabled={isDraft} placeholder={footerMode === "results" ? "Nombre de quien hizo las pruebas" : "Su nombre"} className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm disabled:opacity-60" />
             <input value={email} onChange={e => setEmail(e.target.value)} disabled={isDraft} type="email" placeholder="Correo" className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm disabled:opacity-60" />
@@ -449,7 +464,7 @@ export default function TechReportView({ token }) {
           )}
         </div>
         {(err || (footerMode === "results" && !isDraft && resultsBlocked && !busy)) && (
-          <div className="max-w-6xl mx-auto px-4 pb-2 -mt-1">
+          <div className="px-4 pb-2 -mt-1">
             {err ? <p className="text-xs text-red-300">{err}</p>
               : <p className="text-[11px] text-slate-500">{!tResult ? "Elija el resultado general de las pruebas." : missingAns ? "Responda cada punto de la lista; los no satisfactorios necesitan una explicación." : !name.trim() || !emailOk ? "Escriba su nombre y un correo válido." : "Indique las incidencias."}</p>}
           </div>
