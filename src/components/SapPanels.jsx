@@ -6647,6 +6647,24 @@ Header comments, the change marks of the modification rules and formatting are n
     }
   }
   // Result of the ABAP language version step of a write (Clean Core exception → Standard ABAP).
+  // Verification by reading the source back from SAP (objects the read-only search cannot find by name).
+  const _normSrc = t => String(t ?? '').replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n{2,}/g, '\n').trim().toLowerCase();
+  async function verifyBySourceReadBack(obj, cfg, code) {
+    try {
+      const r = await sapFetchSourceDetail(cfg, ...objSrcRead(obj));
+      const ok = r.source != null && _normSrc(r.source) === _normSrc(code);
+      addLog(ok ? L(`${obj.name}: ✓ verified — the source read back from SAP is the one written.`, `${obj.name}: ✓ verificado — el código leído de SAP es el que se escribió.`)
+        : L(`${obj.name}: ⚠ the source read back from SAP differs from the one written${r.error ? ` (${r.error})` : ''}.`, `${obj.name}: ⚠ el código leído de SAP no coincide con el escrito${r.error ? ` (${r.error})` : ''}.`), ok ? 'done' : 'warn');
+      return ok;
+    } catch { return false; }
+  }
+  async function verifyWrittenObject(o) {
+    const _isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConfig?.mcp_type);
+    const _base = _isAdt ? String(await sapVerifyMcpUrl() || '').replace(/\/mcp\/?$/, '').replace(/\/$/, '') : '';
+    const _cfg = _base ? { ...sapConfig, proxyUrl: `${_base}/sap-proxy` } : sapConfig;
+    const ok = await verifyBySourceReadBack(o, _cfg, isEnhancementSource(o) ? enhancementBlocksOnly(o.generatedCode).code : o.generatedCode);
+    if (ok) updateObj(o.id, { status: 'done', sapSteps: { ...(o.sapSteps ?? {}), verified: true }, error: null });
+  }
   // SAP writes an object into the request that already locks it (e.g. created by hand): note it, not an error.
   function logLockedTransport(obj, result) {
     if (result?.transportSource === 'locked' && result?.requestedTransport && result.transport !== result.requestedTransport)
@@ -6660,7 +6678,18 @@ Header comments, the change marks of the modification rules and formatting are n
     else addLog(L(`${obj.name}: ⚠ the ABAP language version could not be changed to Standard ABAP (${lv.error || lv.reason}). Change it in Eclipse: Properties → General → ABAP Language Version.`, `${obj.name}: ⚠ no se pudo cambiar la versión de lenguaje a ABAP estándar (${lv.error || lv.reason}). Cámbiala en Eclipse: Properties → General → ABAP Language Version.`), 'warn');
   }
   // Write after the coverage gate (Settings → SAP MCP ADT Policy → Implementation → Writing without full coverage).
-  function writeReviewed(o) {
+  // Before writing: the checks that are missing for the current code (e.g. code changed by hand) run first,
+  // so the object never stays with "pending" checks after it is written.
+  async function writeReviewed(oIn) {
+    let o = liveObj(objectsRef.current.find(x => x.id === oIn.id) ?? oIn);
+    const pol0 = implPolicy(settings);
+    const _h = codeHash(o.generatedCode);
+    if (pol0.coverage_check !== 'off' && !(o.coverage && o.coverage.codeHash === _h)) {
+      const c = await runCoverageCheck(o); if (c) o = { ...o, coverage: c };
+    }
+    if (pol0.ref_check !== 'off' && !(o.refCheck && o.refCheck.codeHash === _h)) {
+      const r = await runRefCheck(o); if (r) o = { ...o, refCheck: r };
+    }
     const pol = implPolicy(settings);
     const gate = ['confirm', 'block', 'off'].includes(pol.coverage_gate) ? pol.coverage_gate : 'confirm';
     const cov = o.coverage && o.coverage.codeHash === codeHash(o.generatedCode) ? o.coverage : null;
@@ -7224,6 +7253,11 @@ Answer ONLY with JSON:
                     {st.k === 'verify' && canDevelop && mvp.on && !verifyingIds.has(o.id) && o.status !== 'skipped' && !running && (
                       <button type="button" onClick={() => verifyManualInSap(o)} className="text-[11px] text-blue-700 dark:text-blue-300 underline">
                         {o.sapVerify ? L('Verify again', 'Verificar de nuevo') : L('Verify in SAP', 'Verificar en SAP')}
+                      </button>
+                    )}
+                    {st.k === 'write' && canDevelop && o.status === 'unverified' && o.generatedCode && objAdt(o) && !running && (
+                      <button type="button" onClick={() => verifyWrittenObject(o)} className="text-[11px] text-green-700 dark:text-green-300 underline">
+                        {L('Verify by reading SAP', 'Verificar leyendo SAP')}
                       </button>
                     )}
                     {st.k === 'write' && canDevelop && autoImplEnabled && o.generatedCode && !o.incomplete && !isManual && !running
@@ -8369,7 +8403,13 @@ Output ONLY the ABAP source code, no explanations.`;
             if (!obj.transport) adoptTransport(result.transport, result.transportSource);
             const usedPackage   = result.package   || obj.package   || packageReq   || null;
             logLanguageVersion(obj, result); logLockedTransport(obj, result);
-            const _out = sapApplyOutcome(result, obj.type);
+            let _out = sapApplyOutcome(result, obj.type);
+            // Enhancement code and other objects with an explicit ADT path: the bridge's read-only check cannot find
+            // them by name. Activated + the source read back from SAP equals what was written = verified.
+            if (_out.status === 'unverified' && result.steps?.activated !== false && objAdt(obj)) {
+              const _rb = await verifyBySourceReadBack(obj, applyCfg, isEnhancementSource(obj) ? enhancementBlocksOnly(code).code : code);
+              if (_rb) _out = { ..._out, status: 'done', steps: { ..._out.steps, verified: true } };
+            }
             updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, ...(_out.status === 'done' ? { reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, draftBase: null } : {}), rebuildBase: null, appliedAt: new Date().toISOString(), appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
             recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
             if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${result?.activateError ? ` SAP: ${result.activateError}` : ''}`, 'warn');
@@ -8538,7 +8578,13 @@ Output ONLY the ABAP source code, no explanations.`;
       const usedTransport = result.transport || obj.transport || transportReq || null;
       if (!obj.transport && !transportReq && result.transport && (!result.transportSource || result.transportSource === 'created')) onTransportCreated?.(result.transport);
       const usedPackage   = result.package   || obj.package   || packageReq   || null;
-      const _out = sapApplyOutcome(result, obj.type);
+      let _out = sapApplyOutcome(result, obj.type);
+      // Enhancement code and other objects with an explicit ADT path: the bridge's read-only check cannot find
+      // them by name. Activated + the source read back from SAP equals what was written = verified.
+      if (_out.status === 'unverified' && result.steps?.activated !== false && objAdt(obj)) {
+        const _rb = await verifyBySourceReadBack(obj, applyCfg, isEnhancementSource(obj) ? enhancementBlocksOnly(code).code : code);
+        if (_rb) _out = { ..._out, status: 'done', steps: { ..._out.steps, verified: true } };
+      }
       logLanguageVersion(obj, result); logLockedTransport(obj, result);
       updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, ...(_out.status === 'done' ? { reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, draftBase: null } : {}), rebuildBase: null, appliedAt: new Date().toISOString(), error: null, appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
       recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
