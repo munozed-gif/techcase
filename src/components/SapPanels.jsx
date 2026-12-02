@@ -5503,9 +5503,22 @@ function modificationCheck(prevSrc, newSrc, pol, vals) {
   const newLines = String(newSrc).replace(/\r\n/g, '\n').split('\n');
   const inNew = new Set(newLines.map(norm).filter(Boolean));
   const trivial = t => t.length < 4 || /^(end\w*|else|endif|endloop|endmethod|endclass|endtry|endcase|endwhile|enddo|endselect|endform)\s*\.?$/.test(t);
+  // Lines between this case's own BEGIN … END marks in the previous version were added by this same case
+  // (e.g. an earlier attempt): they are not pre-existing code to protect and may be rewritten.
+  const _tagRe = new RegExp(String(vals.tag ?? '').replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'), 'i');
+  const ownLines = new Set();
+  if (vals.tag) {
+    let inOwn = false;
+    prevLines.forEach((l, i) => {
+      if (isComment(l) && /\bBEGIN\b/i.test(l) && _tagRe.test(l)) { inOwn = true; return; }
+      if (isComment(l) && /\bEND\b/i.test(l) && _tagRe.test(l)) { inOwn = false; return; }
+      if (inOwn) ownLines.add(i);
+    });
+  }
   const lost = [];
   if (pol.modification_old_code !== 'delete') {
-    for (const l of prevLines) {
+    for (const [_i, l] of prevLines.entries()) {
+      if (ownLines.has(_i)) continue;
       if (!l.trim() || isComment(l)) continue;
       const t = norm(l);
       if (trivial(t) || inNew.has(t)) continue;
