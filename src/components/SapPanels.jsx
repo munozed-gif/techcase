@@ -6965,7 +6965,7 @@ Answer ONLY with JSON:
           {deps.map(d => <li key={d.id}><span className="font-mono">{d.name}</span> · {(uiLang === 'es' ? { planned: 'planificado', manual: 'manual', done: 'listo', skipped: 'excluido', review: 'en revisión', error: 'error', inactive: 'inactivo', blocked: 'bloqueado' } : {})[d.status] ?? d.status}{d.sapVerify ? ` · ${L('SAP', 'SAP')}: ${d.sapVerify.result}` : ''}</li>)}
         </ul>) : null,
       verify: stepVerifyDetail(o) ?? (o.error ? <p className={`${box} text-red-600 dark:text-red-400`}>{o.error}</p> : null),
-      gen: (o.status === 'review' || o.incomplete) && o.generatedCode ? <div className="mt-2">{reviewPanel(o)}</div>
+      gen: (o.status === 'review' || o.incomplete || o.status === 'inactive') && o.generatedCode ? <div className="mt-2">{reviewPanel(o)}</div>
         : o.generatedCode ? <pre className="mt-2 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-black/40 text-green-700 dark:text-green-300 text-xs p-3 overflow-auto max-h-[32rem] leading-relaxed">{o.generatedCode}</pre> : bodiesGen(o),
       cov: null,   // rendered below (detail of the check)
       write: (stepWriteDetail(o) || (o.error && !isManual)) ? (
@@ -6975,7 +6975,7 @@ Answer ONLY with JSON:
         </div>) : null,
     };
     // A step under review (code generation) starts unfolded; clicking toggles it either way.
-    const isStepOpen = k => openSteps.has(`${o.id}:${k}`) !== (k === 'gen' && (o.status === 'review' || !!o.incomplete));
+    const isStepOpen = k => openSteps.has(`${o.id}:${k}`) !== (k === 'gen' && (o.status === 'review' || !!o.incomplete || o.status === 'inactive'));
     const icon = st => st === 'run' ? <Loader2 size={14} className="animate-spin text-blue-600 dark:text-blue-400" />
       : st === 'done' ? <CheckCircle2 size={14} className="text-green-500" />
       : st === 'warn' ? <AlertTriangle size={14} className="text-amber-600 dark:text-amber-400" />
@@ -7833,7 +7833,7 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
               const _seTx = obj.type === 'message_class' ? 'SE91' : 'SE11';
               const _note = `${_verifyOk ? '✓ Confirmed in SAP.' : _verifySkipped ? '' : `⚠ Not confirmed in SAP${_r.verify?.status ? ` (HTTP ${_r.verify.status})` : ''} — check ${_seTx}.`}${_r.activateError ? ' Activation warning: ' + _r.activateError : ''}`.trim() || null;
               const _out = sapApplyOutcome(_r, obj.type);
-              updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, appliedAt: new Date().toISOString(), appliedCreated: true, appliedTransport: _ut, appliedPackage: _up, appliedNote: _note, appliedActivateError: _r.activateError || null });
+              updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, ...(_out.status === 'done' ? { reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null } : {}), appliedAt: new Date().toISOString(), appliedCreated: true, appliedTransport: _ut, appliedPackage: _up, appliedNote: _note, appliedActivateError: _r.activateError || null });
               recordCaseTransport(caseId, _ut, obj.name, obj.type);
               addLog(`${obj.name}: ${_out.status === 'done' ? '✓' : '⚠'} ${_r.ddic?.set ? 'created with its definition' : 'ADT skeleton created'} (pkg: ${_up || '$TMP'}${_ut ? `, tr: ${_ut}` : ''}${_verifyOk ? ', confirmed ✓' : _verifySkipped ? '' : ' — not confirmed in SAP'}).${_r.ddic?.set || obj.type === 'message_class' ? '' : ' Set properties in SE11/SE91.'}`, _out.status === 'done' ? 'done' : 'warn');
               if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${_r?.activateError ? ` SAP: ${_r.activateError}` : ''}`, 'warn');
@@ -7973,6 +7973,25 @@ Output ONLY the ABAP source code, no explanations.`;
             addLog(`${obj.name}: ⚠ the spec marks it as an existing object to modify, but it was not found in SAP — it will be created new. Check the name.`, 'warn');
           }
         }
+        // A class that inherits from a standard class (e.g. a view exit subclass): read the parent's DEFINITION so
+        // the redefinitions keep its section (PUBLIC / PROTECTED) and its exact parameter names.
+        let parentBlock = '';
+        if (obj.type === 'class' && !ddicPrompt && sapConfig?.host) {
+          const _parentTxt = `${obj.description ?? ''}\n${obj.generatedCode ?? ''}\n${existingSource ?? ''}`;
+          const _inh = (_parentTxt.match(/INHERITING\s+FROM\s+([\/\w]+)/i) ?? [])[1];
+          const _own = new Set(objectsRef.current.map(x => String(x.name ?? '').toUpperCase()));
+          const _cand = _inh ?? [..._parentTxt.matchAll(/(\/[A-Z0-9_]+\/CL_[A-Z0-9_]+|\bCL_[A-Z0-9_]{4,})/gi)].map(m => m[1]).find(n => !_own.has(n.toUpperCase()));
+          if (_cand && !_own.has(_cand.toUpperCase())) {
+            const _viaP = freshMcpUrl ? `${freshMcpUrl}/sap-proxy` : null;
+            const _pr = await sapFetchSourceDetail(_viaP ? { ...sapConfig, proxyUrl: _viaP } : sapConfig, 'class', _cand);
+            if (_pr.source) {
+              const _def = _pr.source.split(/^\s*CLASS\s+\S+\s+IMPLEMENTATION\b/im)[0];
+              parentBlock = `\n\nDEFINITION OF THE PARENT CLASS ${_cand.toUpperCase()} (read from SAP). Rules for a subclass: redefine ONLY methods declared here that are not FINAL and not PRIVATE; declare each redefinition in the SAME section as in the parent (a PROTECTED method is redefined under PROTECTED SECTION, a PUBLIC one under PUBLIC SECTION) with "METHODS name REDEFINITION."; use EXACTLY the parent's parameter names and types in the implementation and in the super-> call; never guess a parameter name:\n${_def.slice(0, 40000)}`;
+              addLog(L(`${obj.name}: read the definition of the parent class ${_cand.toUpperCase()} from SAP.`, `${obj.name}: se leyó de SAP la definición de la clase padre ${_cand.toUpperCase()}.`), 'generating');
+              updateObj(obj.id, { interfaceContext: `${obj.interfaceContext ?? ''}${parentBlock}`.slice(0, 45000), parentClass: _cand.toUpperCase() });
+            } else addLog(L(`${obj.name}: ⚠ could not read the parent class ${_cand.toUpperCase()} (${_pr.error ?? 'not found'}) — its signatures are not known.`, `${obj.name}: ⚠ no se pudo leer la clase padre ${_cand.toUpperCase()} (${_pr.error ?? 'no encontrada'}) — no se conocen sus firmas.`), 'warn');
+          }
+        }
         const reviewNotes = String(obj.reviewNotesAll ?? obj.reviewNote ?? '').trim();
         const prevProposal = String(obj.reviewPrevProposal ?? '').trim();
         if (reviewNotes) addLog(`${obj.name}: applying your review notes${obj.reviewRounds > 1 ? ` (all ${obj.reviewRounds} rounds)` : ''}.`, 'generating');
@@ -7988,7 +8007,7 @@ Output ONLY the ABAP source code, no explanations.`;
         const _facts = existingSource != null ? verifiedFactsFor(obj, settings, caseId) : [];
         const _preserve = existingSource != null && !ddicPrompt && implPol.preserve_logic !== 'off' ? preserveLogicBlock(obj, _facts) : '';
         if (_preserve && _facts.length) addLog(L(`${obj.name}: ${_facts.length} verified fact(s) from the technical tests — their logic is kept.`, `${obj.name}: ${_facts.length} hecho(s) verificados en las pruebas técnicas — se conserva su lógica.`), 'generating');
-        const prompt = basePrompt + existingBlock + _consumers + _preserve + abapCloudRule + stagePromptExtras(settings, 'implement')
+        const prompt = basePrompt + existingBlock + parentBlock + _consumers + _preserve + abapCloudRule + stagePromptExtras(settings, 'implement')
           + (prevProposal ? `\n\nYOUR PREVIOUS PROPOSAL (start from it: keep everything the notes do not ask to change — every earlier fix must stay):\n${prevProposal}` : '')
           + (reviewNotes ? `\n\nREVIEWER NOTES — apply ALL of them (earlier rounds still apply; the LAST round prevails where they differ). They PREVAIL over your previous proposal and over the rule to preserve the verified logic: when a note asks to change a statement, change it even if the previous proposal or the current version in SAP does it differently, and update the comments that describe it:\n${reviewNotes}` : '')
           + (runFeedback ? `\n\nFEEDBACK FROM PREVIOUS RUNS — apply it to this object where relevant:\n${runFeedback}` : '')
@@ -8050,7 +8069,7 @@ Output ONLY the ABAP source code, no explanations.`;
         // Review before writing (Settings → SAP MCP ADT Policy → Implementation): stop here and show
         // the changes against the version in SAP; the consultant writes it with "Write to SAP".
         const _rbw = ['existing', 'all', 'off'].includes(implPol.review_before_write) ? implPol.review_before_write : 'existing';
-        if (autoImplEnabled && sapConfig?.host && (_rbw === 'all' || (_rbw === 'existing' && existingSource != null))) {
+        if (autoImplEnabled && sapConfig?.host && (_rbw === 'all' || (_rbw === 'existing' && (existingSource != null || !!parentBlock)))) {
           updateObj(obj.id, { status: 'review', reviewSource: existingSource, reviewNote: null, reviewAt: new Date().toISOString(), error: null });
           if (implPol.coverage_check === 'auto' || implPol.coverage_check == null) {
             await runCoverageCheck({ ...liveObj(obj), generatedCode: code });
@@ -8111,7 +8130,7 @@ Output ONLY the ABAP source code, no explanations.`;
             if (!obj.transport) adoptTransport(result.transport, result.transportSource);
             const usedPackage   = result.package   || obj.package   || packageReq   || null;
             const _out = sapApplyOutcome(result, obj.type);
-            updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, rebuildBase: null, appliedAt: new Date().toISOString(), appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
+            updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, ...(_out.status === 'done' ? { reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null } : {}), rebuildBase: null, appliedAt: new Date().toISOString(), appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
             recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
             if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${result?.activateError ? ` SAP: ${result.activateError}` : ''}`, 'warn');
             if (result.createOnly) {
@@ -8276,7 +8295,7 @@ Output ONLY the ABAP source code, no explanations.`;
       if (!obj.transport && !transportReq && result.transport && (!result.transportSource || result.transportSource === 'created')) onTransportCreated?.(result.transport);
       const usedPackage   = result.package   || obj.package   || packageReq   || null;
       const _out = sapApplyOutcome(result, obj.type);
-      updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, rebuildBase: null, appliedAt: new Date().toISOString(), error: null, appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
+      updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, ...(_out.status === 'done' ? { reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null } : {}), rebuildBase: null, appliedAt: new Date().toISOString(), error: null, appliedTransport: usedTransport, appliedPackage: usedPackage, appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: result.activateError || null });
       recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
       if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${result?.activateError ? ` SAP: ${result.activateError}` : ''}`, 'warn');
       if (result.createOnly) {
