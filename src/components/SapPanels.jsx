@@ -11220,7 +11220,11 @@ FALLBACK:
   // above writes each object's SAP outcome there); activities are the fallback.
   const useBp        = bpSorted.length > 0;
   const bpIsAi       = o => (o.aiCapable ?? BP_TYPES[o.type]?.ai ?? true);
-  const bpDone       = bpSorted.filter(o => o.status === 'done');
+  // Objects excluded from the implementation (skipped / cleanup of the case) do not count as "remaining".
+  const bpActive     = bpSorted.filter(o => o.status !== 'skipped' && !o.obsolete);
+  const bpDone       = bpActive.filter(o => o.status === 'done');
+  const bpPendAuto   = bpActive.filter(o => o.status !== 'done' && (o.aiCapable ?? BP_TYPES[o.type]?.ai ?? true));
+  const bpPendManual = bpActive.filter(o => !(o.aiCapable ?? BP_TYPES[o.type]?.ai ?? true) && o.sapVerify?.result !== 'ok');
   const bpWritten    = bpSorted.filter(o => ['done', 'inactive', 'unverified'].includes(o.status));
   const bpErrors     = bpSorted.filter(o => o.status === 'error');
   const bpLastAt     = bpSorted.map(o => o.appliedAt).filter(Boolean).sort().pop() ?? null;
@@ -11822,19 +11826,21 @@ FALLBACK:
           <div>
             <div className="flex justify-between text-xs text-gray-500 dark:text-white/40 mb-1.5">
               <span>{t('sap.impl_progress_title')}</span>
-              <span>{bpDone.length} of {bpSorted.length} objects done in SAP</span>
+              <span>{L(`${bpDone.length} of ${bpActive.length} objects done in SAP`, `${bpDone.length} de ${bpActive.length} objetos listos en SAP`)}{bpSorted.length > bpActive.length ? L(` · ${bpSorted.length - bpActive.length} excluded / cleanup`, ` · ${bpSorted.length - bpActive.length} excluidos / de limpieza`) : ''}</span>
             </div>
             <div className="w-full bg-gray-100 dark:bg-white/10 rounded-full h-2 overflow-hidden flex">
-              <div className="bg-green-500 h-2 transition-all" style={{ width: `${Math.round(bpDone.length / bpSorted.length * 100)}%` }} />
-              <div className="bg-orange-400 h-2 transition-all" style={{ width: `${Math.round((bpWritten.length - bpDone.length) / bpSorted.length * 100)}%` }} />
-              <div className="bg-red-500 h-2 transition-all" style={{ width: `${Math.round(bpErrors.length / bpSorted.length * 100)}%` }} />
+              <div className="bg-green-500 h-2 transition-all" style={{ width: `${Math.round(bpDone.length / Math.max(1, bpActive.length) * 100)}%` }} />
+              <div className="bg-orange-400 h-2 transition-all" style={{ width: `${Math.round((bpWritten.length - bpDone.length) / Math.max(1, bpActive.length) * 100)}%` }} />
+              <div className="bg-red-500 h-2 transition-all" style={{ width: `${Math.round(bpErrors.length / Math.max(1, bpActive.length) * 100)}%` }} />
             </div>
           </div>
           {autoImplEnabled && (
             <div className="flex gap-2 flex-wrap items-center">
               <button onClick={() => setBpRunSignal({ ids: null, nonce: Date.now() })}
                 className="px-3 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-lg transition-colors">
-                {bpDone.length > 0 && bpDone.length < bpSorted.length ? 'Apply remaining to SAP' : t('sap.impl_apply_all')}
+                {bpPendAuto.length ? (bpDone.length > 0 ? L(`Apply remaining to SAP (${bpPendAuto.length})`, `Aplicar pendientes en SAP (${bpPendAuto.length})`) : t('sap.impl_apply_all'))
+                  : bpPendManual.length ? L(`Verify manual objects in SAP (${bpPendManual.length})`, `Verificar en SAP los manuales pendientes (${bpPendManual.length})`)
+                  : L('Check all again in SAP', 'Revisar todo de nuevo en SAP')}
               </button>
               {bpErrors.length > 0 && (
                 <button onClick={() => setBpRunSignal({ ids: bpErrors.map(o => o.id), nonce: Date.now() })}
@@ -11924,12 +11930,12 @@ FALLBACK:
           sub={bpLastAt ? `Last applied ${new Date(bpLastAt).toLocaleString()}` : 'No objects applied yet'}>
           <div className="grid grid-cols-3 gap-3">
             {[
-              { label: 'Total',        value: bpSorted.length, color: 'text-blue-600 dark:text-blue-400' },
+              { label: 'Total',        value: bpActive.length, color: 'text-blue-600 dark:text-blue-400' },
               { label: 'Auto Applied', value: bpDone.filter(bpIsAi).length, color: 'text-green-600 dark:text-green-400' },
               { label: 'Manual',       value: bpSorted.filter(o => !bpIsAi(o)).length, color: 'text-amber-600 dark:text-amber-400' },
-              { label: '% Complete',   value: `${Math.round(bpDone.length / bpSorted.length * 100)}%`, color: 'text-blue-600 dark:text-blue-400' },
+              { label: '% Complete',   value: `${Math.round(bpDone.length / Math.max(1, bpActive.length) * 100)}%`, color: 'text-blue-600 dark:text-blue-400' },
               { label: 'Done in SAP',  value: bpDone.length, color: 'text-green-600 dark:text-green-400' },
-              { label: 'Remaining',    value: bpSorted.length - bpDone.length, color: bpSorted.length - bpDone.length > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500 dark:text-white/30' },
+              { label: 'Remaining',    value: bpActive.length - bpDone.length, color: bpActive.length - bpDone.length > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500 dark:text-white/30' },
             ].map(s => (
               <div key={s.label} className="rounded-xl border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/5 p-3 text-center">
                 <p className={`text-2xl font-bold ${s.color}`}>{s.value}</p>
