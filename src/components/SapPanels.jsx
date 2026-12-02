@@ -1126,6 +1126,7 @@ function sapIsCreateOnly(objectType) {
 async function sapFetchSourceDetail(config, objectType, objectName) {
   const enc = encodeURIComponent(String(objectName ?? '').toLowerCase());
   const path = objectType === 'interface_def' ? `/sap/bc/adt/oo/interfaces/${enc}/source/main`
+    : objectType === 'class_def' ? `/sap/bc/adt/oo/classes/${enc}/source/main`   // any class, namespaced too (/SCMTMS/CL_…)
     : objectType === 'structure_def' ? `/sap/bc/adt/ddic/structures/${enc}/source/main`
     : objectType === 'ddls_def' ? `/sap/bc/adt/ddic/ddl/sources/${enc}/source/main`
     : sapObjectPath(objectType, objectName);
@@ -7983,7 +7984,7 @@ Output ONLY the ABAP source code, no explanations.`;
           const _cand = _inh ?? [..._parentTxt.matchAll(/(\/[A-Z0-9_]+\/CL_[A-Z0-9_]+|\bCL_[A-Z0-9_]{4,})/gi)].map(m => m[1]).find(n => !_own.has(n.toUpperCase()));
           if (_cand && !_own.has(_cand.toUpperCase())) {
             const _viaP = freshMcpUrl ? `${freshMcpUrl}/sap-proxy` : null;
-            const _pr = await sapFetchSourceDetail(_viaP ? { ...sapConfig, proxyUrl: _viaP } : sapConfig, 'class', _cand);
+            const _pr = await sapFetchSourceDetail(_viaP ? { ...sapConfig, proxyUrl: _viaP } : sapConfig, 'class_def', _cand);
             if (_pr.source) {
               const _def = _pr.source.split(/^\s*CLASS\s+\S+\s+IMPLEMENTATION\b/im)[0];
               parentBlock = `\n\nDEFINITION OF THE PARENT CLASS ${_cand.toUpperCase()} (read from SAP). Rules for a subclass: redefine ONLY methods declared here that are not FINAL and not PRIVATE; declare each redefinition in the SAME section as in the parent (a PROTECTED method is redefined under PROTECTED SECTION, a PUBLIC one under PUBLIC SECTION) with "METHODS name REDEFINITION."; use EXACTLY the parent's parameter names and types in the implementation and in the super-> call; never guess a parameter name:\n${_def.slice(0, 40000)}`;
