@@ -9539,6 +9539,18 @@ function TechTestsPanel({ caseData, auth, environments, enrichEnv, defaultEnvId,
   const [envId, setEnvId] = useState(stored.envId ?? defaultEnvId ?? environments[0]?.id ?? '');
   const [notes, setNotes] = useState(stored.notes ?? '');
   const [runs, setRuns] = useState(stored.runs ?? []);
+  // Runtime confirmations recorded by the consultant (the process was run and the result seen on screen):
+  // facts the read-only tests cannot produce. They count as runtime evidence of every later run.
+  const [rtConfs, setRtConfs] = useState(stored.runtimeConfirmations ?? []);
+  const [rtDraft, setRtDraft] = useState('');
+  async function addRuntimeConfirmation() {
+    const note = rtDraft.trim();
+    if (!note) return;
+    const c = { id: `rt_${Date.now()}`, at: new Date().toISOString(), by: auth?.profile?.full_name ?? null, env: env?.name ?? null, client: env?.client ?? null, note: note.slice(0, 1500) };
+    const next = [c, ...rtConfs].slice(0, 20);
+    setRtConfs(next); setRtDraft('');
+    await save(runs, { runtimeConfirmations: next });
+  }
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const [open, setOpen] = useState(() => new Set(stored.runs?.[0]?.id ? [stored.runs[0].id] : []));
@@ -9613,7 +9625,7 @@ Package: ${packageReq || '(not set)'} · Transport request: ${transportReq || '(
 ${caseData.description ? `Case description: ${String(caseData.description).slice(0, 1500)}\n` : ''}
 OBJECTS OF THE SOLUTION (name | type | status in the platform | description):
 ${objects.map(o => `${o.name} | ${o.type} | ${o.status ?? 'planned'} | ${String(o.description ?? '').replace(/\s+/g, ' ').slice(0, 400)}`).join('\n')}
-${notes.trim() ? `\nTEST DATA AND INSTRUCTIONS FROM THE CONSULTANT (priority: keep at least half of the tool calls for these checks; read each record's inputs with as few SELECTs as possible, one table per call, and reproduce the logic):\n${notes.trim()}\n` : ''}${pol.tech_test_instructions ? `\nPLATFORM INSTRUCTIONS:\n${pol.tech_test_instructions}\n` : ''}${hintsText}
+${rtConfs.length ? `\nRUNTIME CONFIRMATIONS RECORDED BY THE CONSULTANT (FACTS: the process was run in the system and the result was seen on screen — they prove that the standard executes the solution; do not mark the call as unverified, and do not re-check what they prove):\n${rtConfs.map(c => `- ${String(c.at).slice(0, 16).replace('T', ' ')}${c.by ? ` ${c.by}` : ''}${c.client ? ` (client ${c.client})` : ''}: ${c.note}`).join('\n')}\n` : ''}${notes.trim() ? `\nTEST DATA AND INSTRUCTIONS FROM THE CONSULTANT (priority: keep at least half of the tool calls for these checks; read each record's inputs with as few SELECTs as possible, one table per call, and reproduce the logic):\n${notes.trim()}\n` : ''}${pol.tech_test_instructions ? `\nPLATFORM INSTRUCTIONS:\n${pol.tech_test_instructions}\n` : ''}${hintsText}
 Plan the checks as numbered steps and run them, for example:
 1. Each repository object exists, is active (no inactive version) and has no syntax errors.
 2. Enhancements / BAdI implementations: active, implement the expected BAdI, call the expected class; no other active implementation of the same BAdI of this case that could interfere (e.g. test implementations).
@@ -9681,7 +9693,12 @@ Answer ONLY with this JSON (texts in Spanish):
       let verdict = ['ready', 'ready_with_warnings', 'not_ready'].includes(out.verdict) ? out.verdict
         : steps.some(x => x.result === 'fail') ? 'not_ready' : steps.some(x => x.result !== 'pass') ? 'ready_with_warnings' : 'ready';
       // Read-only tests cannot run the process: "ready" needs evidence that the enhancement is executed.
-      const runtime = { called: ['yes', 'no', 'unknown'].includes(out.runtime?.called) ? out.runtime.called : 'unknown', evidence: String(out.runtime?.evidence ?? '').slice(0, 800) };
+      let runtime = { called: ['yes', 'no', 'unknown'].includes(out.runtime?.called) ? out.runtime.called : 'unknown', evidence: String(out.runtime?.evidence ?? '').slice(0, 800) };
+      // A runtime confirmation recorded by the consultant is the evidence read-only tests cannot give.
+      if (rtConfs.length) {
+        const c = rtConfs[0];
+        runtime = { called: 'yes', confirmed: true, evidence: L(`Confirmed at runtime (${String(c.at).slice(0, 16).replace('T', ' ')}${c.by ? `, ${c.by}` : ''}${c.client ? `, client ${c.client}` : ''}): ${c.note}`, `Confirmado en ejecución (${String(c.at).slice(0, 16).replace('T', ' ')}${c.by ? `, ${c.by}` : ''}${c.client ? `, mandante ${c.client}` : ''}): ${c.note}`).slice(0, 800) };
+      }
       if (runtime.called === 'no') verdict = 'not_ready';
       else if (runtime.called === 'unknown' && verdict === 'ready') verdict = 'ready_with_warnings';
       if (steps.some(x => x.result === 'fail')) verdict = 'not_ready';
@@ -9731,6 +9748,20 @@ Answer ONLY with this JSON (texts in Spanish):
         <button type="button" onClick={run} disabled={busy || !canRun || !env}
           className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-semibold rounded-lg">
           {busy ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}{busy ? L('Running the tests…', 'Ejecutando las pruebas…') : L('Run technical tests', 'Ejecutar pruebas técnicas')}</button>
+          <details className="mt-2 text-xs w-full">
+            <summary className="cursor-pointer text-violet-700 dark:text-violet-300">{L('Runtime confirmations', 'Confirmaciones en ejecución')} ({rtConfs.length})</summary>
+            <div className="mt-1.5 space-y-1.5">
+              <p className="text-gray-500 dark:text-white/50">{L('Record what was run in the system and seen on screen (e.g. the cockpit showed the expected value): the tests take it as runtime evidence.', 'Registra lo que se ejecutó en el sistema y se vio en pantalla (p. ej. el Cockpit mostró el valor esperado): las pruebas lo toman como evidencia en ejecución.')}</p>
+              {rtConfs.map(c => <p key={c.id} className="text-gray-700 dark:text-white/70">· {String(c.at).slice(0, 16).replace('T', ' ')}{c.by ? ` · ${c.by}` : ''}{c.client ? ` · ${L('client', 'mandante')} ${c.client}` : ''}: {c.note}</p>)}
+              {canRun && (
+                <div className="flex gap-2">
+                  <input value={rtDraft} onChange={e => setRtDraft(e.target.value)} placeholder={L('What was run and what it showed', 'Qué se ejecutó y qué mostró')}
+                    className="flex-1 text-xs rounded-lg border border-gray-200 dark:border-white/15 bg-white dark:bg-gray-800 px-2 py-1" />
+                  <button type="button" onClick={addRuntimeConfirmation} disabled={!rtDraft.trim()} className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-violet-600 text-white disabled:opacity-50">{L('Record', 'Registrar')}</button>
+                </div>
+              )}
+            </div>
+          </details>
         <span className="text-[11px] text-gray-500 dark:text-white/40">{L('Read-only in SAP: nothing is changed. The AI plans and runs the checks.', 'Solo lectura en SAP: no se cambia nada. La IA planifica y ejecuta los chequeos.')}</span>
       </div>
       {!canRun && <p className="text-xs text-amber-600">{L('Your role cannot run the SAP implementation.', 'Tu rol no puede ejecutar la implementación SAP.')}</p>}
