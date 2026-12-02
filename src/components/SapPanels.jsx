@@ -265,6 +265,7 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   ref_check:                  'auto',     // 'auto' | 'manual' | 'off' — read-only check in SAP that every table / CDS / class / interface / field used exists and is released
   ref_check_gate:             'block',    // 'block' | 'warn' | 'off' — Write to SAP with a reference that does not exist (or without a current check)
   ref_check_max_tokens:       3000,
+  prefer_released_cds:        'block',    // 'block' | 'warn' | 'off' — read data through RELEASED CDS views, never standard DB tables when a CDS view exists (also inside Clean Core exceptions)
   exception_language_version: 'auto',     // 'auto' | 'off' — a class that inherits from a standard class (Clean Core exception) is set to Standard ABAP when written
   parent_investigation:       'auto',     // 'auto' | 'off' — subclass of a standard class with generic parameters (ANY TABLE): read in SAP the real row type and its components before generating
   parent_investigation_max_tokens: 4000,
@@ -6675,6 +6676,17 @@ Header comments, the change marks of the modification rules and formatting are n
         if (!window.confirm(L(`${why}. Write to SAP anyway?`, `${why}. ¿Escribir en SAP de todas formas?`))) return;
       }
     }
+    // Standard tables read where a released CDS view exists (platform directive, also in Clean Core exceptions).
+    const cg = ['block', 'warn', 'off'].includes(pol.prefer_released_cds) ? pol.prefer_released_cds : 'block';
+    if (cg !== 'off') {
+      const rc0 = o.refCheck && o.refCheck.codeHash === codeHash(o.generatedCode) ? o.refCheck : null;
+      const tbl = rc0 ? rc0.items.filter(x => x.cdsAlternative) : [];
+      if (tbl.length) {
+        const why = L(`standard table read where a released CDS view exists: ${tbl.map(x => `${x.name} → ${x.cdsAlternative}`).join('; ')}`, `lectura de tabla estándar donde existe una vista CDS liberada: ${tbl.map(x => `${x.name} → ${x.cdsAlternative}`).join('; ')}`);
+        if (cg === 'block') { alert(L(`Not written: ${why}. Regenerate with notes to use the CDS view.`, `No se escribe: ${why}. Regenera con notas para usar la vista CDS.`)); return; }
+        if (!window.confirm(L(`${why}. Write to SAP anyway?`, `${why}. ¿Escribir en SAP de todas formas?`))) return;
+      }
+    }
     // References that do not exist in SAP (Verify in SAP before writing).
     const rg = ['block', 'warn', 'off'].includes(pol.ref_check_gate) ? pol.ref_check_gate : 'block';
     if (pol.ref_check !== 'off' && rg !== 'off') {
@@ -6786,13 +6798,14 @@ For each reference:
 - released: for SAP objects (not Z*/Y*/customer namespace), "yes" | "no" | "unknown" from ARS_W_API_STATE or the C1 contract of the CDS view; "n/a" for customer objects.
 - evidence: the query or tool result that showed it (short).
 Also check the SELECT statements: every field read from a view exists in THAT view, and "WITH PRIVILEGED ACCESS" is only on CDS views.
+For every SELECT on a STANDARD SAP database table (not a CDS view, not a customer Z/Y table), look for a RELEASED CDS view (ARS_W_API_STATE, C1) that provides the same fields and set "cds_alternative" on that item to its name and the matching fields (e.g. "I_TransportationOrderStop_2: TransportationOrderUUID, TranspOrdStopSequencePosition, TranspOrdStopLocation"); "none" when no released view has them.
 Never invent a result: when a lookup failed, say "unknown".
 
 ABAP CODE:
 ${String(o.generatedCode).slice(0, 30000)}
 
 Answer ONLY with JSON:
-{"summary":"one or two sentences","items":[{"name":"","kind":"table|cds|class|interface|type|field","exists":"yes"|"no"|"planned"|"unknown","released":"yes"|"no"|"unknown"|"n/a","evidence":""}]}`;
+{"summary":"one or two sentences","items":[{"name":"","kind":"table|cds|class|interface|type|field","exists":"yes"|"no"|"planned"|"unknown","released":"yes"|"no"|"unknown"|"n/a","evidence":"","cds_alternative":"only for standard tables read with SELECT"}]}`;
       const resp = await callClaude({
         feature: 'sap_implementation', model: pol.implementation_model || genModel,
         system: 'You are an SAP ABAP reviewer who checks, in a live system with read-only tools, that the objects and fields a piece of code uses exist. Answer only with JSON.',
@@ -6808,7 +6821,8 @@ Answer ONLY with JSON:
       const items = (Array.isArray(out.items) ? out.items : []).slice(0, 60).map(x => ({
         name: String(x.name ?? '').slice(0, 120), kind: String(x.kind ?? '').slice(0, 20),
         exists: EX.includes(x.exists) ? x.exists : 'unknown',
-        released: RL.includes(x.released) ? x.released : 'unknown', evidence: String(x.evidence ?? '').slice(0, 300) })).filter(x => x.name)
+        released: RL.includes(x.released) ? x.released : 'unknown', evidence: String(x.evidence ?? '').slice(0, 300),
+        cdsAlternative: x.cds_alternative && !/^none$/i.test(String(x.cds_alternative).trim()) ? String(x.cds_alternative).slice(0, 200) : null })).filter(x => x.name)
         .map(x => (x.exists === 'no' && own.has(x.name.toUpperCase()) ? { ...x, exists: 'planned' } : x));
       const bad = items.filter(x => x.exists === 'no');
       const notRel = items.filter(x => x.released === 'no');
@@ -7231,7 +7245,8 @@ Answer ONLY with JSON:
                             </span>
                             <span className="flex-1 text-gray-700 dark:text-white/70"><span className="font-mono">{x.name}</span> <span className="text-gray-400">({x.kind})</span>
                               {x.released === 'no' ? <span className="text-amber-600"> · {L('not released', 'no liberado')}</span> : x.released === 'yes' ? <span className="text-green-700 dark:text-green-400"> · {L('released', 'liberado')}</span> : null}
-                              {x.evidence ? <span className="text-gray-500 dark:text-white/45"> — {x.evidence}</span> : null}</span>
+                              {x.evidence ? <span className="text-gray-500 dark:text-white/45"> — {x.evidence}</span> : null}
+                              {x.cdsAlternative ? <span className="block text-amber-600">{L('Standard table read: use the released CDS view', 'Lectura de tabla estándar: usar la vista CDS liberada')} {x.cdsAlternative}</span> : null}</span>
                           </li>
                         ))}
                       </ul>
@@ -8203,6 +8218,9 @@ Output ONLY the ABAP source code, no explanations.`;
         // ABAP Cloud / Clean Core: only released objects may be used — a typing on an SAP data element that is
         // not released fails activation ("The use of Data Element … is not permitted").
         const _stdAbap = objLanguageVersion({ ...obj, parentClass: obj.parentClass || (parentBlock ? (parentBlock.match(/PARENT CLASS ([\/\w]+)/) ?? [])[1] : '') }, implPol) === 'standard';
+        const cdsRule = implPol.prefer_released_cds !== 'off' && !ddicPrompt
+          ? `\n\nDATA ACCESS (platform directive): read SAP data through RELEASED CDS views (I_* views with release contract C1) whenever one exists — never a SELECT on a standard SAP database table (/SCMTMS/D_*, VBAK, ADRC…) or a BOPF / internal API when a released CDS view gives the same data. This applies ALSO inside an approved Clean Core exception: the exception covers only what needs it (e.g. the enhanced standard method or a non-released parent class); everything else stays as Clean Core as possible. Use WITH PRIVILEGED ACCESS on the CDS view only when the user's authorizations must not filter display data. Use a table only when no CDS view provides the field, and say so in a comment.`
+          : '';
         const abapCloudRule = _stdAbap
           ? `\n\nABAP LANGUAGE VERSION: this object is a Clean Core exception and is created as STANDARD ABAP (it inherits from a standard class that is not released), so it may use that class and the non-released types of its signatures. Keep everything else on released objects where one exists.`
           : /abap cloud|clean core|released|liberad/i.test(`${obj.description ?? ''}\n${existingBlock}`)
@@ -8215,7 +8233,7 @@ Output ONLY the ABAP source code, no explanations.`;
         const _facts = existingSource != null ? verifiedFactsFor(obj, settings, caseId) : [];
         const _preserve = existingSource != null && !ddicPrompt && implPol.preserve_logic !== 'off' ? preserveLogicBlock(obj, _facts) : '';
         if (_preserve && _facts.length) addLog(L(`${obj.name}: ${_facts.length} verified fact(s) from the technical tests — their logic is kept.`, `${obj.name}: ${_facts.length} hecho(s) verificados en las pruebas técnicas — se conserva su lógica.`), 'generating');
-        const prompt = basePrompt + existingBlock + parentBlock + _consumers + _preserve + abapCloudRule + stagePromptExtras(settings, 'implement')
+        const prompt = basePrompt + existingBlock + parentBlock + _consumers + _preserve + abapCloudRule + cdsRule + stagePromptExtras(settings, 'implement')
           + (prevProposal ? `\n\nYOUR PREVIOUS PROPOSAL (start from it: keep everything the notes do not ask to change — every earlier fix must stay):\n${prevProposal}` : '')
           + (reviewNotes ? `\n\nREVIEWER NOTES — apply ALL of them (earlier rounds still apply; the LAST round prevails where they differ). They PREVAIL over your previous proposal and over the rule to preserve the verified logic: when a note asks to change a statement, change it even if the previous proposal or the current version in SAP does it differently, and update the comments that describe it:\n${reviewNotes}` : '')
           + (runFeedback ? `\n\nFEEDBACK FROM PREVIOUS RUNS — apply it to this object where relevant:\n${runFeedback}` : '')
@@ -12238,6 +12256,8 @@ function SapMcpPolicyPanel({ auth }) {
       { key: 'ref_check', kind: 'select', label: 'Verify references in SAP before writing', desc: 'Read-only check, with the SAP MCP tools, that every table, CDS view, class, interface, type and field the generated code uses exists in the system (and whether SAP objects are released). Automatic = right after generating; Manual = with the button of the review card.',
         opts: [['auto', 'Automatic after generating'], ['manual', 'Manual (button)'], ['off', 'Off']] },
       { key: 'ref_check_gate', kind: 'select', label: 'Writing with references not found', desc: 'What "Write to SAP" does when a reference of the code was not found in SAP. Block = not allowed (regenerate with notes); Warn = asks before writing; Off = writes directly. Without a current check it always asks.',
+        opts: [['block', 'Block'], ['warn', 'Warn'], ['off', 'Off']] },
+      { key: 'prefer_released_cds', kind: 'select', label: 'Released CDS views before tables', desc: 'Data is read through RELEASED CDS views (I_*, C1 contract) whenever one exists, never with a SELECT on a standard SAP table — also inside an approved Clean Core exception: the exception covers only the point that needs it (e.g. the enhanced standard method), the rest stays as Clean Core as possible. The generation gets this rule and the reference check reports every standard table read with its CDS alternative. Block = "Write to SAP" is not allowed while one is found; Warn = asks; Off = no rule.',
         opts: [['block', 'Block'], ['warn', 'Warn'], ['off', 'Off']] },
       { key: 'exception_language_version', kind: 'select', label: 'Standard ABAP for Clean Core exceptions', desc: 'A class that inherits from a standard class that is not released (e.g. a view exit subclass) cannot be "ABAP for Cloud Development": SAP does not activate it. Automatic = when writing it, the bridge switches the class to Standard ABAP (the same property as Eclipse → Properties → ABAP Language Version) before activating, and the generation does not apply the released-only rule to it. Needs the current ADT bridge on the VM.',
         opts: [['auto', 'Automatic'], ['off', 'Off']] },
