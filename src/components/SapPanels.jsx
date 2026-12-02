@@ -5627,7 +5627,11 @@ const BP_STATUS_STYLE = {
   blocked:    'border-gray-200 bg-gray-50 text-gray-400',
   manual:     'border-orange-300 bg-orange-50 text-orange-700',
   skipped:    'border-yellow-300 bg-yellow-50 text-yellow-700',
+  removed:    'border-green-400 bg-green-50 text-green-700',   // cleanup object verified as removed from SAP
+  to_remove:  'border-red-300 bg-red-50 text-red-700',         // cleanup object still to remove from SAP
 };
+// Status shown for an object: a cleanup object (obsolete) is "removed" once SAP confirms it is gone, else "to remove".
+const bpShownStatus = o => (o?.obsolete ? (o.cleanupVerify?.result === 'deleted' ? 'removed' : 'to_remove') : o?.status);
 
 function topoSort(objects) {
   const map = Object.fromEntries(objects.map(o => [o.id, o]));
@@ -8766,7 +8770,7 @@ Output ONLY the ABAP source code, no explanations.`;
   const statusDotColor = {
     planned: 'bg-gray-300', generating: 'bg-blue-400 animate-pulse', generated: 'bg-teal-400',
     applying: 'bg-amber-400 animate-pulse', done: 'bg-green-500', error: 'bg-red-500',
-    blocked: 'bg-gray-200', manual: 'bg-orange-300', skipped: 'bg-yellow-300',
+    blocked: 'bg-gray-200', manual: 'bg-orange-300', skipped: 'bg-yellow-300', removed: 'bg-green-500', to_remove: 'bg-red-400',
   };
 
   return (
@@ -8984,7 +8988,7 @@ Output ONLY the ABAP source code, no explanations.`;
                               onMouseEnter={() => setHoveredId(obj.id)}
                               onMouseLeave={() => setHoveredId(null)}
                               style={{ transition: 'opacity .15s, box-shadow .15s, transform .1s' }}
-                              className={`w-52 rounded-xl border-2 p-2.5 cursor-pointer select-none ${BP_STATUS_STYLE[obj.status] ?? BP_STATUS_STYLE.planned} ${isSelected ? 'ring-2 ring-blue-400 ring-offset-1' : ''} ${checkedIds.has(obj.id) ? 'outline outline-2 outline-blue-500 outline-offset-1' : ''} ${
+                              className={`w-52 rounded-xl border-2 p-2.5 cursor-pointer select-none ${BP_STATUS_STYLE[bpShownStatus(obj)] ?? BP_STATUS_STYLE.planned} ${isSelected ? 'ring-2 ring-blue-400 ring-offset-1' : ''} ${checkedIds.has(obj.id) ? 'outline outline-2 outline-blue-500 outline-offset-1' : ''} ${
                                 hoveredChain
                                   ? obj.id === hoveredId
                                     ? 'shadow-lg scale-[1.02] ring-2 ring-blue-400 ring-offset-1'
@@ -9000,7 +9004,7 @@ Output ONLY the ABAP source code, no explanations.`;
                                     onChange={() => {}}
                                     className="mt-1 flex-shrink-0 cursor-pointer accent-blue-600" />
                                 )}
-                                <span className={`w-2 h-2 rounded-full mt-1.5 flex-shrink-0 ${statusDotColor[obj.status] ?? 'bg-gray-300'}`} />
+                                <span className={`w-2 h-2 rounded-full mt-1.5 flex-shrink-0 ${statusDotColor[bpShownStatus(obj)] ?? 'bg-gray-300'}`} />
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center gap-1 flex-wrap">
                                     <span className="text-xs font-mono font-bold truncate">{obj.name}</span>
@@ -9011,7 +9015,7 @@ Output ONLY the ABAP source code, no explanations.`;
                                       {typeMeta.short}
                                     </span>
                                     {obj.aiCapable ? <Sparkles size={9} /> : <Settings size={9} />}
-                                    <span className={`text-[9px] capitalize font-medium`}>{obj.status}</span>
+                                    <span className={`text-[9px] capitalize font-medium`}>{obj.obsolete ? (bpShownStatus(obj) === 'removed' ? L('Removed', 'Eliminado') : L('To remove', 'Por eliminar')) : obj.status}</span>
                                   </div>
                                   {/* Approval status badge */}
                                   {obj.approval_status && obj.approval_status !== 'draft' && (
@@ -9065,7 +9069,7 @@ Output ONLY the ABAP source code, no explanations.`;
                     {objs.map(obj => (
                       <div key={obj.id}
                         onClick={() => setSelectedId(selectedId === obj.id ? null : obj.id)}
-                        className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border-2 text-xs font-mono cursor-pointer transition-all ${BP_STATUS_STYLE[obj.status] ?? BP_STATUS_STYLE.planned} ${selectedId === obj.id ? 'ring-2 ring-blue-400' : ''} ${checkedIds.has(obj.id) ? 'outline outline-2 outline-blue-500 outline-offset-1' : ''}`}>
+                        className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border-2 text-xs font-mono cursor-pointer transition-all ${BP_STATUS_STYLE[bpShownStatus(obj)] ?? BP_STATUS_STYLE.planned} ${selectedId === obj.id ? 'ring-2 ring-blue-400' : ''} ${checkedIds.has(obj.id) ? 'outline outline-2 outline-blue-500 outline-offset-1' : ''}`}>
                         <input type="checkbox" checked={checkedIds.has(obj.id)}
                           onClick={e => toggleCheck(obj.id, e)} onChange={() => {}}
                           className="cursor-pointer accent-blue-600 flex-shrink-0" />
@@ -9115,7 +9119,7 @@ Output ONLY the ABAP source code, no explanations.`;
                       title={L('Never write this object to SAP (a standard object that is only read, or an alternative not approved)', 'No escribir nunca este objeto en SAP (un objeto estándar que solo se lee, o una alternativa no aprobada)')}
                       className="px-2.5 py-1 text-xs font-medium bg-yellow-50 text-yellow-700 border border-yellow-200 rounded-lg hover:bg-yellow-100 transition-colors">{L('Exclude', 'Excluir')}</button>
                   )}
-                  {canDevelop && selectedObj.status === 'skipped' && (
+                  {canDevelop && selectedObj.status === 'skipped' && !selectedObj.obsolete && (
                     <button onClick={() => updateObj(selectedObj.id, { status: 'planned', error: null })}
                       className="px-2.5 py-1 text-xs font-medium bg-gray-50 text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-100 transition-colors">{L('Include again', 'Volver a incluir')}</button>
                   )}
@@ -9123,7 +9127,7 @@ Output ONLY the ABAP source code, no explanations.`;
                     <button onClick={() => updateObj(selectedObj.id, { status: 'planned', appliedAt: null, error: null, appliedTransport: null, appliedPackage: null, appliedActivateError: null, appliedNote: null, manualDone: false, sapVerify: null })}
                       className="px-2.5 py-1 text-xs font-medium bg-gray-50 text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-100 transition-colors">{L('Reset', 'Reiniciar')}</button>
                   )}
-                  {autoImplEnabled && selectedObj.generatedCode && selectedObj.status !== 'done' && selectedObj.status !== 'applying' && selectedObj.status !== 'review' && (
+                  {autoImplEnabled && selectedObj.generatedCode && !selectedObj.obsolete && !['done', 'applying', 'review', 'skipped'].includes(selectedObj.status) && (
                     <button onClick={() => writeReviewed(selectedObj)}
                       className="px-2.5 py-1 text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-white rounded-lg transition-colors">
                       {L('Apply to SAP', 'Aplicar en SAP')}
@@ -9147,7 +9151,7 @@ Output ONLY the ABAP source code, no explanations.`;
                   })()}
                   {canDevelop && (
                     <button onClick={() => handleDelete(selectedObj.id)}
-                      className="px-2.5 py-1 text-xs font-medium bg-red-50 text-red-600 border border-red-200 rounded-lg hover:bg-red-100 transition-colors">{L('Delete', 'Eliminar')}</button>
+                      className="px-2.5 py-1 text-xs font-medium bg-red-50 text-red-600 border border-red-200 rounded-lg hover:bg-red-100 transition-colors" title={L('Removes the object from the blueprint only — nothing is deleted in SAP', 'Quita el objeto solo del blueprint — no se borra nada en SAP')}>{L('Remove from blueprint', 'Quitar del blueprint')}</button>
                   )}
                 </div>
               </div>
@@ -9155,7 +9159,7 @@ Output ONLY the ABAP source code, no explanations.`;
               {/* Approval gate row */}
               <div className="mt-3 pt-3 border-t border-gray-100 flex items-center gap-2 flex-wrap">
                 <span className="text-xs text-gray-500 font-medium">{L('Review:', 'Revisión:')}</span>
-                {(!selectedObj.approval_status || selectedObj.approval_status === 'draft') && canDevelop && (
+                {(!selectedObj.approval_status || selectedObj.approval_status === 'draft') && canDevelop && !selectedObj.obsolete && selectedObj.status !== 'skipped' && (
                   <button onClick={() => submitForReview(selectedObj.id)}
                     className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors">
                     <Clock size={11} />{L('Submit for Review', 'Enviar a revisión')}
