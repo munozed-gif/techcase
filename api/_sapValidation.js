@@ -124,6 +124,7 @@ export async function validateSapAction(token, action, body) {
     if (!objectName || !/^(Z|Y)/.test(objectName)) return fail(403, `${objectName ?? '(no name)'}: only customer objects (Z / Y) can be removed`);
     const bpObj = ((settings.sap_blueprint ?? {})[caseId]?.objects ?? []).find(o => String(o?.name ?? '').trim().toUpperCase() === objectName);
     if (!bpObj || bpObj.obsolete !== true) return fail(403, `${objectName}: only objects marked as cleanup in this case's blueprint can be removed`);
+    if (body?.allowBopf === true && (settings.sap_impl_policy ?? {}).cleanup_delete_bopf !== 'on') return fail(403, 'removing BOPF objects is off (Settings → Implementation → Remove BOPF cleanup objects (experimental))');
   } else if (action === 'write') {
     objectName = String(body?.name ?? '').trim().toUpperCase() || null;
 

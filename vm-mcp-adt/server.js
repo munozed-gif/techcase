@@ -317,7 +317,7 @@ async function setClassLanguageVersion({ host, username, password, client, objec
 // policy and the name). Here: find the object by its exact name, refuse BOPF objects (removed in
 // /BOBF/CUST_UI), refuse when another object still uses it, keep a copy of its source, then
 // lock -> delete in the transport request (the one SAP already locks it in, if any).
-async function deleteSapObject({ host, username, password, client, name, transport, packageName }) {
+async function deleteSapObject({ host, username, password, client, name, transport, packageName, allowBopf = false }) {
   const N = String(name ?? '').trim().toUpperCase();
   if (!/^(Z|Y)[A-Z0-9_\/]{2,}$/.test(N)) return { ok: false, step: 'name', error: `${N}: only customer objects (Z / Y) can be removed` };
   const { ADTClient, session_types } = loadAdtApi();
@@ -331,7 +331,10 @@ async function deleteSapObject({ host, username, password, client, name, transpo
     const type = String(obj['adtcore:type'] ?? '');
     const uri = String(obj['adtcore:uri'] ?? '');
     const pkg = String(obj['adtcore:packageName'] ?? '').toUpperCase();
-    if (/^BOBF|^BOBX|bobf/i.test(type) || /\/bobf\//i.test(uri)) return { ok: false, step: 'type', type, error: `${N} is a BOPF object (${type}): remove it in transaction /BOBF/CUST_UI (Enhancement Workbench), then verify the removal` };
+    const isBopf = /^BOBF|^BOBX|bobf/i.test(type) || /\/bobf\//i.test(uri);
+    // BOPF objects (e.g. an enhancement of a standard business object): only with the separate setting, as an
+    // experimental generic ADT removal — SAP accepts or refuses it as a whole; the removal check confirms it.
+    if (isBopf && !allowBopf) return { ok: false, step: 'type', type, error: `${N} is a BOPF object (${type}): remove it in transaction /BOBF/CUST_UI (Enhancement Workbench), or turn on "Remove BOPF cleanup objects (experimental)", then verify the removal` };
     if (packageName && pkg && pkg !== String(packageName).toUpperCase()) return { ok: false, step: 'package', error: `${N} is in package ${pkg}, not in the case package ${String(packageName).toUpperCase()} — not removed` };
     // Still used by another object?
     let refs = [];
@@ -358,7 +361,12 @@ async function deleteSapObject({ host, username, password, client, name, transpo
       await c.unLock(uri, handle).catch(() => {});
       throw e;
     }
-    return { ok: true, deleted: true, name: N, type, uri, package: pkg, transport: tr, transportSource: trSource, requestedTransport: transport || null, backup };
+    let stillThere = false;
+    if (isBopf) {
+      try { stillThere = (await c.searchObject(N, undefined, 50)).some(o => String(o['adtcore:name'] ?? '').toUpperCase() === N); } catch { /* the removal check of the app confirms it */ }
+    }
+    if (stillThere) return { ok: false, step: 'delete', type, error: `${N}: SAP accepted the request but the BOPF object is still in the repository — remove it in /BOFU/CUST_UI`.replace('/BOFU/', '/BOBF/') };
+    return { ok: true, deleted: true, name: N, type, uri, package: pkg, transport: tr, transportSource: trSource, requestedTransport: transport || null, backup, experimental: isBopf || undefined };
   } finally {
     await c.logout().catch(() => {});
   }
@@ -1379,7 +1387,7 @@ app.post('/sap-write-mcp', async (req, res) => {
     if (req.body?.deleteObject === true) {
       try {
         const r = await deleteSapObject({ host, username, password, client: sapClient, name: req.body?.name,
-          transport: req.body?.transport || null, packageName: req.body?.parentName || null });
+          transport: req.body?.transport || null, packageName: req.body?.parentName || null, allowBopf: req.body?.allowBopf === true });
         console.log(`[bridge] delete ${req.body?.name}: ${JSON.stringify({ ...r, backup: r.backup ? `${r.backup.length} chars` : null }).slice(0, 300)}`);
         return res.json(r);
       } catch (e) {

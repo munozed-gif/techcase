@@ -265,7 +265,8 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   ref_check:                  'auto',     // 'auto' | 'manual' | 'off' — read-only check in SAP that every table / CDS / class / interface / field used exists and is released
   ref_check_gate:             'block',    // 'block' | 'warn' | 'off' — Write to SAP with a reference that does not exist (or without a current check)
   ref_check_max_tokens:       3000,
-  cleanup_delete:             'off',      // 'on' | 'off' — the platform may remove cleanup objects in SAP (by ADT, with confirmations)
+  cleanup_delete:             'off',
+  cleanup_delete_bopf:        'off',      // 'on' | 'off' — also BOPF cleanup objects (e.g. an enhancement of a standard BO), experimental generic ADT removal      // 'on' | 'off' — the platform may remove cleanup objects in SAP (by ADT, with confirmations)
   prefer_released_cds:        'block',    // 'block' | 'warn' | 'off' — read data through RELEASED CDS views, never standard DB tables when a CDS view exists (also inside Clean Core exceptions)
   exception_language_version: 'auto',     // 'auto' | 'off' — a class that inherits from a standard class (Clean Core exception) is set to Standard ABAP when written
   parent_investigation:       'auto',     // 'auto' | 'off' — subclass of a standard class with generic parameters (ANY TABLE): read in SAP the real row type and its components before generating
@@ -904,7 +905,7 @@ async function sapWriteSourceDetail(config, objectType, objectName, source, tran
           createOnly,
           ...(opts.ddicProperties ? { ddicProperties: opts.ddicProperties, overwriteDdic: !!opts.overwriteDdic } : {}),
           ...(opts.abapLanguageVersion ? { abapLanguageVersion: opts.abapLanguageVersion } : {}),
-          ...(opts.deleteObject ? { deleteObject: true } : {}),
+          ...(opts.deleteObject ? { deleteObject: true, ...(opts.allowBopf ? { allowBopf: true } : {}) } : {}),
           policy: policy ?? SAP_ADT_WRITE_POLICY_DEFAULTS,
           capabilities: capabilities ?? SAP_ADT_CAPABILITIES_DEFAULTS,
         }),
@@ -6673,10 +6674,11 @@ Header comments, the change marks of the modification rules, formatting and remo
       const _cfg = _base ? { ...sapConfig, proxyUrl: `${_base}/sap-proxy` } : sapConfig;
       const r = await sapWriteSourceDetail(_cfg, o.type, o.name, '', transportReq || undefined, packageReq || undefined, undefined,
         { ...SAP_ADT_WRITE_POLICY_DEFAULTS, ...(ssCtx.settings['sap_adt_write_policy'] ?? {}) }, { ...SAP_ADT_CAPABILITIES_DEFAULTS, ...(ssCtx.settings['sap_adt_capabilities'] ?? {}) },
-        ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings), caseId: caseData.id, deleteObject: true });
+        ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings), caseId: caseData.id, deleteObject: true, allowBopf: implPolicy(settings).cleanup_delete_bopf === 'on' });
       if (r?.ok) {
         if (r.alreadyGone) addLog(L(`${o.name}: ✓ it was no longer in SAP.`, `${o.name}: ✓ ya no estaba en SAP.`), 'done');
         else {
+          if (r.experimental) addLog(L(`${o.name}: BOPF object removed with the experimental generic ADT removal — check its determinations and classes in the removal check.`, `${o.name}: objeto BOPF eliminado con el borrado genérico experimental de ADT — revisa sus determinaciones y clases en la verificación de eliminación.`), 'warn');
           addLog(L(`${o.name}: ✓ removed in SAP (${r.type ?? ''}${r.transport ? `, request ${r.transport}` : ''}).`, `${o.name}: ✓ eliminado en SAP (${r.type ?? ''}${r.transport ? `, orden ${r.transport}` : ''}).`), 'done');
           logLockedTransport(o, r);
           if (r.transport) recordCaseTransport(caseData.id, r.transport, o.name, o.type);
@@ -12501,6 +12503,8 @@ function SapMcpPolicyPanel({ auth }) {
         opts: [['block', 'Block'], ['warn', 'Warn'], ['off', 'Off']] },
       { key: 'cleanup_delete', kind: 'select', label: 'Remove cleanup objects in SAP', desc: 'Adds "Remove in SAP" to the cleanup objects of a case (objects of a previous solution marked obsolete in the blueprint). Protections: only customer objects (Z / Y) of the case package and of the blueprint cleanup list, never QA / production, the user types the object name to confirm, the bridge refuses when another object still uses it, keeps a copy of its source in the blueprint, records the removal in the case request (or the one SAP already locks it in) and then verifies it. BOPF objects are removed by hand in /BOBF/CUST_UI. Server-checked: the role needs permission to write to SAP.',
         opts: [['off', 'Off'], ['on', 'On']] },
+      { key: 'cleanup_delete_bopf', kind: 'select', label: 'Remove BOPF cleanup objects (experimental)', desc: 'Separate from "Remove cleanup objects in SAP" (which must also be on): lets the platform try to remove BOPF cleanup objects (e.g. an enhancement object of a standard business object, type BOBX) with the generic ADT removal. Not tested on every release: SAP accepts or refuses the removal as a whole; after it the bridge searches the object again and the removal check confirms nothing is left (determinations and their classes are separate cleanup objects). Off = BOPF objects are removed by hand in /BOBF/CUST_UI.',
+        opts: [['off', 'Off'], ['on', 'On (experimental)']] },
       { key: 'prefer_released_cds', kind: 'select', label: 'Released CDS views before tables', desc: 'Data is read through RELEASED CDS views (I_*, C1 contract) whenever one exists, never with a SELECT on a standard SAP table — also inside an approved Clean Core exception: the exception covers only the point that needs it (e.g. the enhanced standard method), the rest stays as Clean Core as possible. The generation gets this rule and the reference check reports every standard table read with its CDS alternative. Block = "Write to SAP" is not allowed while one is found; Warn = asks; Off = no rule.',
         opts: [['block', 'Block'], ['warn', 'Warn'], ['off', 'Off']] },
       { key: 'exception_language_version', kind: 'select', label: 'Standard ABAP for Clean Core exceptions', desc: 'A class that inherits from a standard class that is not released (e.g. a view exit subclass) cannot be "ABAP for Cloud Development": SAP does not activate it. Automatic = when writing it, the bridge switches the class to Standard ABAP (the same property as Eclipse → Properties → ABAP Language Version) before activating, and the generation does not apply the released-only rule to it. Needs the current ADT bridge on the VM.',
