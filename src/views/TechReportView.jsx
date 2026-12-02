@@ -1,10 +1,11 @@
 // /tech-report/:token — technical tests report for the customer (no login): summary, status of the development,
 // alternatives to choose from (the case waits on standby until the decision), pending items and the detail of
 // the last run. ?full=1 opens every step. A draft is shown as a preview without the decision form.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Archive, Paperclip, Upload, BarChart2, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Code2, Flag, Inbox, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, Star, Target, UserCheck, Users, X, XCircle } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
+import { CardCarousel } from "../components/CardCarousel.jsx";
 
 const BG = { minHeight: "100dvh", background: "#0B0F1A", color: "#e5e7eb" };
 const card = "rounded-2xl border border-white/10 bg-[#111827] p-4 mb-3";
@@ -66,6 +67,17 @@ export default function TechReportView({ token }) {
   const [upBusy, setUpBusy] = useState(false);
   const [tDone, setTDone] = useState(false);
   const [tEdit, setTEdit] = useState(false);
+  const [slide, setSlide] = useState(null);
+  // Height of the area between the fixed header and footer, for the cards.
+  const mainRef = useRef(null);
+  const [mainH, setMainH] = useState(600);
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setMainH(el.clientHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [!!r]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     supabase.rpc("tech_report_by_token", { p_token: token }).then(({ data, error }) => {
@@ -145,72 +157,12 @@ export default function TechReportView({ token }) {
     setDone(true);
   }
 
-  return (
-    <div style={BG}>
-      <div className="max-w-3xl mx-auto px-4 py-6">
-        <div className="flex items-center gap-3 mb-4">
-          <div style={{ position: "relative", zIndex: 0, isolation: "isolate" }}><NovaLandingMark size={56} /></div>
-          <div className="flex items-baseline gap-2"><span className="text-xl font-extrabold text-[#4F6EF7] tracking-tight">{r.platform?.name?.split(" ")[0] ?? "Arena"}</span><span className="text-xs text-slate-400">{r.platform?.name?.split(" ").slice(1).join(" ") || "Solutions Platform"}</span></div>
-        </div>
-        {isDraft && <div className="mb-3 rounded-xl border border-dashed border-slate-500 bg-slate-800/60 px-3 py-2 text-xs text-slate-300">VISTA PREVIA — el informe todavía no se ha enviado; el cliente verá esta misma página.</div>}
-        <h1 className="text-xl font-bold">Informe de pruebas técnicas{r.case_ref ? ` — ${r.case_ref}` : ""}</h1>
-        <p className="text-sm text-slate-400 mb-4">{r.case_title}{r.project ? ` · Proyecto ${r.project}` : ""}{run.env ? ` · ${run.env}${run.client ? ` (mandante ${run.client})` : ""}` : ""}{r.creator_name ? ` · Preparado por ${r.creator_name}` : ""}</p>
-
-        <div className={card}>
-          <H2>Información del caso</H2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
-            {[["Caso", `${r.case_ref ? r.case_ref + " — " : ""}${r.case_title ?? ""}`], ["Proyecto", r.project], ["Estado", stLabel(r.case_status) + (r.case_status === "standby" && r.prev_case_status ? ` (desde ${stLabel(r.prev_case_status)})` : "")],
-              ["Prioridad", PRIORITY_ES[r.priority] ?? r.priority], ["Área SAP", r.area_sap], ["Consultor(es)", (r.consultants ?? []).join(", ") || r.creator_name],
-              ["Ambiente de las pruebas", run.env ? `${run.env}${run.client ? ` · mandante ${run.client}` : ""}` : null], ["Fecha del informe", r.sent_at ? new Date(r.sent_at).toLocaleDateString("es") : null]]
-              .filter(([, v]) => v).map(([l, v]) => (
-                <div key={l}><span className="text-slate-400 text-xs block">{l}</span><span className="text-slate-100">{v}</span></div>
-              ))}
-          </div>
-        </div>
-
-        {sec.roadmap && <div className={card}>
-          <H2>Recorrido de la solicitud</H2>
-          <div className="overflow-x-auto -mx-1 px-1">
-            <div className="relative flex items-start justify-between" style={{ minWidth: Math.max(480, flow.length * 72) }}>
-              <div className="absolute top-4 left-4 right-4 h-0.5 z-0"
-                style={{ background: `linear-gradient(to right, #4F6EF7 ${progressPct}%, #334155 ${progressPct}%)` }} />
-              {flow.map((st, i) => {
-                const done = curIsTerminal || i < curIdx;
-                const active = !curIsTerminal && i === curIdx;
-                const Icon = STAGE_ICON[st.key] ?? Flag;
-                return (
-                  <div key={st.key} className="relative z-10 flex flex-col items-center flex-1 gap-1.5">
-                    <div className="w-8 h-8 rounded-full flex items-center justify-center"
-                      style={{ background: done || active ? st.color : "#111827", border: done || active ? "none" : "2px solid #334155",
-                               boxShadow: active ? `0 0 0 4px ${st.color}40` : undefined }}>
-                      {done ? <Check size={13} color="#fff" /> : <Icon size={13} color={active ? "#fff" : "#64748b"} />}
-                    </div>
-                    <span className="text-[10.5px] leading-tight font-semibold text-center px-0.5"
-                      style={{ color: active ? st.color : done ? "#cbd5e1" : "#64748b" }}>{stLabel(st.key, st.label)}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-          {terminals.length > 0 && (
-            <div className="flex items-center gap-2 pt-3 mt-3 border-t border-white/10 flex-wrap">
-              <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">Estados finales</span>
-              {terminals.map(st => {
-                const isCur = st.key === r.case_status;
-                return (
-                  <span key={st.key} className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
-                    style={{ background: isCur ? st.color : st.color + "22", border: `1.5px solid ${isCur ? st.color : st.color + "66"}`, color: isCur ? "#fff" : st.color }}>
-                    {isCur ? "● " : ""}{stLabel(st.key, st.label)}
-                  </span>
-                );
-              })}
-            </div>
-          )}
-          {onHold && <p className="text-xs text-amber-300 mt-2">La solicitud está en espera de su decisión sobre las alternativas de este informe para activar o continuar el caso.</p>}
-        </div>}
-
-        <div className={card}>
-          <H2>Resumen</H2>
+  // Which action the fixed footer offers: the decision on the alternatives, or the results of the functional tests.
+  const footerMode = alts.length ? (!decided && !isDraft && !r.expired ? "decide" : null) : (showResultsForm || isDraft ? "results" : null);
+  const emailOk = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim());
+  const resultsBlocked = busy || upBusy || !tResult || missingAns || !name.trim() || !emailOk || (tResult !== "ok" && !tInc.trim() && !checklist.some((t, i) => ansOf(t, i).result === "fail"));
+  const slides = [
+    { id: "summary", label: "Resumen", Icon: Target, content: (<div>
           <div className="flex flex-wrap gap-2 mb-2">
             <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${vc}`}>{vl}</span>
             {alts.length > 0 && !decided && <span className="rounded-full px-2.5 py-0.5 text-xs font-bold bg-amber-500/15 text-amber-300">En espera de su decisión</span>}
@@ -230,11 +182,8 @@ export default function TechReportView({ token }) {
               ))}
             </div>
           )}
-        </div>
-
-        {sec.dev_status && c.dev_status?.length > 0 && (
-          <div className={card}>
-            <H2>Estado del desarrollo</H2>
+    </div>) },
+    sec.dev_status && c.dev_status?.length > 0 && { id: "dev", label: "Estado del desarrollo", Icon: Code2, content: (<div>
             <div className="divide-y divide-white/10">
               {c.dev_status.map((d, i) => (
                 <div key={i} className="py-2 flex flex-wrap items-start gap-2 text-sm">
@@ -244,12 +193,8 @@ export default function TechReportView({ token }) {
                 </div>
               ))}
             </div>
-          </div>
-        )}
-
-        {alts.length > 0 && (
-          <div className={card}>
-            <H2>{decided ? "Alternativas" : "Alternativas — elija una"}</H2>
+    </div>) },
+    alts.length > 0 && { id: "alts", label: decided ? "Alternativas" : "Alternativas — elija una", Icon: Flag, content: (<div>
             {alts.map(a => {
               const chosen = (r.decision?.alternative_id ?? alt) === a.id;
               return (
@@ -288,21 +233,11 @@ export default function TechReportView({ token }) {
             ) : isDraft ? null : (
               <div className="mt-3 space-y-2">
                 <textarea rows={3} value={comment} onChange={e => setComment(e.target.value)} placeholder="Comentarios (opcional): condiciones, fecha límite, preguntas…" className="w-full rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input value={name} onChange={e => setName(e.target.value)} placeholder="Su nombre" className="rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
-                  <input value={email} onChange={e => setEmail(e.target.value)} placeholder="Su correo" className="rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
-                </div>
-                <button type="button" disabled={busy || !alt || !name.trim()} onClick={decide} className="rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
-                  {busy ? <Loader2 size={14} className="animate-spin inline" /> : "Confirmar decisión"}</button>
                 {r.expired && <p className="text-xs text-red-300">Este enlace venció. Pida uno nuevo al consultor.</p>}
               </div>
             )}
-          </div>
-        )}
-
-        {!alts.length && (checklist.length > 0 || !isDraft) && (
-          <div className={card}>
-            <H2>Pruebas funcionales</H2>
+    </div>) },
+    !alts.length && (checklist.length > 0 || !isDraft) && { id: "tests", label: "Pruebas funcionales", Icon: CheckCircle2, content: (<div>
             {isDraft && <p className="text-xs text-slate-400 mb-2">En la página enviada, quien haga las pruebas responderá cada punto y registrará el resultado, las incidencias, los comentarios y los adjuntos.</p>}
             {results && !tEdit && (
               <div className="rounded-xl border border-white/10 p-3 mb-2">
@@ -377,32 +312,17 @@ export default function TechReportView({ token }) {
                       </ul>
                     )}
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input value={name} onChange={e => setName(e.target.value)} placeholder="Nombre de quien hizo las pruebas" className="rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
-                    <input value={email} onChange={e => setEmail(e.target.value)} placeholder="Correo" type="email" className="rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
-                  </div>
-                  {isDraft ? <p className="text-xs text-slate-400">Vista previa: puede probar el formulario, pero los resultados solo se envían desde el informe enviado.</p> : <button type="button" disabled={busy || upBusy || !tResult || missingAns || !name.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim()) || (tResult !== "ok" && !tInc.trim() && !checklist.some((t, i) => ansOf(t, i).result === "fail"))}
-                    onClick={submitResults} className="rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
-                    {busy ? <Loader2 size={14} className="animate-spin inline" /> : "Enviar resultados"}</button>}
                   {missingAns && checklist.length > 0 && <p className="text-[11px] text-slate-500">Responda cada punto de la lista; los no satisfactorios necesitan una explicación.</p>}
                 </>)}
               </div>
             )}
             {tDone && <p className="mt-2 text-sm text-green-300 flex items-center gap-1.5"><CheckCircle2 size={15} />Resultados registrados. Gracias, el equipo los revisará.</p>}
             {!isDraft && !results && r.expired && <p className="text-xs text-red-300">Este enlace venció. Pida uno nuevo al consultor.</p>}
-          </div>
-        )}
-
-        {sec.pending && c.pending?.filter(p => String(p).trim()).length > 0 && (
-          <div className={card}>
-            <H2>Pendientes de la implementación</H2>
+    </div>) },
+    sec.pending && c.pending?.filter(p => String(p).trim()).length > 0 && { id: "pending", label: "Pendientes", Icon: AlertTriangle, content: (<div>
             <ul className="list-disc pl-5 space-y-1 text-sm text-slate-300">{c.pending.filter(p => String(p).trim()).map((p, i) => <li key={i}>{p}</li>)}</ul>
-          </div>
-        )}
-
-        {(sec.run || full) && run.steps?.length > 0 && (
-          <div className={card}>
-            <H2>Detalle de la última corrida</H2>
+    </div>) },
+    (sec.run || full) && run.steps?.length > 0 && { id: "run", label: "Detalle de la última corrida", Icon: Play, content: (<div>
             <p className="text-xs text-slate-400 mb-2">
               {run.at ? new Date(run.at).toLocaleString("es") : ""}{run.env ? ` · ${run.env}` : ""} · Solo lectura en SAP
               {r.can_full && !full && <> · <a href="?full=1" target="_blank" rel="noreferrer" className="text-blue-300 underline">Ver el detalle completo en otra página</a></>}
@@ -433,12 +353,108 @@ export default function TechReportView({ token }) {
                 </div>
               );
             })}
+    </div>) },
+  ].filter(Boolean);
+  const firstSlide = slides.find(s => s.id === (alts.length ? "alts" : "tests"))?.id ?? slides[0]?.id;
+
+  return (
+    <div className="arena-dark" style={{ ...BG, height: "100dvh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+      {/* Fixed header: report, case detail and lifecycle */}
+      <header className="flex-shrink-0 border-b border-white/10 bg-[#0B0F1A]/95">
+        <div className="max-w-6xl mx-auto px-4 pt-3 pb-2">
+          <div className="flex items-center gap-3">
+            <div style={{ position: "relative", zIndex: 0, isolation: "isolate" }}><NovaLandingMark size={36} /></div>
+            <div className="min-w-0 flex-1">
+              <h1 className="text-base sm:text-lg font-bold leading-tight truncate">Informe de pruebas técnicas{r.case_ref ? ` — ${r.case_ref}` : ""}</h1>
+              <p className="text-xs text-slate-400 truncate">{r.case_title}{r.project ? ` · Proyecto ${r.project}` : ""}{r.creator_name ? ` · Preparado por ${r.creator_name}` : ""}</p>
+            </div>
+            <span className={`hidden sm:inline rounded-full px-2.5 py-0.5 text-xs font-bold whitespace-nowrap ${vc}`}>{vl}</span>
+            <button type="button" onClick={() => toggle("hdr")} className="sm:hidden text-xs text-blue-300 flex items-center gap-1">{open.has("hdr") ? <ChevronDown size={13} /> : <ChevronRight size={13} />}Detalle</button>
+          </div>
+          {isDraft && <div className="mt-2 rounded-lg border border-dashed border-slate-500 bg-slate-800/60 px-3 py-1 text-[11px] text-slate-300">VISTA PREVIA — el informe todavía no se ha enviado; el cliente verá esta misma página.</div>}
+          <div className={`${open.has("hdr") ? "grid" : "hidden"} sm:grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-x-4 gap-y-1 mt-2 text-xs`}>
+            {[["Estado", stLabel(r.case_status) + (r.case_status === "standby" && r.prev_case_status ? ` (desde ${stLabel(r.prev_case_status)})` : "")],
+              ["Prioridad", PRIORITY_ES[r.priority] ?? r.priority], ["Área SAP", r.area_sap], ["Consultor(es)", (r.consultants ?? []).join(", ") || r.creator_name],
+              ["Ambiente", run.env ? `${run.env}${run.client ? ` · mandante ${run.client}` : ""}` : null], ["Fecha del informe", r.sent_at ? new Date(r.sent_at).toLocaleDateString("es") : null],
+              ["Veredicto", vl]]
+              .filter(([, v]) => v).map(([l, v]) => (
+                <div key={l} className="min-w-0"><span className="text-slate-500 block text-[10px] uppercase tracking-wide">{l}</span><span className="text-slate-100 block truncate" title={String(v)}>{v}</span></div>
+              ))}
+          </div>
+          {sec.roadmap && <div className={`${open.has("hdr") ? "block" : "hidden"} sm:block mt-2`}>
+          <div className="overflow-x-auto -mx-1 px-1">
+            <div className="relative flex items-start justify-between" style={{ minWidth: Math.max(480, flow.length * 72) }}>
+              <div className="absolute top-3 left-3 right-3 h-0.5 z-0"
+                style={{ background: `linear-gradient(to right, #4F6EF7 ${progressPct}%, #334155 ${progressPct}%)` }} />
+              {flow.map((st, i) => {
+                const done = curIsTerminal || i < curIdx;
+                const active = !curIsTerminal && i === curIdx;
+                const Icon = STAGE_ICON[st.key] ?? Flag;
+                return (
+                  <div key={st.key} className="relative z-10 flex flex-col items-center flex-1 gap-1">
+                    <div className="w-6 h-6 rounded-full flex items-center justify-center"
+                      style={{ background: done || active ? st.color : "#111827", border: done || active ? "none" : "2px solid #334155",
+                               boxShadow: active ? `0 0 0 4px ${st.color}40` : undefined }}>
+                      {done ? <Check size={11} color="#fff" /> : <Icon size={11} color={active ? "#fff" : "#64748b"} />}
+                    </div>
+                    <span className="text-[10.5px] leading-tight font-semibold text-center px-0.5"
+                      style={{ color: active ? st.color : done ? "#cbd5e1" : "#64748b" }}>{stLabel(st.key, st.label)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          {terminals.length > 0 && (
+            <div className="flex items-center gap-2 pt-1.5 mt-1.5 flex-wrap">
+              <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">Estados finales</span>
+              {terminals.map(st => {
+                const isCur = st.key === r.case_status;
+                return (
+                  <span key={st.key} className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
+                    style={{ background: isCur ? st.color : st.color + "22", border: `1.5px solid ${isCur ? st.color : st.color + "66"}`, color: isCur ? "#fff" : st.color }}>
+                    {isCur ? "● " : ""}{stLabel(st.key, st.label)}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+          {onHold && <p className="text-xs text-amber-300 mt-2">La solicitud está en espera de su decisión sobre las alternativas de este informe para activar o continuar el caso.</p>}
+          </div>}
+        </div>
+      </header>
+
+      {/* Cards */}
+      <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto sm:overflow-hidden pt-3">
+        <div className="max-w-6xl mx-auto px-2 sm:px-4">
+          <CardCarousel slides={slides} active={slide ?? firstSlide} onActiveChange={setSlide} height={Math.max(320, mainH - 56)} />
+        </div>
+      </main>
+
+      {/* Fixed footer: who answers and the send button */}
+      <footer className="flex-shrink-0 border-t border-white/10 bg-[#0B0F1A]/95">
+        <div className="max-w-6xl mx-auto px-3 sm:px-4 py-2 grid grid-cols-2 sm:flex sm:items-center gap-2">
+          {footerMode ? (<>
+            <input value={name} onChange={e => setName(e.target.value)} disabled={isDraft} placeholder={footerMode === "results" ? "Nombre de quien hizo las pruebas" : "Su nombre"} className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm disabled:opacity-60" />
+            <input value={email} onChange={e => setEmail(e.target.value)} disabled={isDraft} type="email" placeholder="Correo" className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm disabled:opacity-60" />
+            {isDraft ? <span className="col-span-2 text-[11px] text-slate-400 sm:max-w-[16rem]">Vista previa: aquí se escriben el nombre y el correo y se envían {alts.length ? "la decisión" : "los resultados"}.</span>
+              : footerMode === "results" ? (
+                <button type="button" disabled={resultsBlocked} onClick={submitResults} className="col-span-2 rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white disabled:opacity-50 whitespace-nowrap">
+                  {busy ? <Loader2 size={14} className="animate-spin inline" /> : "Enviar resultados"}</button>
+              ) : (
+                <button type="button" disabled={busy || !alt || !name.trim()} onClick={decide} className="col-span-2 rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white disabled:opacity-50 whitespace-nowrap">
+                  {busy ? <Loader2 size={14} className="animate-spin inline" /> : "Confirmar decisión"}</button>
+              )}
+          </>) : (
+            <p className="col-span-2 text-xs text-slate-400 flex-1">{decided ? "Decisión registrada. Gracias." : results ? `Resultados registrados por ${results.name}.` : r.expired ? "Este enlace venció. Pida uno nuevo al consultor." : ""}</p>
+          )}
+        </div>
+        {(err || (footerMode === "results" && !isDraft && resultsBlocked && !busy)) && (
+          <div className="max-w-6xl mx-auto px-4 pb-2 -mt-1">
+            {err ? <p className="text-xs text-red-300">{err}</p>
+              : <p className="text-[11px] text-slate-500">{!tResult ? "Elija el resultado general de las pruebas." : missingAns ? "Responda cada punto de la lista; los no satisfactorios necesitan una explicación." : !name.trim() || !emailOk ? "Escriba su nombre y un correo válido." : "Indique las incidencias."}</p>}
           </div>
         )}
-
-        {err && <p className="text-sm text-red-300">{err}</p>}
-        <p className="text-[11px] text-slate-500 mt-4">Informe preparado a partir de pruebas de solo lectura en SAP y revisado por el consultor.{r.expires_at ? ` Enlace válido hasta el ${new Date(r.expires_at).toLocaleDateString("es")}.` : ""}</p>
-      </div>
+      </footer>
     </div>
   );
 }
