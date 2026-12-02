@@ -5775,7 +5775,7 @@ function SapWriteConfirmDialog({ request, sapConfig, packageName, transport, onC
   );
 }
 
-function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEnabled, genModel, transportReq, packageReq, ssCtx, configOps, onTransportCreated, runSignal, existingSlot, checklistSlots, environments = [], enrichEnv = e => e }) {
+function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEnabled, genModel, transportReq, packageReq, ssCtx, configOps, onTransportCreated, runSignal, existingSlot, checklistSlots, environments = [], enrichEnv = e => e, contextEnvId = null }) {
   const { settings } = ssCtx;
   const caseId = caseData.id;
   const bpKey = 'sap_blueprint';
@@ -7034,7 +7034,7 @@ Answer ONLY with JSON:
                 {L('Environment of the investigation', 'Ambiente de la investigación')}
                 <select value={ctxEnv[o.id] ?? o.investEnvId ?? ''} onChange={e => { const v = e.target.value; setCtxEnv(p => ({ ...p, [o.id]: v })); updateObj(o.id, { investEnvId: v || null }); }}
                   className="text-xs rounded-lg border border-gray-200 dark:border-white/15 bg-white dark:bg-gray-800 px-2 py-1">
-                  <option value="">{L(`Implementation (${sapConfig?.name ?? ''}${sapConfig?.client ? ` · ${sapConfig.client}` : ''})`, `Implementación (${sapConfig?.name ?? ''}${sapConfig?.client ? ` · ${sapConfig.client}` : ''})`)}</option>
+                  <option value="">{(() => { const ce = environments.find(e => e.id === contextEnvId); const lbl = ce ? `${ce.name}${ce.client ? ` · ${ce.client}` : ''}` : `${sapConfig?.name ?? ''}${sapConfig?.client ? ` · ${sapConfig.client}` : ''}`; return ce ? L(`Compiled context (${lbl})`, `Contexto compilado (${lbl})`) : L(`Implementation (${lbl})`, `Implementación (${lbl})`); })()}</option>
                   {environments.filter(e => e.host).map(e => <option key={e.id} value={e.id}>{e.name}{e.client ? ` · ${e.client}` : ''}</option>)}
                 </select>
               </label>
@@ -7048,7 +7048,7 @@ Answer ONLY with JSON:
                 try {
                   const _pr = await sapFetchSourceDetail(sapConfig, 'class_def', o.parentClass);
                   const _def = _pr.source ? _pr.source.split(/^\s*CLASS\s+\S+\s+IMPLEMENTATION\b/im)[0] : (o.interfaceContext ?? '');
-                  const _envSel = environments.find(e => e.id === (ctxEnv[o.id] ?? o.investEnvId ?? '')) ?? null;
+                  const _envSel = investEnvFor(o);
                   await investigateParentContext(o, o.parentClass, _def, ctxQuestion[o.id] ?? '', _envSel);
                   setCtxQuestion(p => ({ ...p, [o.id]: '' }));
                 } finally { setCtxRunning(p => { const n = new Set(p); n.delete(o.id); return n; }); }
@@ -7215,7 +7215,9 @@ Answer ONLY with JSON:
   const [preNoteDraft, setPreNoteDraft] = useState({});
   const [ctxQuestion, setCtxQuestion] = useState({});   // question for a new SAP investigation of an object's parent class
   const [ctxRunning, setCtxRunning] = useState(() => new Set());
-  const [ctxEnv, setCtxEnv] = useState({});   // environment of the SAP investigation, by object id (may differ from the implementation one)   // notes for the FIRST generation of an object, by object id
+  const [ctxEnv, setCtxEnv] = useState({});
+  // Default environment of the SAP investigation: the one of the compiled context (Spec tab), else the implementation one.
+  const investEnvFor = o => environments.find(e => e.id === (ctxEnv[o.id] || o.investEnvId || contextEnvId)) ?? null;   // environment of the SAP investigation, by object id (may differ from the implementation one)   // notes for the FIRST generation of an object, by object id
   const [descOpenId, setDescOpenId] = useState(null);
   const [codeOpenId, setCodeOpenId] = useState(null);    // object whose generated code card is unfolded
   const [openSteps, setOpenSteps] = useState(() => new Set());
@@ -8098,7 +8100,7 @@ Output ONLY the ABAP source code, no explanations.`;
               updateObj(obj.id, { interfaceContext: `${obj.interfaceContext ?? ''}${parentBlock}`.slice(0, 45000), parentClass: _cand.toUpperCase() });
               // Generic parameters (ANY TABLE …) say nothing about the fields: investigate the real row type in SAP.
               if (implPol.parent_investigation !== 'off' && /TYPE\s+(?:ANY\s+TABLE|ANY|INDEX\s+TABLE|STANDARD\s+TABLE)\b|TYPE\s+DATA\b/i.test(_def)) {
-                const _ctx = obj.sapContext && obj.sapContext.parent === _cand.toUpperCase() && !obj.sapContext.error ? obj.sapContext : await investigateParentContext(obj, _cand.toUpperCase(), _def, '', environments.find(e => e.id === obj.investEnvId) ?? null);
+                const _ctx = obj.sapContext && obj.sapContext.parent === _cand.toUpperCase() && !obj.sapContext.error ? obj.sapContext : await investigateParentContext(obj, _cand.toUpperCase(), _def, '', investEnvFor(obj));
                 if (_ctx && !_ctx.error) parentBlock += `\n\nFACTS READ FROM SAP FOR THIS SUBCLASS (investigation ${String(_ctx.at).slice(0, 16).replace('T', ' ')} — use exactly these names; with a generic parameter access the components with ASSIGN COMPONENT '<NAME>' OF STRUCTURE and check sy-subrc; NEVER access a component that is not listed here — if a needed component is missing, read the data another way that IS listed (e.g. by the key) and say so in a comment):\n${_ctx.summary}\n${(_ctx.components ?? []).map(c => `- ${c.name}: ${c.meaning}${c.evidence ? ` [${c.evidence}]` : ''}`).join('\n')}${(_ctx.facts ?? []).length ? `\n${_ctx.facts.map(f => `- ${f}`).join('\n')}` : ''}`;
               }
             } else addLog(L(`${obj.name}: ⚠ could not read the parent class ${_cand.toUpperCase()} (${_pr.error ?? 'not found'}) — its signatures are not known.`, `${obj.name}: ⚠ no se pudo leer la clase padre ${_cand.toUpperCase()} (${_pr.error ?? 'no encontrada'}) — no se conocen sus firmas.`), 'warn');
@@ -11121,7 +11123,7 @@ FALLBACK:
       {/* Blueprint canvas stays on top */}
       <SapBlueprintCanvas
         caseData={caseData} auth={auth} activities={implActivities}
-        sapConfig={enrichedSapConfig} autoImplEnabled={autoImplEnabled} environments={sapEnvironments} enrichEnv={enrichWithVpn}
+        sapConfig={enrichedSapConfig} autoImplEnabled={autoImplEnabled} environments={sapEnvironments} enrichEnv={enrichWithVpn} contextEnvId={sapCaseEnvMap[caseData.id] ?? sapProjectEnvMap[caseData.project_id] ?? null}
         genModel={genModel} transportReq={transportReq} packageReq={packageReq} ssCtx={ssCtx}
         onTransportCreated={tr => { if (tr && !transportReq) setTransportReq(tr); }}
         runSignal={bpRunSignal}
