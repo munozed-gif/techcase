@@ -6601,7 +6601,7 @@ Header comments, the change marks of the modification rules and formatting are n
   }
 
   // ── Subclass of a standard class with generic parameters: find in SAP the real row type and its components ──
-  async function investigateParentContext(objIn, parent, parentDef) {
+  async function investigateParentContext(objIn, parent, parentDef, question = '') {
     const o = liveObj(objectsRef.current.find(x => x.id === objIn.id) ?? objIn);
     const pol = implPolicy(settings);
     addLog(L(`${o.name}: investigating in SAP the real data of ${parent} (generic parameters)…`, `${o.name}: investigando en SAP los datos reales de ${parent} (parámetros genéricos)…`), 'generating');
@@ -6621,6 +6621,7 @@ ${o.reviewNotesAll ? `\nREVIEWER NOTES:\n${o.reviewNotesAll}\n` : ''}
 DEFINITION OF ${parent} (its methods have generic parameters such as ANY TABLE):
 ${String(parentDef).slice(0, 20000)}
 
+${o.sapContext && !o.sapContext.error ? `PREVIOUS INVESTIGATION (keep what it verified; complete what it could not find):\n${o.sapContext.summary}\n${(o.sapContext.components ?? []).map(c => `- ${c.name}: ${c.meaning}`).join('\n')}\n` : ''}${question.trim() ? `\nCONSULTANT QUESTION — answer it FIRST, with evidence:\n${question.trim()}\n` : ''}
 Find, reading the IMPLEMENTATION of ${parent} (the methods the subclass redefines and the methods that call them, e.g. ADAPT_DATA), and the structures / table types they use:
 1. For each generic parameter the subclass needs (e.g. CT_DATA of _MODIFY_FU_DATA): the real line type at runtime for this case (which DDIC structure / table type is passed, and how the parent itself reads it: ASSIGN COMPONENT names, CAST, field-symbols).
 2. In that line type, the exact component names for: the custom fields the subclass fills (e.g. ZZ1_*), the key / number of the freight unit, the stage (sequence) and the destination location of the stage — whatever the description needs — and their types.
@@ -6641,7 +6642,7 @@ Answer ONLY with JSON:
       let out = null;
       try { out = m ? JSON.parse(m[0]) : null; } catch { out = null; }
       if (!out) throw new Error(L('the answer could not be read', 'no se pudo leer la respuesta'));
-      const ctx = save({ at: new Date().toISOString(), parent, summary: String(out.summary ?? '').slice(0, 1500), lineType: String(out.line_type ?? '').slice(0, 200),
+      const ctx = save({ at: new Date().toISOString(), parent, question: question.trim() || null, summary: String(out.summary ?? '').slice(0, 1500), lineType: String(out.line_type ?? '').slice(0, 200),
         components: (Array.isArray(out.components) ? out.components : []).slice(0, 40).map(c => ({ name: String(c.name ?? '').slice(0, 80), meaning: String(c.meaning ?? '').slice(0, 300), evidence: String(c.evidence ?? '').slice(0, 300) })).filter(c => c.name),
         facts: (Array.isArray(out.facts) ? out.facts : []).slice(0, 15).map(f => String(f).slice(0, 400)) });
       addLog(L(`${o.name}: ✓ real data of ${parent} read from SAP — ${ctx.components.length} component(s)${ctx.lineType ? ` of ${ctx.lineType}` : ''}.`, `${o.name}: ✓ datos reales de ${parent} leídos de SAP — ${ctx.components.length} componente(s)${ctx.lineType ? ` de ${ctx.lineType}` : ''}.`), 'done');
@@ -7014,6 +7015,26 @@ Answer ONLY with JSON:
             <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">{L(`Read from SAP (${o.sapContext.parent})`, `Leído de SAP (${o.sapContext.parent})`)} · {new Date(o.sapContext.at).toLocaleString()}</p>
             <p className="text-xs mt-0.5">{o.sapContext.summary}</p>
             {o.sapContext.components?.length > 0 && <ul className="mt-1 text-xs space-y-0.5">{o.sapContext.components.map((c, n) => <li key={n}><span className="font-mono">{c.name}</span> — {c.meaning}</li>)}</ul>}
+            {(o.sapContext.facts ?? []).length > 0 && <ul className="mt-1 text-xs list-disc pl-4 text-gray-500 dark:text-white/50">{o.sapContext.facts.map((f, n) => <li key={n}>{f}</li>)}</ul>}
+          </div>)}
+        {o.parentClass && canDevelop && (
+          <div className="mt-2 pt-2 border-t border-gray-200 dark:border-white/10 whitespace-normal space-y-1.5">
+            <textarea value={ctxQuestion[o.id] ?? ''} onChange={e => setCtxQuestion(p => ({ ...p, [o.id]: e.target.value }))} rows={2}
+              placeholder={L(`What to find in SAP about ${o.parentClass} (optional)`, `Qué buscar en SAP sobre ${o.parentClass} (opcional)`)}
+              className="w-full text-xs rounded-lg border border-gray-200 dark:border-white/15 bg-white dark:bg-gray-800 px-2 py-1.5" />
+            <button type="button" disabled={ctxRunning.has(o.id) || running}
+              onClick={async () => {
+                setCtxRunning(p => new Set(p).add(o.id));
+                try {
+                  const _pr = await sapFetchSourceDetail(sapConfig, 'class_def', o.parentClass);
+                  const _def = _pr.source ? _pr.source.split(/^\s*CLASS\s+\S+\s+IMPLEMENTATION\b/im)[0] : (o.interfaceContext ?? '');
+                  await investigateParentContext(o, o.parentClass, _def, ctxQuestion[o.id] ?? '');
+                  setCtxQuestion(p => ({ ...p, [o.id]: '' }));
+                } finally { setCtxRunning(p => { const n = new Set(p); n.delete(o.id); return n; }); }
+              }}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50 inline-flex items-center gap-1">
+              {ctxRunning.has(o.id) && <Loader2 size={12} className="animate-spin" />}{L('Investigate in SAP again', 'Investigar en SAP de nuevo')}
+            </button>
           </div>)}
       </div> : null,
       pkgtr: (
@@ -7170,7 +7191,9 @@ Answer ONLY with JSON:
 
   // ── Review before writing ──
   const [reviewNoteDraft, setReviewNoteDraft] = useState('');
-  const [preNoteDraft, setPreNoteDraft] = useState({});   // notes for the FIRST generation of an object, by object id
+  const [preNoteDraft, setPreNoteDraft] = useState({});
+  const [ctxQuestion, setCtxQuestion] = useState({});   // question for a new SAP investigation of an object's parent class
+  const [ctxRunning, setCtxRunning] = useState(() => new Set());   // notes for the FIRST generation of an object, by object id
   const [descOpenId, setDescOpenId] = useState(null);
   const [codeOpenId, setCodeOpenId] = useState(null);    // object whose generated code card is unfolded
   const [openSteps, setOpenSteps] = useState(() => new Set());
@@ -8054,7 +8077,7 @@ Output ONLY the ABAP source code, no explanations.`;
               // Generic parameters (ANY TABLE …) say nothing about the fields: investigate the real row type in SAP.
               if (implPol.parent_investigation !== 'off' && /TYPE\s+(?:ANY\s+TABLE|ANY|INDEX\s+TABLE|STANDARD\s+TABLE)\b|TYPE\s+DATA\b/i.test(_def)) {
                 const _ctx = obj.sapContext && obj.sapContext.parent === _cand.toUpperCase() && !obj.sapContext.error ? obj.sapContext : await investigateParentContext(obj, _cand.toUpperCase(), _def);
-                if (_ctx && !_ctx.error) parentBlock += `\n\nFACTS READ FROM SAP FOR THIS SUBCLASS (investigation ${String(_ctx.at).slice(0, 16).replace('T', ' ')} — use exactly these names; with a generic parameter access the components with ASSIGN COMPONENT '<NAME>' OF STRUCTURE and check sy-subrc):\n${_ctx.summary}\n${(_ctx.components ?? []).map(c => `- ${c.name}: ${c.meaning}${c.evidence ? ` [${c.evidence}]` : ''}`).join('\n')}${(_ctx.facts ?? []).length ? `\n${_ctx.facts.map(f => `- ${f}`).join('\n')}` : ''}`;
+                if (_ctx && !_ctx.error) parentBlock += `\n\nFACTS READ FROM SAP FOR THIS SUBCLASS (investigation ${String(_ctx.at).slice(0, 16).replace('T', ' ')} — use exactly these names; with a generic parameter access the components with ASSIGN COMPONENT '<NAME>' OF STRUCTURE and check sy-subrc; NEVER access a component that is not listed here — if a needed component is missing, read the data another way that IS listed (e.g. by the key) and say so in a comment):\n${_ctx.summary}\n${(_ctx.components ?? []).map(c => `- ${c.name}: ${c.meaning}${c.evidence ? ` [${c.evidence}]` : ''}`).join('\n')}${(_ctx.facts ?? []).length ? `\n${_ctx.facts.map(f => `- ${f}`).join('\n')}` : ''}`;
               }
             } else addLog(L(`${obj.name}: ⚠ could not read the parent class ${_cand.toUpperCase()} (${_pr.error ?? 'not found'}) — its signatures are not known.`, `${obj.name}: ⚠ no se pudo leer la clase padre ${_cand.toUpperCase()} (${_pr.error ?? 'no encontrada'}) — no se conocen sus firmas.`), 'warn');
           }
