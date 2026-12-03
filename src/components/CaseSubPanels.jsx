@@ -1964,7 +1964,18 @@ ${sanitizeForJson(section)}`;
   }
 
   // ── Requirement traceability (src/lib/requirements.js) ──────
-  const canEditReqs = () => !analysisLocked && (auth.isAdmin || isCaseOwner);
+  // Who works on the analysis (requirements, questions, links to the customer, SAP checks): admins,
+  // managers, the case owner / assigned consultants, and area leaders — the case's own area leader
+  // or a leader of the case's SAP area — even when they are not assigned.
+  const [leaderAreas, setLeaderAreas] = useState(null);
+  useEffect(() => {
+    if (!auth.isAreaLeader || !auth.user?.id) { setLeaderAreas(null); return; }
+    supabase.from('area_leader_areas').select('area_sap').eq('user_id', auth.user.id)
+      .then(({ data }) => setLeaderAreas((data ?? []).map(r => r.area_sap)));
+  }, [auth.isAreaLeader, auth.user?.id]);
+  const isCaseAreaLeader = !!auth.user?.id && auth.isAreaLeader
+    && (caseData.area_leader_id === auth.user.id || (!!caseData.area_sap && (leaderAreas ?? []).includes(caseData.area_sap)));
+  const canEditReqs = () => !analysisLocked && (auth.isAdmin || auth.profile?.role === 'manager' || isCaseOwner || isCaseAreaLeader);
   const whoAmI = () => ({ by: auth.user?.id ?? null, name: auth.profile?.full_name ?? null });
   async function saveRequirements(next) {
     setRequirements(next);
@@ -7318,7 +7329,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
                               'Orden de lectura definido: el análisis los lee de arriba hacia abajo y un documento posterior prevalece sobre uno anterior (el cambio se anota, no se pregunta como ambigüedad).')
                           : L('Set the reading order with the arrows (e.g. the functional spec first, then the documents that update it). Without an order, differences between documents can become questions.',
                               'Define el orden de lectura con las flechas (p. ej. primero la EF y después los documentos que la actualizan). Sin orden, las diferencias entre documentos pueden convertirse en preguntas.')}</span>
-                        {(docOrder ?? []).length > 0 && !analysisLocked && (auth.isAdmin || isCaseOwner) && (
+                        {(docOrder ?? []).length > 0 && canEditReqs() && (
                           <button onClick={() => saveDocOrder([])} className="underline whitespace-nowrap">{L('Clear order', 'Quitar orden')}</button>
                         )}
                       </div>
@@ -7329,7 +7340,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
                       <div className="space-y-1.5">
                         {orderDocs(inputDocs).map((doc, idx, arr) => {
                           const st = docReadStatus(doc.file_name, doc.file_type);
-                          const canOrder = !analysisLocked && (auth.isAdmin || isCaseOwner) && arr.length > 1;
+                          const canOrder = canEditReqs() && arr.length > 1;
                           const move = dir => {
                             const ids = arr.map(d => d.id);
                             const j = idx + dir; if (j < 0 || j >= ids.length) return;
@@ -7790,7 +7801,7 @@ ${sapObjResult}`;
                   </div>
 
                   <CaseChecksPanel issues={caseChecks} resolved={checksResolved} loading={checksLoading} L={L}
-                    canEdit={!analysisLocked && (auth.isAdmin || isCaseOwner)} needsProject={!caseData.project_id}
+                    canEdit={canEditReqs()} needsProject={!caseData.project_id}
                     onRecheck={() => runCaseChecksNow()} onResolve={setCheckResolved} onUnresolve={k => setCheckResolved(k, null)}
                     onRemoveDoc={deleteDocument ? async (i) => {
                       const doc = (documents ?? []).find(d => i.key.endsWith(d.id));
