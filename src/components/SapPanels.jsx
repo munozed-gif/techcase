@@ -9717,6 +9717,7 @@ function TechTestsPanel({ caseData, auth, environments, enrichEnv, defaultEnvId,
   const [open, setOpen] = useState(() => new Set(stored.runs?.[0]?.id ? [stored.runs[0].id] : []));
   const [openStep, setOpenStep] = useState(() => new Set());
   const [histOpen, setHistOpen] = useState(false);   // run history folded by default
+  const [ttOpen, setTtOpen] = useState(true);       // card 'Technical tests'
   useEffect(() => { setRuns(settings[TECH_TEST_KEY]?.[caseId]?.runs ?? []); }, [settings[TECH_TEST_KEY]?.[caseId]?.runs?.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const env = environments.find(e => e.id === envId) ?? null;
   const objects = (settings.sap_blueprint?.[caseId]?.objects ?? []).filter(o => o.status !== 'skipped' && !o.mergedInto);
@@ -9917,8 +9918,17 @@ Answer ONLY with this JSON (texts in Spanish):
   const count = (r, k) => (r.steps ?? []).filter(x => x.result === k).length;
   const inp = 'w-full bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 rounded-xl px-3 py-2 text-sm text-gray-800 dark:text-white/80 focus:outline-none focus:ring-2 focus:ring-blue-500';
 
+  const lastRun = runs[0] ?? null;
   return (
     <div className="space-y-4">
+      {/* Card 1: the technical tests (environment, test data, run, runtime confirmations, run history) */}
+      <div className="rounded-2xl border border-gray-200 dark:border-white/10 p-3 space-y-4">
+      <button type="button" onClick={() => setTtOpen(v => !v)} className="w-full flex items-center gap-2 text-left">
+        {ttOpen ? <ChevronDown size={14} className="text-gray-500 flex-shrink-0" /> : <ChevronRight size={14} className="text-gray-500 flex-shrink-0" />}
+        <span className="text-sm font-semibold text-gray-800 dark:text-white/85">{L('Technical tests', 'Pruebas técnicas')}</span>
+        {lastRun && <span className={`text-[11px] truncate ${(V[lastRun.verdict] ?? V.error)[1]}`}>{L('last', 'última')}: {(V[lastRun.verdict] ?? V.error)[0]} · {new Date(lastRun.at).toLocaleString()}</span>}
+      </button>
+      {ttOpen && (<>
       <div className="grid grid-cols-1 sm:grid-cols-[16rem_1fr] gap-3">
         <label className="text-xs font-semibold text-gray-600 dark:text-white/50">{L('SAP environment of the tests', 'Ambiente SAP de las pruebas')}
           <select value={envId} onChange={e => { setEnvId(e.target.value); }} className={`${inp} mt-1`}>
@@ -10019,6 +10029,8 @@ Answer ONLY with this JSON (texts in Spanish):
             );
           })}
         </div>}
+      </div>
+      </>)}
       </div>
       <TechReportSection caseData={caseData} auth={auth} settings={settings} ssCtx={ssCtx} runs={runs} objects={objects} genModel={genModel} packageReq={packageReq} transportReq={transportReq}
         aiWithSap={aiWithSap} moduleHints={moduleHintsFor(objects)} envName={env?.name ?? ''}
