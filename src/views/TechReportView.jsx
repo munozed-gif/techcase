@@ -10,6 +10,21 @@ import { NovaLogo } from "../components/Sidebar.jsx";
 import { Tm } from "../components/BrandMark.jsx";
 
 const BG = { minHeight: "100dvh", background: "#0B0F1A", color: "#e5e7eb" };
+const BG_LIGHT = { minHeight: "100dvh", background: "#f1f5f9", color: "#0f172a" };
+// Light appearance (the viewer's system / browser setting): the page is written with dark classes; these rules
+// remap them inside .tr-light, except in the side bar (.tr-dark), which keeps the platform's dark look.
+const LIGHT_RULES = [
+  [".text-slate-100", "color:#0f172a"], [".text-slate-200", "color:#1e293b"], [".text-slate-300", "color:#334155"], [".text-slate-400", "color:#475569"],
+  [".text-slate-500", "color:#64748b"], [".text-green-300", "color:#15803d"], [".text-red-300", "color:#b91c1c"], [".text-amber-300", "color:#b45309"],
+  [".text-blue-300", "color:#1d4ed8"], [".text-green-400", "color:#16a34a"], [".text-red-400", "color:#dc2626"], [".text-amber-400", "color:#d97706"],
+  [".bg-slate-900", "background-color:#ffffff"], [".bg-slate-800\\/60", "background-color:#e2e8f0"], [".bg-slate-700\\/40", "background-color:#ffffff;box-shadow:0 1px 3px rgba(15,23,42,.08)"],
+  [".bg-slate-500\\/20", "background-color:rgba(100,116,139,.14)"], [".bg-\\[\\#111827\\]", "background-color:#ffffff"],
+  [".bg-\\[\\#0B0F1A\\]\\/95", "background-color:rgba(255,255,255,.96)"], [".border-white\\/10", "border-color:rgba(15,23,42,.12)"],
+  [".border-white\\/15", "border-color:rgba(15,23,42,.18)"], [".border-slate-500", "border-color:#94a3b8"],
+  [".hover\\:bg-white\\/5:hover", "background-color:rgba(15,23,42,.05)"], [".hover\\:text-blue-200:hover", "color:#1e40af"],
+  [".hover\\:text-slate-100:hover", "color:#0f172a"], ["input::placeholder, .tr-light textarea::placeholder", "color:#94a3b8"],
+];
+const LIGHT_CSS = LIGHT_RULES.map(([sel, decl]) => sel.split(", ").map(x => x.startsWith(".tr-light") ? x : `.tr-light ${x}:not(.tr-dark *)`).join(", ") + `{${decl}}`).join("\n");
 const card = "rounded-2xl border border-white/10 bg-[#111827] p-4 mb-3";
 const H2 = ({ children }) => <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">{children}</p>;
 const PILL = {
@@ -94,6 +109,31 @@ export default function TechReportView({ token }) {
   const [tDone, setTDone] = useState(false);
   const [tEdit, setTEdit] = useState(false);
   const [slide, setSlide] = useState(null);
+  // Follow the viewer's appearance (system / browser): dark or light, and its changes while the page is open.
+  const [dark, setDark] = useState(() => typeof window === "undefined" || !window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches);
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const on = e => setDark(e.matches);
+    mq.addEventListener?.("change", on);
+    return () => mq.removeEventListener?.("change", on);
+  }, []);
+  // The platform's theme class on <html> (from the signed-in user's setting) would override the page's colours:
+  // while the report is open, <html> follows the viewer's appearance; the user's theme comes back on leaving.
+  useEffect(() => {
+    const el = document.documentElement;
+    const apply = () => { if (el.classList.contains("arena-dark") !== dark) el.classList.toggle("arena-dark", dark); };
+    apply();
+    const t = setTimeout(apply, 0);
+    const mo = new MutationObserver(apply);
+    mo.observe(el, { attributes: true, attributeFilter: ["class"] });
+    return () => {
+      clearTimeout(t); mo.disconnect();
+      let userDark = true;
+      try { userDark = (localStorage.getItem("ui_theme") ?? "dark") === "dark"; } catch { /* default dark */ }
+      el.classList.toggle("arena-dark", userDark);
+    };
+  }, [dark]);
   // Height of the area between the fixed header and footer, for the cards.
   const mainRef = useRef(null);
   const [mainH, setMainH] = useState(600);
@@ -412,9 +452,10 @@ export default function TechReportView({ token }) {
   const firstSlide = slides[0]?.id;   // the report opens on the summary
 
   return (
-    <div className="arena-dark" style={{ ...BG, height: "100dvh", display: "flex", overflow: "hidden" }}>
+    <div className={dark ? "arena-dark" : "tr-light"} style={{ ...(dark ? BG : BG_LIGHT), height: "100dvh", display: "flex", overflow: "hidden" }}>
+      {!dark && <style>{LIGHT_CSS}</style>}
       {/* Side bar (full height): logo and name of the platform, case information */}
-      <aside className="hidden sm:flex flex-col w-56 lg:w-64 flex-shrink-0 border-r border-white/10 text-white"
+      <aside className="tr-dark arena-dark hidden sm:flex flex-col w-56 lg:w-64 flex-shrink-0 border-r border-white/10 text-white"
         style={{ background: "#0B0F1A", backgroundImage: "radial-gradient(circle at 50% -10%,rgba(79,110,247,.22) 0%,transparent 65%),linear-gradient(rgba(79,110,247,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(79,110,247,.07) 1px,transparent 1px)", backgroundSize: "100% 100%,48px 48px,48px 48px" }}>
         <div className="py-5 px-4 border-b border-blue-900 flex flex-col items-center gap-2 flex-shrink-0">
           <NovaLogo size={80} />
@@ -440,7 +481,7 @@ export default function TechReportView({ token }) {
       <div className="flex-1 min-w-0 flex flex-col">
       {/* Fixed header: report, case detail and lifecycle */}
       <header className="flex-shrink-0 border-b border-white/10 bg-[#0B0F1A]/95">
-        <div className="px-4 pt-3 pb-2">
+        <div className="px-4 sm:px-[72px] pt-3 pb-2">
           <div className="flex items-center gap-3">
             <div className="sm:hidden" style={{ position: "relative", zIndex: 0, isolation: "isolate" }}><NovaLandingMark size={36} /></div>
             <div className="min-w-0 flex-1">
@@ -461,7 +502,7 @@ export default function TechReportView({ token }) {
           <div className="overflow-x-auto -mx-1 px-1">
             <div className="relative flex items-start justify-between" style={{ minWidth: Math.max(480, flow.length * 72) }}>
               <div className="absolute top-3 left-3 right-3 h-0.5 z-0"
-                style={{ background: `linear-gradient(to right, #4F6EF7 ${progressPct}%, #334155 ${progressPct}%)` }} />
+                style={{ background: `linear-gradient(to right, #4F6EF7 ${progressPct}%, ${dark ? "#334155" : "#cbd5e1"} ${progressPct}%)` }} />
               {flow.map((st, i) => {
                 const done = curIsTerminal || i < curIdx;
                 const active = !curIsTerminal && i === curIdx;
@@ -469,12 +510,12 @@ export default function TechReportView({ token }) {
                 return (
                   <div key={st.key} className="relative z-10 flex flex-col items-center flex-1 gap-1">
                     <div className="w-6 h-6 rounded-full flex items-center justify-center"
-                      style={{ background: done || active ? st.color : "#111827", border: done || active ? "none" : "2px solid #334155",
+                      style={{ background: done || active ? st.color : (dark ? "#111827" : "#ffffff"), border: done || active ? "none" : `2px solid ${dark ? "#334155" : "#cbd5e1"}`,
                                boxShadow: active ? `0 0 0 4px ${st.color}40` : undefined }}>
                       {done ? <Check size={11} color="#fff" /> : <Icon size={11} color={active ? "#fff" : "#64748b"} />}
                     </div>
                     <span className="text-[10.5px] leading-tight font-semibold text-center px-0.5"
-                      style={{ color: active ? st.color : done ? "#cbd5e1" : "#64748b" }}>{stLabel(st.key, st.label)}</span>
+                      style={{ color: active ? st.color : done ? (dark ? "#cbd5e1" : "#334155") : "#64748b" }}>{stLabel(st.key, st.label)}</span>
                   </div>
                 );
               })}
@@ -510,7 +551,7 @@ export default function TechReportView({ token }) {
 
       {/* Fixed footer: who answers and the send button */}
       <footer className="flex-shrink-0 border-t border-white/10 bg-[#0B0F1A]/95">
-        <div className="px-3 sm:px-4 py-2 grid grid-cols-2 sm:flex sm:items-center gap-2">
+        <div className="px-3 sm:px-[72px] py-2 grid grid-cols-2 sm:flex sm:items-center gap-2">
           {footerMode ? (<>
             <input value={name} onChange={e => setName(e.target.value)} placeholder={footerMode === "results" ? "Nombre de quien hizo las pruebas" : "Su nombre"} className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm disabled:opacity-60" />
             <input value={email} onChange={e => setEmail(e.target.value)} type="email" placeholder="Correo" className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm disabled:opacity-60" />
@@ -526,7 +567,7 @@ export default function TechReportView({ token }) {
           )}
         </div>
         {(err || isDraft || (footerMode === "results" && resultsBlocked && !busy)) && (
-          <div className="px-4 pb-2 -mt-1">
+          <div className="px-4 sm:px-[72px] pb-2 -mt-1">
             {err ? <p className="text-xs text-red-300">{err}</p>
               : isDraft ? <p className="text-[11px] text-amber-300">Vista previa: puede probar el formulario; {alts.length ? "la decisión se confirma" : "los resultados se envían"} desde el informe enviado al cliente.</p>
               : <p className="text-[11px] text-slate-500">{!tResult ? "Elija el resultado general de las pruebas." : missingAns ? "Responda cada punto de la lista; los no satisfactorios necesitan una explicación." : !name.trim() || !emailOk ? "Escriba su nombre y un correo válido." : "Indique las incidencias."}</p>}
