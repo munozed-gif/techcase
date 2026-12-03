@@ -1973,10 +1973,16 @@ ${sanitizeForJson(section)}`;
   async function handleApplyAnswers() {
     const answered = questions.filter(q => q.status === 'answered' && q.answer?.trim());
     const list = inScope(requirements);
-    if (!answered.length || !list.length) return;
+    // Only answers given or changed since they were last applied propose changes; the earlier ones
+    // (already in the checklist) go as context, so an applied answer is not proposed again.
+    const isNew = q => { if (!answersAppliedAt) return true; const t = q.at || q.answeredAt; return !!t && t > answersAppliedAt; };   // same rule as pendingAnswerCount
+    const fresh = answered.filter(isNew);
+    const earlier = answered.filter(q => !isNew(q));
+    if (!fresh.length || !list.length) return;
     setApplyingAnswers(true); setReqError(null); setAnswerProposals(null);
     try {
-      const ansBlock = answered.map(q => `- ${q.id}: ${q.text}\n  ANSWER: ${q.answer}`).join('\n');
+      const ansBlock = fresh.map(q => `- ${q.id}: ${q.text}\n  ANSWER: ${q.answer}`).join('\n')
+        + (earlier.length ? `\n\nEARLIER ANSWERS — already applied to the requirements below; context only, never propose a change because of them:\n${earlier.map(q => `- ${q.id}: ${q.text}\n  ANSWER: ${q.answer}`).join('\n')}` : '');
       const ids = new Set(list.map(r => r.id));
       const all = [];
       let failed = 0;
@@ -1990,9 +1996,9 @@ Decide, for each requirement below (extracted earlier from the documents), wheth
 - "out_of_scope": an answer leaves it out of this phase / not wanted / postponed / pending a later approval;
 - "update": an answer changes what is required (different source, rule, object, profile, value…): give the requirement rewritten to match the answer, same subject, one or two sentences;
 - leave it out of the result when no answer affects it.
-Only use what the answers say. Cite the question ids that support each change. Keep "reason" under 20 words.
+Only use what the NEW answers say (the earlier ones are already applied). Cite the question ids that support each change. Keep "reason" under 20 words.
 
-ANSWERS:
+NEW ANSWERS:
 ${ansBlock}
 
 REQUIREMENTS:
