@@ -2,7 +2,7 @@
 // alternatives to choose from (the case waits on standby until the decision), pending items and the detail of
 // the last run. ?full=1 opens every step. A draft is shown as a preview without the decision form.
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Archive, Paperclip, Upload, BarChart2, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Code2, Flag, Inbox, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, Star, Target, UserCheck, Users, X, XCircle } from "lucide-react";
+import { AlertTriangle, Archive, Database, KeyRound, Paperclip, Truck, Upload, BarChart2, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Code2, Flag, Inbox, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, Star, Target, UserCheck, Users, X, XCircle } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
 import { CardCarousel } from "../components/CardCarousel.jsx";
@@ -48,6 +48,30 @@ const VERDICT = {
   ready_with_warnings: ["Listo, con advertencias", "bg-amber-500/15 text-amber-300"],
   not_ready: ["No está listo para las pruebas funcionales", "bg-red-500/15 text-red-300"],
 };
+
+// Tiles inside the cards: lighter than the card so each point stands out.
+const tile = "rounded-xl border border-white/15 bg-slate-700/40 p-3 shadow-sm";
+const DEV_ST = {
+  ok: [CheckCircle2, "Correcto", "border-green-500/60 bg-green-500/15 text-green-300"], fail: [XCircle, "Falla", "border-red-500/60 bg-red-500/15 text-red-300"],
+  partial: [AlertTriangle, "Parcial", "border-amber-500/60 bg-amber-500/15 text-amber-300"], pending: [Circle, "Pendiente", "border-slate-400/60 bg-slate-500/20 text-slate-200"],
+};
+// Categories of the pending items: "[Category] text" in the report, or guessed from the words of the item.
+const PEND_CAT = {
+  "Transporte": [Truck, "#60a5fa"], "Datos de prueba": [Database, "#fbbf24"], "Configuración": [SlidersHorizontal, "#a78bfa"],
+  "Código": [Code2, "#2dd4bf"], "Accesos y autorizaciones": [KeyRound, "#f87171"], "Limpieza": [Archive, "#94a3b8"],
+  "Pruebas funcionales": [Target, "#34d399"], "Otros": [Circle, "#cbd5e1"],
+};
+const PEND_RULES = [
+  ["Accesos y autorizaciones", /autoriza|acceso|permiso|rol(es)? /i], ["Limpieza", /elimin|limpieza|obsolet|bopf|borrad/i],
+  ["Transporte", /transport|orden(es)? |liberar|\bV01\b|\bQA\b|paquete|DS4K/i], ["Datos de prueba", /\bFU\b|unidad(es)? de flete|dato|maestro|ubicaci[oó]n|DELETE_IND/i],
+  ["Configuración", /layout|perfil|customizing|cockpit|filtro|configura/i], ["Código", /abap|c[oó]digo|clase|avisos|sintaxis|m[eé]todo/i],
+  ["Pruebas funcionales", /prueba|repetir|verificar en pantalla|CT-\d/i],
+];
+function pendingCategory(text) {
+  const m = String(text).match(/^\s*\[([^\]]+)\]\s*(.*)$/s);
+  if (m) return [Object.keys(PEND_CAT).find(k => k.toLowerCase() === m[1].trim().toLowerCase()) ?? m[1].trim(), m[2]];
+  return [(PEND_RULES.find(([, re]) => re.test(text)) ?? ["Otros"])[0], String(text)];
+}
 
 export default function TechReportView({ token }) {
   const wantFull = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("full") === "1";
@@ -163,6 +187,9 @@ export default function TechReportView({ token }) {
   const footerMode = alts.length ? (!decided && !isDraft && !r.expired ? "decide" : null) : (showResultsForm || isDraft ? "results" : null);
   const emailOk = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim());
   const resultsBlocked = busy || upBusy || !tResult || missingAns || !name.trim() || !emailOk || (tResult !== "ok" && !tInc.trim() && !checklist.some((t, i) => ansOf(t, i).result === "fail"));
+  const pendingGroups = Object.entries((c.pending ?? []).filter(p => String(p).trim()).reduce((acc, p) => {
+    const [cat, t] = pendingCategory(p); (acc[cat] = acc[cat] ?? []).push(t); return acc;
+  }, {})).sort((a, b) => Object.keys(PEND_CAT).indexOf(a[0]) - Object.keys(PEND_CAT).indexOf(b[0]));
   const slides = [
     { id: "summary", label: "Resumen", Icon: Target, content: (<div>
           <div className="flex flex-wrap gap-2 mb-2">
@@ -186,14 +213,19 @@ export default function TechReportView({ token }) {
           )}
     </div>) },
     sec.dev_status && c.dev_status?.length > 0 && { id: "dev", label: "Estado del desarrollo", Icon: Code2, content: (<div>
-            <div className="divide-y divide-white/10">
-              {c.dev_status.map((d, i) => (
-                <div key={i} className="py-2 flex flex-wrap items-start gap-2 text-sm">
-                  <span className="flex-1 min-w-[10rem] text-slate-100">{d.item}</span>
-                  <Pill k={d.status} />
-                  {d.comment && <span className="w-full text-xs text-slate-400">{d.comment}</span>}
-                </div>
-              ))}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+              {c.dev_status.map((d, i) => {
+                const [Ic, lbl, cls] = DEV_ST[d.status] ?? DEV_ST.pending;
+                return (
+                  <div key={i} className={tile}>
+                    <div className="flex items-start gap-2">
+                      <span className="flex-1 min-w-0 text-sm font-semibold text-slate-100">{d.item}</span>
+                      <span className={`flex-shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold ${cls}`}><Ic size={13} />{lbl}</span>
+                    </div>
+                    {d.comment && <p className="mt-1.5 text-xs text-slate-300">{d.comment}</p>}
+                  </div>
+                );
+              })}
             </div>
     </div>) },
     alts.length > 0 && { id: "alts", label: decided ? "Alternativas" : "Alternativas — elija una", Icon: Flag, content: (<div>
@@ -267,7 +299,7 @@ export default function TechReportView({ token }) {
                     {checklist.map((t, i) => {
                       const a = ansOf(t, i);
                       return (
-                        <div key={t.id ?? i} className="rounded-xl border border-white/10 p-2 mb-1.5">
+                        <div key={t.id ?? i} className={`${tile} mb-2`}>
                           <p className="text-sm text-slate-100">{i + 1}. {t.item}</p>
                           {t.expected && <p className="text-xs text-slate-400">Resultado esperado: {t.expected}</p>}
                           <div className="flex flex-wrap gap-2 mt-2">
@@ -322,7 +354,20 @@ export default function TechReportView({ token }) {
             {!isDraft && !results && r.expired && <p className="text-xs text-red-300">Este enlace venció. Pida uno nuevo al consultor.</p>}
     </div>) },
     sec.pending && c.pending?.filter(p => String(p).trim()).length > 0 && { id: "pending", label: "Pendientes", Icon: AlertTriangle, content: (<div>
-            <ul className="list-disc pl-5 space-y-1 text-sm text-slate-300">{c.pending.filter(p => String(p).trim()).map((p, i) => <li key={i}>{p}</li>)}</ul>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+              {pendingGroups.map(([cat, items]) => {
+                const [Ic, color] = PEND_CAT[cat] ?? PEND_CAT.Otros;
+                return (
+                  <div key={cat} className={tile} style={{ borderColor: color + "55" }}>
+                    <p className="flex items-center gap-2 text-sm font-semibold mb-1.5" style={{ color }}>
+                      <span className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: color + "22" }}><Ic size={15} /></span>
+                      {cat}<span className="text-[11px] text-slate-400 font-normal">({items.length})</span>
+                    </p>
+                    <ul className="list-disc pl-5 space-y-1 text-sm text-slate-200">{items.map((t, k) => <li key={k}>{t}</li>)}</ul>
+                  </div>
+                );
+              })}
+            </div>
     </div>) },
     (sec.run || full) && run.steps?.length > 0 && { id: "run", label: "Detalle de la última corrida", Icon: Play, content: (<div>
             <p className="text-xs text-slate-400 mb-2">
@@ -363,7 +408,7 @@ export default function TechReportView({ token }) {
     ["Ambiente de las pruebas", run.env ? `${run.env}${run.client ? ` · mandante ${run.client}` : ""}` : null],
     ["Fecha del informe", r.sent_at ? new Date(r.sent_at).toLocaleDateString("es") : null], ["Preparado por", r.creator_name], ["Veredicto", vl],
     ["Enlace válido hasta", r.expires_at ? new Date(r.expires_at).toLocaleDateString("es") : null]].filter(([, v]) => v);
-  const firstSlide = slides.find(s => s.id === (alts.length ? "alts" : "tests"))?.id ?? slides[0]?.id;
+  const firstSlide = slides[0]?.id;   // the report opens on the summary
 
   return (
     <div className="arena-dark" style={{ ...BG, height: "100dvh", display: "flex", overflow: "hidden" }}>
