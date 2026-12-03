@@ -629,6 +629,14 @@ function buildGenSuffix(genProfile, lang) {
 
 // Language line for analysis prompts that return JSON: text in the user's language,
 // keys and enum values unchanged so the app can still read them.
+// Two audiences in one JSON answer: texts that go into the case documents (requirements, questions,
+// spec) in the document language; explanations for the consultant (reasons, findings, evidence) in
+// the language of the signed-in user. English is named explicitly too, so neither side drifts.
+function mixedLangNote(docLang, userLang, docFields, userFields) {
+  const name = l => (l && l !== 'en' ? LANG_NAMES[l] ?? 'English' : 'English');
+  return `\n\nOUTPUT LANGUAGE: write ${docFields.map(f => `"${f}"`).join(', ')} in ${name(docLang)} (it goes into the case documents) and ${userFields.map(f => `"${f}"`).join(', ')} in ${name(userLang)} (the language of the consultant reading it). Keep JSON keys, enum values, SAP object names, tool names and quoted system output exactly as they are.`;
+}
+
 function jsonLangNote(lang) {
   const langName = lang && lang !== 'en' ? LANG_NAMES[lang] ?? null : null;
   return langName
@@ -1981,7 +1989,8 @@ ${sanitizeForJson(section)}`;
     if (!fresh.length || !list.length) return;
     setApplyingAnswers(true); setReqError(null); setAnswerProposals(null);
     try {
-      const ansBlock = fresh.map(q => `- ${q.id}: ${q.text}\n  ANSWER: ${q.answer}`).join('\n')
+      const by = q => (q.via === 'sap' ? 'the SAP system' : q.via === 'customer' ? 'the customer' : q.via === 'assumption' ? 'assumption confirmed' : 'the consultant team');
+      const ansBlock = fresh.map(q => `- ${q.id}: ${q.text}\n  ANSWER (by ${by(q)}): ${q.answer}`).join('\n')
         + (earlier.length ? `\n\nEARLIER ANSWERS — already applied to the requirements below; context only, never propose a change because of them:\n${earlier.map(q => `- ${q.id}: ${q.text}\n  ANSWER: ${q.answer}`).join('\n')}` : '');
       const ids = new Set(list.map(r => r.id));
       const all = [];
@@ -1996,7 +2005,7 @@ Decide, for each requirement below (extracted earlier from the documents), wheth
 - "out_of_scope": an answer leaves it out of this phase / not wanted / postponed / pending a later approval;
 - "update": an answer changes what is required (different source, rule, object, profile, value…): give the requirement rewritten to match the answer, same subject, one or two sentences;
 - leave it out of the result when no answer affects it.
-Only use what the NEW answers say (the earlier ones are already applied). Cite the question ids that support each change. Keep "reason" under 20 words.
+Only use what the NEW answers say (the earlier ones are already applied). Cite the question ids that support each change. Keep "reason" under 20 words and say who decided it as given in each answer (customer, consultant team, SAP system) — never call a team decision a customer confirmation.
 
 NEW ANSWERS:
 ${ansBlock}
@@ -2005,7 +2014,7 @@ REQUIREMENTS:
 ${part.map(r => `- ${r.id}: ${r.text}`).join('\n')}
 
 Respond with ONLY a JSON array (empty if nothing changes), no markdown fences:
-[{ "id": "REQ-05", "action": "out_of_scope" | "update", "text": "new requirement text (only for update)", "reason": "short reason citing the answer", "questions": ["Q-03"] }]${jsonLangNote(specLang())}`;
+[{ "id": "REQ-05", "action": "out_of_scope" | "update", "text": "new requirement text (only for update)", "reason": "short reason citing the answer", "questions": ["Q-03"] }]${mixedLangNote(specLang(), lang, ['text'], ['reason'])}`;
         const raw = await callClaude({ feature: 'spec_requirements', model: analysisModel,
           system: 'You are an SAP senior functional consultant keeping the requirements checklist in line with the customer answers. Respond ONLY with a valid JSON array.',
           messages: [{ role: 'user', content: prompt }], max_tokens: pol.apply_answers.max_tokens }).catch(() => null);
@@ -2154,7 +2163,7 @@ ${list.length > part.length ? `OTHER REQUIREMENTS of the checklist (context only
 ${part.map(r => `- ${r.id} [${r.kind ?? ''}] ${r.text}`).join('\n')}
 
 Respond with ONLY a JSON array, one item per requirement, no markdown fences:
-[{ "id": "REQ-01", "verdict": "confirmed" | "corrected" | "not_verifiable", "answer": "what was confirmed / the difference found (empty for not_verifiable)", "evidence": "tool + object or query → result", "text": "the corrected requirement (only for corrected)" }]${jsonLangNote(specLang())}`;
+[{ "id": "REQ-01", "verdict": "confirmed" | "corrected" | "not_verifiable", "answer": "what was confirmed / the difference found (empty for not_verifiable)", "evidence": "tool + object or query → result", "text": "the corrected requirement (only for corrected)" }]${mixedLangNote(specLang(), lang, ['text'], ['answer', 'evidence'])}`;
       // In parts: one answer for a long checklist is cut off by the output limit (only the first part got verified).
       const bs = Math.max(1, pol.live_check.verify_batch || 8);
       const parsed = [];
@@ -2259,7 +2268,7 @@ QUESTIONS:
 ${open.map(q => `- ${q.id} [${q.area ?? ''} · ${q.kind ?? ''}] ${q.text}${q.sources ? `\n  Sources: ${q.sources}` : ''}`).join('\n')}
 
 Respond with ONLY a JSON array, one item per question, no markdown fences:
-[{ "id": "Q-01", "verdict": "resolved" | "refuted" | "partial" | "customer", "answer": "the fact found / why the premise is wrong / the part answered (empty for customer)", "evidence": "tool + object or query → result", "question": "the rewritten question (only for partial)" }]${jsonLangNote(specLang())}`;
+[{ "id": "Q-01", "verdict": "resolved" | "refuted" | "partial" | "customer", "answer": "the fact found / why the premise is wrong / the part answered (empty for customer)", "evidence": "tool + object or query → result", "question": "the rewritten question (only for partial)" }]${mixedLangNote(specLang(), lang, ['answer', 'question'], ['evidence'])}`;
       const raw = await callClaude({ feature: 'spec_questions_sap', model: analysisModel,
         system: 'You are an SAP technical consultant with live, read-only access to the customer system. You check questions against the system before they are sent to the customer. Respond ONLY with a valid JSON array.',
         messages: [{ role: 'user', content: prompt }], max_tokens: pol.max_tokens.question_verify, mcp_servers: mcp });
