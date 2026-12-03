@@ -2,7 +2,7 @@
 // customer-side people of the case, checked by default, plus names / e-mails typed by hand), copy the link
 // and send it by e-mail. The link is created on the first copy / send; the page opens in the language of the
 // user who copies or sends it.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy, HelpCircle, Loader2, Mail, Plus, X } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { buildEmailHtml } from "../lib/utils.js";
@@ -22,6 +22,7 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
   const [copied, setCopied] = useState(false);
   const [msg, setMsg] = useState(null);
   const [err, setErr] = useState(null);
+  const sending = useRef(false);
   const areaLabel = target.area ? qAreaName(target.area, lang, areas) : null;
   const count = target.link ? (target.link.questions ?? []).length : target.count;
 
@@ -52,8 +53,10 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
     })().catch(() => {});
   }, [caseId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // One e-mail per address (a person checked and also typed by hand gets it once).
   const recipients = [...people.filter(p => p.checked).map(p => ({ name: p.name, email: p.email, role: p.role })),
-    ...extra.filter(x => EMAIL_RE.test(x.email.trim())).map(x => ({ name: x.name.trim(), email: x.email.trim(), role: 'manual' }))];
+    ...extra.filter(x => EMAIL_RE.test(x.email.trim())).map(x => ({ name: x.name.trim(), email: x.email.trim(), role: 'manual' }))]
+    .filter((r, i, a) => a.findIndex(y => y.email.toLowerCase() === r.email.toLowerCase()) === i);
   const badExtra = extra.some(x => x.email.trim() && !EMAIL_RE.test(x.email.trim()));
 
   async function getLink() {
@@ -104,16 +107,26 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
   async function send() {
     if (!recipients.length) { setErr(L('Choose or type at least one recipient.', 'Elija o escriba al menos un destinatario.')); return; }
     if (badExtra) { setErr(L('Check the e-mail addresses typed.', 'Revise los correos escritos.')); return; }
+    if (sending.current) return;
+    sending.current = true;
     setBusy('send'); setErr(null); setMsg(null);
     try {
       const l = await getLink();
       const { title, html } = email(l);
       const { data, error } = await supabase.rpc('spec_questions_send', { p_link: l.id, p_recipients: recipients, p_subject: title, p_html: html, p_app_url: window.location.origin, p_lang: lang });
       if (error) throw error;
-      setMsg(L(`E-mail queued for ${data.emails} recipient(s). It usually arrives within a minute.`, `Correo en cola para ${data.emails} destinatario(s). Suele llegar en un minuto.`));
-      setPeople(p => p.map(x => (x.checked ? { ...x, sent: true } : x)));
+      setMsg(L(`E-mail queued for ${data.emails} recipient(s). It usually arrives within a minute.`, `Correo en cola para ${data.emails} destinatario(s). Suele llegar en un minuto.`)
+        + (data.skipped ? L(` ${data.skipped} skipped: already sent in the last 10 minutes.`, ` ${data.skipped} omitido(s): ya se envió en los últimos 10 minutos.`) : ''));
+      // Sent: uncheck them and clear the typed rows, so another click does not send the same e-mail again
+      // (to re-send, check the person again). Typed people stay listed as sent.
+      const typed = extra.filter(x => EMAIL_RE.test(x.email.trim()));
+      setPeople(p => [...p.map(x => (x.checked ? { ...x, sent: true, checked: false } : x)),
+        ...typed.filter(x => !p.some(y => y.email.toLowerCase() === x.email.trim().toLowerCase()))
+          .map(x => ({ key: `m:${x.email.trim()}`, name: x.name.trim(), email: x.email.trim(), role: 'manual', label: L('Typed', 'Escrito'), sent: true, checked: false }))]);
+      setExtra([{ name: '', email: '' }]);
       onDone?.();
     } catch (e) { setErr(e?.message ?? String(e)); }
+    sending.current = false;
     setBusy(null);
   }
 
@@ -134,6 +147,7 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
 
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-white/50 mb-1">{L('Recipients', 'Destinatarios')}</p>
+          {people.some(p => p.sent) && <p className="text-[10px] text-gray-400 mb-1">{L('Already sent: check the person again to re-send.', 'Ya enviados: marque de nuevo a la persona para reenviar.')}</p>}
           {people.length > 0 ? (
             <div className="space-y-1">
               {people.map(p => (
