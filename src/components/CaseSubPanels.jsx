@@ -2103,6 +2103,79 @@ Respond with ONLY a JSON array, no markdown fences:
     setQuestions(next);
     try { await saveAiNotesPatch({ questions: next }); } catch (_) {}
   }
+  // ── Questions checked in the connected SAP system ──────────
+  // The questions step has no system access; this step gives the open questions to the AI with the
+  // case's live SAP tools (read only). A question the system answers is recorded as answered (via
+  // 'sap', with the evidence); one whose premise the system refutes is discarded with the reason;
+  // one it answers in part keeps only what the customer must still say. Runs with the same live
+  // check settings as the analysis (generation context / client / case).
+  const [qVerify, setQVerify] = useState(null);   // null | 'running' | { at, resolved, refuted, partial, skipped? }
+  async function verifyQuestionsInSap(qs = questions) {
+    const open = (qs ?? []).filter(q => q.status === 'open' && q.text?.trim());
+    if (!open.length) return qs;
+    const wantLive = (effectiveBaseCheck || caseLiveCheck === true) && caseLiveCheck !== false;
+    const skip = reason => { setQVerify({ at: new Date().toISOString(), skipped: reason }); return qs; };
+    if (!wantLive) return skip(L('the live SAP check is off for this case', 'la verificación SAP en vivo está desactivada para este caso'));
+    setQVerify('running');
+    try {
+      let connOk = sapConnTest?.ok === true;
+      if (!connOk) {
+        if (!sapConnCfg) return skip(L('no SAP environment is set up for this case or project', 'no hay un ambiente SAP configurado para este caso o proyecto'));
+        const r = await testSapConnection();
+        connOk = r?.ok === true;
+        if (!connOk) return skip(L('the SAP connection failed: ', 'la conexión SAP falló: ') + (r?.message ?? ''));
+      }
+      const mcp = await buildMcpConfig(undefined, { connOk });
+      if (!mcp?.length) return skip(L("the environment's SAP access could not be prepared", 'no se pudo preparar el acceso SAP del ambiente'));
+      const env = sapConnCfg?.name ?? null;
+      const inS = inScope(requirements ?? []);
+      const prompt = `You have READ-ONLY access to the customer's SAP system through the SAP tools. Below are the questions prepared for the customer of this case. Before they are sent, answer in the system everything the system can answer, so the customer is only asked what only the customer knows.
+
+For EACH question decide one verdict:
+- "resolved": the system answers it completely (an object exists or not, method / parameter / field / component names, which function module, include or screen an enhancement uses, where a field is, domain values, release / version from CVERS, existing indexes, enhancement projects or implementations, data that exists for tests). Give the answer as a fact.
+- "refuted": the premise of the question is wrong, so it must not be asked (e.g. a "contradiction" that is not one). Say why.
+- "partial": the system answers part of it. Give what it answers and rewrite the question with ONLY what the customer must still decide.
+- "customer": only the customer can answer (business decisions, scope, approvals, dates, production volumes, roles, test scenarios, naming codes of their project). Leave it.
+Know SAP customer exits (SMOD / CMOD): MODSAP lists the components an enhancement OFFERS (function exits E, screen exits S, menu exits C, customer includes T such as CI_*). Customer includes and the subscreens of screen exits (function group SAPLX*) do not exist until the customer creates them from CMOD — their absence is expected, not a contradiction, and creating them is not a modification. Check which enhancement projects use an enhancement in MODACT / MODATTR, and the include of a function exit in the function module's source (e.g. EXIT_SAPLCATS_006 → INCLUDE ZXCATU..).
+Verify, never guess: use the tools (searchObject, objectStructure, ddicElement, getObjectSource, runQuery / tableContents with SELECT on DD02L, DD03L, DD07L, DD12L, MODSAP, MODACT, TFDIR, CVERS, SEOCOMPO, …). Base every verdict except "customer" on what a tool returned, and quote it in "evidence" (tool, object or query, and the result). If a check fails or is not possible, use "customer". Never create, change, activate, lock or release anything.
+
+CASE: ${caseData.title}
+${caseData.description ? `Description: ${String(caseData.description).slice(0, 1500)}\n` : ''}${inS.length ? `Requirements:\n${inS.map(r => `- ${r.id}: ${r.text}`).join('\n')}\n` : ''}
+QUESTIONS:
+${open.map(q => `- ${q.id} [${q.area ?? ''} · ${q.kind ?? ''}] ${q.text}${q.sources ? `\n  Sources: ${q.sources}` : ''}`).join('\n')}
+
+Respond with ONLY a JSON array, one item per question, no markdown fences:
+[{ "id": "Q-01", "verdict": "resolved" | "refuted" | "partial" | "customer", "answer": "the fact found / why the premise is wrong / the part answered (empty for customer)", "evidence": "tool + object or query → result", "question": "the rewritten question (only for partial)" }]${jsonLangNote(specLang())}`;
+      const raw = await callClaude({ feature: 'spec_questions_sap', model: analysisModel,
+        system: 'You are an SAP technical consultant with live, read-only access to the customer system. You check questions against the system before they are sent to the customer. Respond ONLY with a valid JSON array.',
+        messages: [{ role: 'user', content: prompt }], max_tokens: pol.max_tokens.question_verify, mcp_servers: mcp });
+      const parsed = parseJsonArray(raw, 'questions');
+      if (!parsed) throw new Error(L('The SAP check of the questions could not be read — run it again.', 'No se pudo leer la verificación SAP de las preguntas — ejecútela de nuevo.'));
+      const at = new Date().toISOString();
+      const who = { by: auth.user?.id ?? null, name: `SAP${env ? ` · ${env}` : ''}`, at };
+      const byId = new Map(parsed.filter(x => x?.id).map(x => [String(x.id), x]));
+      const count = { resolved: 0, refuted: 0, partial: 0 };
+      const next = (qs ?? []).map(q => {
+        const v = q.status === 'open' ? byId.get(q.id) : null;
+        const answer = String(v?.answer ?? '').trim(), evidence = String(v?.evidence ?? '').trim();
+        const verified = { at, env, verdict: v?.verdict, answer, evidence };
+        if (v?.verdict === 'resolved' && answer && evidence) { count.resolved++; return { ...q, status: 'answered', answer, via: 'sap', verified, ...who }; }
+        if (v?.verdict === 'refuted' && answer && evidence) { count.refuted++; return { ...q, status: 'discarded', reason: answer, via: 'sap', verified, ...who }; }
+        if (v?.verdict === 'partial' && answer && evidence && String(v.question ?? '').trim()) {
+          count.partial++;
+          return { ...q, text: String(v.question).trim(), originalText: q.originalText ?? q.text, verified };
+        }
+        return q;
+      });
+      setQuestions(next);
+      await saveAiNotesPatch({ questions: next, questionsSapCheck: { at, env, ...count } });
+      setQVerify({ at, env, ...count });
+      return next;
+    } catch (e) {
+      setQVerify({ at: new Date().toISOString(), error: e.message });
+      return qs;
+    }
+  }
   async function handleExtractQuestions(opts = {}) {
     const summaryIn = opts.summary !== undefined ? opts.summary : requestSummary;
     const reqs = opts.reqs ?? requirements;
@@ -2114,7 +2187,9 @@ Respond with ONLY a JSON array, no markdown fences:
 - CONTRADICTIONS between the documents (or within one): e.g. the spec says one value and the test matrix another;
 - AMBIGUITIES: rules or terms that can be read in more than one way;
 - MISSING INFORMATION needed to specify a requirement (values, tables, conditions, volumes, users).
-Only real, specific points — quote both sides of a contradiction with its source. Do not ask about things the documents answer. For each one propose the assumption the spec will use if the customer does not answer.${(docOrderRef.current ?? []).length ? `
+Only real, specific points — quote both sides of a contradiction with its source. Do not ask about things the documents answer. For each one propose the assumption the spec will use if the customer does not answer.
+Ask the customer only what the customer has to decide or knows (business rules, scope, approvals, dates, production volumes, roles, test scenarios, naming codes of their project). Facts of the SAP system (whether an object exists, method / parameter / field names, which function module or include an enhancement uses, release and version, existing indexes or implementations) are checked by the team in the connected system right after this step — do not phrase them as a request for the customer to look things up.
+SAP customer exits (SMOD / CMOD): the components an enhancement lists (MODSAP: function exits E, screen exits S, menu exits C, customer includes T such as CI_*) are what it OFFERS. Customer includes (CI_*) and the subscreens of screen exits (in the SAPLX* function group) do not exist until the customer creates them from CMOD: their absence is expected, never a contradiction, and creating them is not a modification of the SAP standard.${(docOrderRef.current ?? []).length ? `
 The documents have a READING ORDER (see the note above them): a difference that a later document resolves is an update, not a contradiction — never turn it into a question.` : ''}
 
 Case: ${caseData.title}
@@ -2143,6 +2218,8 @@ ${JSON.stringify(pol.question_areas.map(a => [a.key, a.label_en])) === JSON.stri
       result = next;
     } catch (e) { setQError(e.message); }
     setQLoading(false);
+    // What the connected SAP system can answer is answered there, not sent to the customer.
+    if (result && pol.auto_steps.verify_questions_in_sap) result = (await verifyQuestionsInSap(result)) ?? result;
     // Global review of the whole analysis, right after the questions.
     if (result && pol.auto_steps.review_after_questions) await handleGlobalReview({ summary: summaryIn, reqs, questions: result });
     return result;
@@ -7639,7 +7716,8 @@ ${sapObjResult}`;
                   <QuestionsPanel questions={questions} onChange={saveQuestions} onExtract={() => handleExtractQuestions()}
                       loading={qLoading} error={qError} warning={truncMsg('questions')} areas={pol.question_areas} canEdit={canEditReqs()} state={analysisState('questions')} L={L} lang={lang}
                       who={{ id: auth.user?.id ?? null, name: auth.profile?.full_name ?? null }} links={qLinks}
-                      onSendLink={sendQuestionsLink} onCopyLink={copyQuestionsLink} onRevokeLink={revokeQuestionsLink} copiedId={qCopied} />
+                      onSendLink={sendQuestionsLink} onCopyLink={copyQuestionsLink} onRevokeLink={revokeQuestionsLink} copiedId={qCopied}
+                      onVerifySap={() => verifyQuestionsInSap()} sapCheck={qVerify ?? notesRef.current?.questionsSapCheck ?? null} />
                   {/* Global review and next steps (runs after the questions) */}
                   <div id="global-review" className="bg-white border border-gray-200 rounded-xl p-4 space-y-3 scroll-mt-4">
                     <SectionHeader Icon={ClipboardCheck} title={L('Compiled context review and next steps', 'Revisión del compilado y próximos pasos')}
@@ -7807,7 +7885,8 @@ ${sapObjResult}`;
                   <QuestionsPanel questions={questions} onChange={saveQuestions} onExtract={() => handleExtractQuestions()}
                     loading={qLoading} error={qError} warning={truncMsg('questions')} areas={pol.question_areas} canEdit={canEditReqs()} state={analysisState('questions')} L={L} lang={lang}
                     who={{ id: auth.user?.id ?? null, name: auth.profile?.full_name ?? null }} links={qLinks}
-                    onSendLink={sendQuestionsLink} onCopyLink={copyQuestionsLink} onRevokeLink={revokeQuestionsLink} copiedId={qCopied} />
+                    onSendLink={sendQuestionsLink} onCopyLink={copyQuestionsLink} onRevokeLink={revokeQuestionsLink} copiedId={qCopied}
+                      onVerifySap={() => verifyQuestionsInSap()} sapCheck={qVerify ?? notesRef.current?.questionsSapCheck ?? null} />
               </div>
             )}
 
