@@ -2667,7 +2667,7 @@ ${md}`;
     if (std.changeLogTemplate) lines.push(`Change-log template: ${std.changeLogTemplate}`);
     if (std.authorId)         lines.push(`Default author ID: ${std.authorId}`);
 
-    const docNames = blocks.map(b => (b.text.match(/^\[ABAP Standards Document: ([^\]]+)\]/) ?? [])[1]).filter(Boolean);
+    const docNames = blocks.filter(b => b.type === 'text' && typeof b.text === 'string').map(b => (b.text.match(/^\[ABAP Standards Document: ([^\]]+)\]/) ?? [])[1]).filter(Boolean);
     let contextText = '';
     if (hasDocs) {
       contextText = `\n\n## Project ABAP Naming & Coding Standards (MANDATORY)\n`
