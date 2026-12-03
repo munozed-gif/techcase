@@ -10394,13 +10394,15 @@ Answer ONLY with JSON:
           <div>
             <p className="text-xs font-semibold text-gray-600 dark:text-white/55 mb-1">{L('Status of the development', 'Estado del desarrollo')}</p>
             {(draft.content.dev_status ?? []).map((d, i) => (
-              <div key={i} className="flex gap-1 mb-1">
-                <input value={d.item} onChange={e => setC({ dev_status: draft.content.dev_status.map((x, k) => k === i ? { ...x, item: e.target.value } : x) })} className={`${inp} flex-1`} />
-                <select value={d.status} onChange={e => setC({ dev_status: draft.content.dev_status.map((x, k) => k === i ? { ...x, status: e.target.value } : x) })} className={`${inp} w-28`}>
+              <div key={i} className="mb-2 rounded-lg border border-gray-200 dark:border-white/10 p-2 space-y-1">
+                <div className="flex gap-1 items-center">
+                <input value={d.item} placeholder={L('Point of the development', 'Punto del desarrollo')} onChange={e => setC({ dev_status: draft.content.dev_status.map((x, k) => k === i ? { ...x, item: e.target.value } : x) })} className={`${inp} flex-1 min-w-0`} />
+                <select value={d.status} onChange={e => setC({ dev_status: draft.content.dev_status.map((x, k) => k === i ? { ...x, status: e.target.value } : x) })} className={`${inp} !w-32 flex-shrink-0`}>
                   {[['ok', L('Correct', 'Correcto')], ['fail', L('Fail', 'Falla')], ['partial', L('Partial', 'Parcial')], ['pending', L('Pending', 'Pendiente')]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </select>
-                <input value={d.comment ?? ''} onChange={e => setC({ dev_status: draft.content.dev_status.map((x, k) => k === i ? { ...x, comment: e.target.value } : x) })} className={`${inp} flex-1`} />
-                <button type="button" onClick={() => setC({ dev_status: draft.content.dev_status.filter((_, k) => k !== i) })} className="text-gray-400 hover:text-red-600 px-1"><X size={12} /></button>
+                <button type="button" onClick={() => setC({ dev_status: draft.content.dev_status.filter((_, k) => k !== i) })} className="text-gray-400 hover:text-red-600 px-1 flex-shrink-0"><X size={12} /></button>
+                </div>
+                <input value={d.comment ?? ''} placeholder={L('Comment (what was verified or what is missing)', 'Comentario (qué se verificó o qué falta)')} onChange={e => setC({ dev_status: draft.content.dev_status.map((x, k) => k === i ? { ...x, comment: e.target.value } : x) })} className={`${inp} text-xs`} />
               </div>
             ))}
           </div>
