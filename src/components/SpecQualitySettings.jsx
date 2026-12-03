@@ -7,7 +7,7 @@ import { DEFAULT_SPEC_HOURS, specHoursSettings } from "../lib/specHours.js";
 import { KIND_LABEL } from "../lib/specDiff.js";
 import { ProjectRulesEditor } from "./ProjectRulesEditor.jsx";
 import { DEV_PLAN_DEFAULTS, SPEC_NAMES, devPlanSettings } from "../lib/devPlanBase.js";
-import { SPEC_ANALYSIS_DEFAULTS, SIGNOFF_CONDITIONS, DOC_SUMMARY_DEFAULT_MODEL, specAnalysisPolicy } from "../lib/specAnalysisPolicy.js";
+import { SPEC_ANALYSIS_DEFAULTS, SIGNOFF_CONDITIONS, DOC_SUMMARY_DEFAULT_MODEL, DEFAULT_SAP_VERIFY_RULES, specAnalysisPolicy } from "../lib/specAnalysisPolicy.js";
 
 const KIND_ORDER = ['table', 'ddic', 'message', 'class', 'enhancement', 'function', 'program', 'report', 'service', 'fiori', 'integration', 'form', 'auth', 'config', 'transaction', 'other'];
 
@@ -327,6 +327,13 @@ function AnalysisPolicySettings({ ssCtx }) {
         </div>
         {Check({ sec: 'live_check', k: 'existing_dev', label: 'Buscar el desarrollo existente del caso', hint: 'En la verificación en vivo, busca en SAP lo ya construido para el caso (órdenes cuyo texto nombra el caso, objetos del paquete del caso, textos con la referencia del caso), qué hace cada objeto y si sirve. La spec marca cada objeto como Nuevo, Modificar o Reutilizar y las horas se ajustan (Catálogo de horas → Objetos que ya existen en SAP).' })}
         {Check({ sec: 'live_check', k: 'badi_search', label: 'Buscar BAdIs liberadas', hint: 'En la verificación en vivo, busca las BAdIs y puntos de ampliación liberados (C0/C1) del área del requerimiento, con su interfaz y si sirven para el caso.' })}
+        <label className="block text-xs text-gray-700"><span className="font-semibold">Reglas de la verificación en SAP</span>
+          <span className="block text-gray-500">Se envían a la IA cuando verifica los requerimientos y las preguntas en el sistema SAP conectado (solo lectura): errores a evitar y qué revisar siempre. Aplican a todos los casos; se pueden ampliar con reglas de otras verticales o clientes. Vacío = sin reglas adicionales.</span>
+          <textarea rows={10} value={draft.live_check.verify_rules ?? ''} onChange={e => set('live_check', 'verify_rules', e.target.value)} className={`${txt} mt-1 font-mono`} />
+        </label>
+        {(draft.live_check.verify_rules ?? '') !== DEFAULT_SAP_VERIFY_RULES && (
+          <button type="button" onClick={() => set('live_check', 'verify_rules', DEFAULT_SAP_VERIFY_RULES)} className="text-xs text-violet-700 underline">Restaurar las reglas por defecto</button>
+        )}
       </div>
 
       <div className={box}>
