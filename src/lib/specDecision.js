@@ -56,7 +56,7 @@ export function decisionContextBlock(dec) {
 }
 
 // Prompt of the read-only investigation of the chosen alternative.
-export function decisionInvestigationPrompt(dec, caseData, { instructions = "", previousObjects = [], maxCalls = 40, moduleHints = "" } = {}) {
+export function decisionInvestigationPrompt(dec, caseData, { instructions = "", previousObjects = [], maxCalls = 40, moduleHints = "", uiRule = UI_LAYER_RULE } = {}) {
   return `INVESTIGATE, in the live SAP system and with READ-ONLY tools only (runQuery / tableContents / searchObject / objectStructure / getObjectSource / syntaxCheck / ddicElement; never create, change, lock or activate anything; at most ${maxCalls} tool calls), HOW TO BUILD the alternative the customer chose for this case, so the specification can be regenerated on facts.
 
 Case: ${caseData.title ?? ""}
@@ -72,7 +72,7 @@ Rules:
 - The customer already chose this alternative${/^no/i.test(String(dec.chosen.clean_core ?? "")) ? " knowing it is NOT Clean Core (an approved exception)" : ""}. Do not conclude that it cannot be built only because no RELEASED extension point exists: when the alternative is an exception (Post-Exit, implicit enhancement, modification of a standard method's result), find the exact standard class and method where it goes (the method that fills the data the requirement needs), check that the method can take an implicit enhancement (not a kernel / SAP-internal module) and report it as the extension point with clean_core "No". Say it cannot be built only when no such point exists at all.
 - Keep the objects the chosen alternative still needs (e.g. custom fields that are the columns shown on screen are Reuse, even when their value is no longer stored). Mark Remove only what the chosen alternative really does not use.
 - Leave out what the specification puts out of scope.
-- ${UI_LAYER_RULE}
+- ${uiRule}
 Never invent a name: list only what the tools returned; if something could not be read, say which query failed.
 
 Answer ONLY with JSON:

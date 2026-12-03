@@ -12,7 +12,7 @@ import {
 import { supabase } from "../lib/supabase.js";
 import { specPackage, specTransportDescription, pickPlanSpec } from "../lib/devPlanBase.js";
 import { PIPELINE_OBJECT_TYPE_DEFAULTS, TRANSPORT_ENV_DEFAULTS } from "../lib/sapPipelineDefaults.js";
-import { DEFAULT_MODULE_HINTS, UI_LAYER_RULE } from "../lib/moduleHints.js";
+import { DEFAULT_MODULE_HINTS, UI_LAYER_RULE, uiLayerRule } from "../lib/moduleHints.js";
 import { readObjects as readSpecObjects } from "../lib/specHours.js";
 import { bridgeAuthHeaders, appAccessToken, resolveVmUrl } from "../lib/bridgeAuth.js";
 import { sapHasPassword, sapMcpAuthToken, storeSapEnvPasswords } from "../lib/sapCreds.js";
@@ -248,6 +248,20 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   tech_test_max_tokens:       8000,
   tech_test_max_tool_calls:   40,
   tech_test_keep_runs:        30,         // runs kept in the history of each case
+  tech_test_split:            'on',       // 'on' | 'off' — run the technical tests in two AI calls (objects / data and logic), half of the SAP tool calls each
+  tech_test_source_objects:   4,          // objects whose source the platform reads by its explicit ADT path and gives to the test (enhancement code)
+  tech_test_source_chars:     12000,      // characters of each of those sources
+  runtime_confirmations_keep: 20,         // runtime confirmations kept per case
+  retry_max_tokens:           32000,      // an AI answer cut by max_tokens (generated code, technical tests, JSON repair) is asked again with at least this (max 64000)
+  ui_layer_rule:              '',         // '' = the platform default (moduleHints.js UI_LAYER_RULE): rule added to every SAP investigation
+  locked_object_transport:    'use',      // 'use' | 'stop' — object already locked in another transport request: write it there (warning) or stop
+  coverage_accept:            'all',      // 'all' | 'leads' | 'off' — who may accept the gaps of a coverage check with a reason
+  tech_report_checklist_min:  3,          // points of the functional tests checklist the AI proposes
+  tech_report_checklist_max:  12,
+  tech_report_files_max:      10,         // attachments per functional test result
+  tech_report_file_mb:        10,         // MB per attachment (storage limit 10)
+  tech_report_link_days:      30,         // days the report link is valid
+  tech_report_pending_categories: 'Transporte | #60a5fa | transport, orden, liberar, V01, QA, paquete, DS4K\nDatos de prueba | #fbbf24 | FU, unidad de flete, dato, maestro, ubicación, DELETE_IND\nConfiguración | #a78bfa | layout, perfil, customizing, cockpit, filtro, configura\nCódigo | #2dd4bf | abap, código, clase, avisos, sintaxis, método\nAccesos y autorizaciones | #f87171 | autoriza, acceso, permiso, roles\nLimpieza | #94a3b8 | elimin, limpieza, obsolet, bopf, borrad\nPruebas funcionales | #34d399 | prueba, repetir, CT-\nOtros | #cbd5e1 |',
   tech_test_instructions:     '',         // extra instructions for every technical test
   tech_report_standby:        'on',
   tech_report_to_functional:  'on',       // 'on' | 'off' — a report without alternatives and verdict ready / ready with warnings moves the case to Functional Test when sent       // 'on' | 'off' — sending a report with alternatives puts the case on standby until the customer decides
@@ -839,9 +853,12 @@ const SAP_OUTCOME_HINT = {
 };
 
 // Write options from Settings → SAP MCP ADT Policy → Implementation (timeout, retries).
+// Tokens for asking again an AI answer cut by max_tokens (Settings → Implementation → retry tokens; at most 64000).
+function retryTokens(pol, current) { return Math.min(64000, Math.max(implNum(pol, 'retry_max_tokens', 4000), (Number(current) || 0) * 2)); }
+
 function implWriteOpts(settings, onRetry) {
   const pol = implPolicy(settings);
-  return { timeoutS: implNum(pol, 'write_timeout_s', 1), retries: implNum(pol, 'write_retries', 0), ...(onRetry ? { onRetry } : {}) };
+  return { timeoutS: implNum(pol, 'write_timeout_s', 1), retries: implNum(pol, 'write_retries', 0), lockedTransport: pol.locked_object_transport === 'stop' ? 'stop' : 'use', ...(onRetry ? { onRetry } : {}) };
 }
 
 // SAP's syntax error text from a bridge write result (write rejected by the syntax check, or
@@ -907,6 +924,7 @@ async function sapWriteSourceDetail(config, objectType, objectName, source, tran
           ...(opts.ddicProperties ? { ddicProperties: opts.ddicProperties, overwriteDdic: !!opts.overwriteDdic } : {}),
           ...(opts.abapLanguageVersion ? { abapLanguageVersion: opts.abapLanguageVersion } : {}),
           ...(opts.deleteObject ? { deleteObject: true, ...(opts.allowBopf ? { allowBopf: true } : {}) } : {}),
+          ...(opts.lockedTransport === 'stop' ? { lockedTransport: 'stop' } : {}),
           policy: policy ?? SAP_ADT_WRITE_POLICY_DEFAULTS,
           capabilities: capabilities ?? SAP_ADT_CAPABILITIES_DEFAULTS,
         }),
@@ -5908,6 +5926,8 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
 
   // Role-based access
   const userRole = auth?.profile?.role ?? auth?.role ?? '';
+  // Settings → Implementation → who may accept coverage gaps.
+  const canAcceptGaps = (pa => pa === 'all' || (pa === 'leads' && ['admin', 'manager', 'area_leader', 'project_manager'].includes(userRole)))(implPolicy(settings).coverage_accept ?? 'all');
   const isReadOnly = ['client', 'invited_client'].includes(userRole);
   const isFunctional = ['key_user', 'project_manager', 'internal_consultant'].includes(userRole);
   // Who can write to SAP: Settings → Roles & Perms → "Run SAP implementation".
@@ -7490,6 +7510,7 @@ Answer ONLY with JSON:
                         <div className="mt-2 pt-2 border-t border-gray-200 dark:border-white/10">
                           {cov.accepted
                             ? <p className="text-green-700 dark:text-green-400">{L('Gaps accepted', 'Brechas aceptadas')} · {cov.accepted.by} · {new Date(cov.accepted.at).toLocaleString()}{cov.accepted.note ? ` — ${cov.accepted.note}` : ''}</p>
+                            : !canAcceptGaps ? <p className="text-[11px] text-gray-500 dark:text-white/45">{implPolicy(settings).coverage_accept === 'off' ? L('Accepting coverage gaps is off in the settings: fix the code or regenerate it.', 'Aceptar brechas de cobertura está desactivado en la configuración: corrige o regenera el código.') : L('Only admins, managers, area leaders and project managers can accept coverage gaps.', 'Solo administradores, gerentes, líderes de área y jefes de proyecto pueden aceptar brechas de cobertura.')}</p>
                             : <button type="button" onClick={() => {
                                 const note = window.prompt(L('Why are these points accepted? (recorded in the object)', '¿Por qué se aceptan estos puntos? (queda registrado en el objeto)'), '');
                                 if (note == null || !note.trim()) return;
@@ -8470,7 +8491,7 @@ Output ONLY the ABAP source code, no explanations.`;
           resp = await callClaude(callArgs);
           // Cut by max_tokens: the source is incomplete and would not compile. Try once more with twice the tokens.
           if (_stop === 'max_tokens') {
-            const _more = Math.min(64000, Math.max(32000, callArgs.max_tokens * 2));   // the server gives every call at least 16000 (thinking counts)
+            const _more = retryTokens(implPol, callArgs.max_tokens);   // Settings → Implementation → retry tokens
             addLog(L(`${obj.name}: the code was cut at ${callArgs.max_tokens} tokens — generating again with ${_more}.`, `${obj.name}: el código se cortó en ${callArgs.max_tokens} tokens — se genera de nuevo con ${_more}.`), 'warn');
             callArgs.max_tokens = _more; _stop = null;
             resp = await callClaude(callArgs);
@@ -9682,7 +9703,7 @@ function TechTestsPanel({ caseData, auth, environments, enrichEnv, defaultEnvId,
     const note = rtDraft.trim();
     if (!note) return;
     const c = { id: `rt_${Date.now()}`, at: new Date().toISOString(), by: auth?.profile?.full_name ?? null, env: env?.name ?? null, client: env?.client ?? null, note: note.slice(0, 1500) };
-    const next = [c, ...rtConfs].slice(0, 20);
+    const next = [c, ...rtConfs].slice(0, Math.max(1, implNum(pol, 'runtime_confirmations_keep', 1)));
     setRtConfs(next); setRtDraft('');
     await save(runs, { runtimeConfirmations: next });
   }
@@ -9755,11 +9776,11 @@ function TechTestsPanel({ caseData, auth, environments, enrichEnv, defaultEnvId,
       // Objects whose source the SAP tools cannot open (e.g. the code of an implicit enhancement, ENHO/XHH):
       // the platform reads it by its explicit ADT path and gives it to the test, which checks it as read.
       let srcBlock = '';
-      for (const o of objects.filter(x => objAdt(x)).slice(0, 4)) {
+      for (const o of objects.filter(x => objAdt(x)).slice(0, implNum(pol, 'tech_test_source_objects', 0))) {
         try {
           const r = await sapFetchSourceDetail(cfg, ...objSrcRead(o));
           srcBlock += r.source != null
-            ? `\n--- ${o.name} (${o.type}, read by the platform from ${objAdt(o).path}) ---\n${String(r.source).slice(0, 12000)}\n`
+            ? `\n--- ${o.name} (${o.type}, read by the platform from ${objAdt(o).path}) ---\n${String(r.source).slice(0, implNum(pol, 'tech_test_source_chars', 1000))}\n`
             : `\n--- ${o.name}: the platform could not read it (${r.notFound ? 'not found' : r.error ?? 'no source'}) ---\n`;
         } catch (er) { srcBlock += `\n--- ${o.name}: the platform could not read it (${er?.message ?? 'error'}) ---\n`; }
       }
@@ -9792,8 +9813,9 @@ Answer ONLY with this JSON (texts in Spanish):
  "expected":[{"case":"test record or scenario","expected":"value the test should show"}]}`;
       // Two calls (each one must finish within the AI server's time limit): A = objects and the call of the
       // enhancement point, B = customizing, test data, logic and runtime evidence. Their answers are merged.
-      const half = Math.max(3, Math.ceil(maxCalls / 2));
-      const PHASES = [
+      const split = pol.tech_test_split !== 'off';
+      const half = split ? Math.max(3, Math.ceil(maxCalls / 2)) : maxCalls;
+      const PHASES = !split ? [{ key: 'A', scope: 'THIS CALL COVERS ALL THE STEPS (objects, enhancement implementation and call, custom fields, customizing, test data, logic and runtime evidence).' }] : [
         { key: 'A', scope: 'THIS CALL COVERS ONLY steps 1, 2, 2b and 3 (objects, enhancement implementation, whether the standard calls it, custom fields). Do not check customizing, test data or the logic: another call does that.' },
         { key: 'B', scope: 'THIS CALL COVERS ONLY steps 4, 5 and 6 (customizing / layouts, test data, reproduction of the logic, runtime evidence from documents changed after the activation, other prerequisites). Do not re-check object existence, syntax, the BAdI implementation and call sites, the custom fields in the DDIC or the package: another call did that. Check that the test documents are usable (not deleted / cancelled, e.g. a deletion or cancellation indicator, life-cycle status) and report it. Number your steps from 4.' },
       ];
@@ -9811,7 +9833,7 @@ Answer ONLY with this JSON (texts in Spanish):
         };
         let resp = await callClaude(_ttArgs);
         if (_stopTT === 'max_tokens') {
-          _ttArgs.max_tokens = Math.min(64000, Math.max(32000, _ttArgs.max_tokens * 2));
+          _ttArgs.max_tokens = retryTokens(pol, _ttArgs.max_tokens);
           _stopTT = null;
           resp = await callClaude(_ttArgs);
         }
@@ -9824,7 +9846,7 @@ Answer ONLY with this JSON (texts in Spanish):
             const fixed = await callClaude({ feature: 'sap_implementation', model: pol.tech_test_model || genModel,
               system: 'You turn an answer into valid JSON. Keep every value as it is (Spanish texts); close what was cut; do not add findings. Answer ONLY with the JSON.',
               messages: [{ role: 'user', content: [{ type: 'text', text: `Return this technical-test answer as valid JSON with the keys verdict, summary, runtime, steps, expected:\n\n${text.slice(-60000)}` }] }],
-              max_tokens: 32000 });
+              max_tokens: retryTokens(pol, 16000) });
             const ft = typeof fixed === 'string' ? fixed : (fixed?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
             o = parseJsonLoose(ft, 'verdict');
           } catch { /* reported below */ }
@@ -10007,6 +10029,11 @@ Answer ONLY with this JSON (texts in Spanish):
 const CLIENT_SIDE_ROLES = ['client', 'key_user', 'final_user', 'project_manager', 'internal_consultant'];
 // Sections of the report the consultant can include or leave out (case information and summary are always shown;
 // with alternatives the customer always sees their titles to choose one).
+// Categories of the pending items of the technical tests report (Settings: one per line "Name | #colour | words that classify it").
+function reportPendingCategories(pol) {
+  return String(pol?.tech_report_pending_categories ?? SAP_IMPL_POLICY_DEFAULTS.tech_report_pending_categories).split('\n').map(l => l.split('|').map(x => x.trim()))
+    .filter(([n]) => n).slice(0, 20).map(([name, color, words]) => ({ name, color: /^#[0-9a-f]{3,8}$/i.test(color ?? '') ? color : '#cbd5e1', words: String(words ?? '').split(',').map(w => w.trim()).filter(Boolean).slice(0, 30) }));
+}
 const REPORT_SECTION_DEFAULTS = { roadmap: true, dev_status: true, alternatives_detail: true, discarded: false, pending: true, run: true };
 function TechReportSection({ caseData, auth, settings, runs, objects, genModel, packageReq, transportReq, aiWithSap, moduleHints = '', envName = '', storedInvestigation = null, onInvestigation }) {
   const { lang } = useT();
@@ -10090,7 +10117,7 @@ Goal: find which ways REALLY exist in THIS system to meet the requirement, and c
 4. Classic extension points (classic BAdIs, BOPF determinations / enhancements, enhancement objects already in the case's package): do they exist and are they reached? They are not Clean Core level 1.
 5. An SAP incident / note when the released way exists but is not called.
 Verify every name before listing it: never list a BAdI, class or field that the tools did not return. EVERY object name the consultant context mentions (BAdIs, classes, fields, apps) must appear as its own option with exists = yes / no and the query that showed it (e.g. BAdI definitions: BADI_MAIN / SXS_ATTR / TADIR R3TR ENHS-SXSD; fields: DD03L including the UI structures of the screen, not only the database tables).
-Search widely before concluding "not found": BAdIs of the module by name pattern (e.g. %SAVE%, %DET%, %MODIFY%), BOPF enhancements of the business object (/BOBF/ configuration tables and enhancement objects in the case's package), and the fields of the screen's structures. ${UI_LAYER_RULE} An SAP incident keeps Clean Core level 1 when SAP fixes it in the standard. Do NOT list the case's own objects (its classes, implementations, fields, package) as options: they are the current solution, not alternatives. Spend the tool calls in this order: claims of the consultant context, standard fields of the screen, released BAdIs and whether they are called, BOPF enhancements, classic BAdIs.
+Search widely before concluding "not found": BAdIs of the module by name pattern (e.g. %SAVE%, %DET%, %MODIFY%), BOPF enhancements of the business object (/BOBF/ configuration tables and enhancement objects in the case's package), and the fields of the screen's structures. ${uiLayerRule(settings)} An SAP incident keeps Clean Core level 1 when SAP fixes it in the standard. Do NOT list the case's own objects (its classes, implementations, fields, package) as options: they are the current solution, not alternatives. Spend the tool calls in this order: claims of the consultant context, standard fields of the screen, released BAdIs and whether they are called, BOPF enhancements, classic BAdIs.
 Answer ONLY with JSON (texts in Spanish):
 {"summary":"two sentences","options":[{"name":"","kind":"standard"|"released_badi"|"key_user_logic"|"classic_badi"|"bopf"|"incident"|"other","exists":"yes"|"no"|"unknown","called":"yes"|"no"|"unknown"|"n/a","clean_core":"Nivel 1"|"Nivel 2"|"Nivel 3"|"No","fits":"yes"|"partial"|"no","evidence":"what the tools returned","notes":"limits, what it needs"}]}`;
       const text = await aiWithSap(prompt, { maxTokens: 8000 });
@@ -10131,8 +10158,8 @@ Answer ONLY with JSON:
  "discarded":[{"title":"","reason":""}],
  "pending":["…"],
  "test_checklist":[{"item":"what the customer must test, in business words (screen, data, action)","expected":"the result that counts as satisfactory"}]}
-"pending": start each item with its category in brackets, one of [Transporte], [Datos de prueba], [Configuración], [Código], [Accesos y autorizaciones], [Limpieza], [Pruebas funcionales], [Otros] — e.g. "[Transporte] Liberar juntas las órdenes …".
-"test_checklist" (only when no alternatives): the points the functional consultant or the customer must test and confirm one by one, taken from the requirements of the case and the expected results of the run (3-12 points, no duplicates, concrete test data when known).`;
+"pending": start each item with its category in brackets, one of ${reportPendingCategories(pol).map(c => `[${c.name}]`).join(', ')} — e.g. "[${reportPendingCategories(pol)[0]?.name ?? 'Otros'}] …".
+"test_checklist" (only when no alternatives): the points the functional consultant or the customer must test and confirm one by one, taken from the requirements of the case and the expected results of the run (${implNum(pol, 'tech_report_checklist_min', 1)}-${implNum(pol, 'tech_report_checklist_max', 1)} points, no duplicates, concrete test data when known).`;
       const resp = await callClaude({ feature: 'sap_implementation', model: pol.tech_test_model || genModel,
         system: 'You are an SAP consultant writing a clear, honest report for a customer. Never invent results that are not in the data. Answer only with JSON.',
         messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], max_tokens: 6000 });
@@ -10147,7 +10174,7 @@ Answer ONLY with JSON:
         pending: (out.pending ?? pend).map(String).slice(0, 30),
         test_checklist: (Array.isArray(out.test_checklist) && out.test_checklist.length ? out.test_checklist
           : (last.expected ?? []).filter((x, i, a) => a.findIndex(y => y.expected === x.expected) === i).map(x => ({ item: x.case, expected: x.expected })))
-          .slice(0, 20).map((x, i) => ({ id: `t${i + 1}`, item: String(x.item ?? ''), expected: String(x.expected ?? '') })),
+          .slice(0, Math.max(1, implNum(pol, 'tech_report_checklist_max', 1))).map((x, i) => ({ id: `t${i + 1}`, item: String(x.item ?? ''), expected: String(x.expected ?? '') })),
         sections: { ...REPORT_SECTION_DEFAULTS, ...(draft?.content?.sections ?? {}) },
       } });
       setOpen(true);
@@ -10163,14 +10190,17 @@ Answer ONLY with JSON:
 
   async function saveDraft() {
     const content = { ...draft.content, runs_count: runs.length, roadmap: roadmapStages(), investigation: investigation ?? draft.content.investigation ?? null,
+      // Settings → Technical tests report: categories of the pending items and limits of the attachments, read by the report page.
+      pending_categories: reportPendingCategories(pol), limits: { files: Math.max(0, implNum(pol, 'tech_report_files_max', 0)), mb: Math.min(10, Math.max(1, implNum(pol, 'tech_report_file_mb', 1))) },
       run: last ? { id: last.id, at: last.at, env: last.env, client: last.client, model: last.model, verdict: last.verdict, runtime: last.runtime ?? null, notes: last.notes ?? null, expected: last.expected ?? [], steps: last.steps ?? [] } : null };
     const platform = { name: settings['platform_name'] || 'Arena Solutions Platform' };
+    const expires_at = new Date(Date.now() + Math.max(1, implNum(pol, 'tech_report_link_days', 1)) * 86400000).toISOString();
     if (draft.id) {
-      const { error } = await supabase.from('tech_test_reports').update({ content, platform }).eq('id', draft.id);
+      const { error } = await supabase.from('tech_test_reports').update({ content, platform, expires_at }).eq('id', draft.id);
       if (error) throw error;
       return draft;
     }
-    const { data, error } = await supabase.from('tech_test_reports').insert({ case_id: caseId, run_id: last?.id ?? null, content, platform }).select('id, token').single();
+    const { data, error } = await supabase.from('tech_test_reports').insert({ case_id: caseId, run_id: last?.id ?? null, content, platform, expires_at }).select('id, token').single();
     if (error) throw error;
     const d = { ...draft, id: data.id, token: data.token };
     setDraft(d);
@@ -12608,6 +12638,11 @@ function SapMcpPolicyPanel({ auth }) {
         opts: [['block', 'Block'], ['warn', 'Warn'], ['off', 'Off']] },
       { key: 'cleanup_delete', kind: 'select', label: 'Remove cleanup objects in SAP', desc: 'Adds "Remove in SAP" to the cleanup objects of a case (objects of a previous solution marked obsolete in the blueprint). Protections: only customer objects (Z / Y) of the case package and of the blueprint cleanup list, never QA / production, the user types the object name to confirm, the bridge refuses when another object still uses it, keeps a copy of its source in the blueprint, records the removal in the case request (or the one SAP already locks it in) and then verifies it. BOPF objects are removed by hand in /BOBF/CUST_UI. Server-checked: the role needs permission to write to SAP.',
         opts: [['off', 'Off'], ['on', 'On']] },
+      { key: 'coverage_accept', kind: 'select', label: 'Accept coverage gaps', desc: 'Who may accept, with a reason, the points of a coverage check that stay partial or missing (the step turns green and the write gate respects it).',
+        opts: [['all', 'Anyone who can run the implementation'], ['leads', 'Admins, managers, area leaders and project managers'], ['off', 'Nobody (fix or regenerate the code)']] },
+      { key: 'locked_object_transport', kind: 'select', label: 'Object locked in another request', desc: 'An object SAP already holds in another transport request (e.g. the request of the person who created it by hand): write it into that request with a warning, or stop and write nothing.',
+        opts: [['use', 'Write it into that request (warning)'], ['stop', 'Stop (nothing is written)']] },
+      { key: 'retry_max_tokens', kind: 'number', min: 4000, label: 'Tokens when an answer is cut', desc: 'An AI answer cut by max_tokens (generated code, technical tests, repair of a cut JSON) is asked again once with at least these tokens (twice the original when that is more; at most 64000).' },
       { key: 'cleanup_delete_bopf', kind: 'select', label: 'Remove BOPF cleanup objects (experimental)', desc: 'Separate from "Remove cleanup objects in SAP" (which must also be on): lets the platform try to remove BOPF cleanup objects (e.g. an enhancement object of a standard business object, type BOBX) with the generic ADT removal. Not tested on every release: SAP accepts or refuses the removal as a whole; after it the bridge searches the object again and the removal check confirms nothing is left (determinations and their classes are separate cleanup objects). Off = BOPF objects are removed by hand in /BOBF/CUST_UI.',
         opts: [['off', 'Off'], ['on', 'On (experimental)']] },
       { key: 'prefer_released_cds', kind: 'select', label: 'Released CDS views before tables', desc: 'Data is read through RELEASED CDS views (I_*, C1 contract) whenever one exists, never with a SELECT on a standard SAP table — also inside an approved Clean Core exception: the exception covers only the point that needs it (e.g. the enhanced standard method), the rest stays as Clean Core as possible. The generation gets this rule and the reference check reports every standard table read with its CDS alternative. Block = "Write to SAP" is not allowed while one is found; Warn = asks; Off = no rule.',
@@ -12653,8 +12688,20 @@ function SapMcpPolicyPanel({ auth }) {
       { key: 'tech_test_instructions', kind: 'text', label: 'Extra instructions', desc: 'Added to every technical test (e.g. checks your organization always wants).' },
       { key: 'tech_report_standby', kind: 'select', label: 'Report with alternatives', desc: 'Sending a technical tests report that asks the customer to choose an alternative puts the case on standby (with a comment) until the customer decides on the report page.',
         opts: [['on', 'Put the case on standby'], ['off', 'Do not change the case status']] },
+      { key: 'tech_test_split', kind: 'select', label: 'Technical tests in two calls', desc: 'Two shorter AI calls (objects and the call of the enhancement / customizing, test data and logic), each with half of the SAP tool calls, merged in one run — each one ends within the AI server time limit. Off = one call with everything.',
+        opts: [['on', 'Two calls'], ['off', 'One call']] },
+      { key: 'tech_test_source_objects', kind: 'number', min: 0, label: 'Sources read by the platform', desc: 'Objects whose source the SAP tools cannot open (e.g. the code of an implicit enhancement): the platform reads them by their ADT path and gives them to the test. 0 = off.' },
+      { key: 'tech_test_source_chars', kind: 'number', min: 1000, label: 'Characters of each source', desc: 'Characters of each of those sources given to the test.' },
+      { key: 'runtime_confirmations_keep', kind: 'number', min: 1, label: 'Runtime confirmations kept', desc: 'Confirmations recorded by the consultant (process run in the system, result seen on screen) kept per case.' },
+      { key: 'ui_layer_rule', kind: 'textarea', label: 'UI layer and Clean Core rule', desc: 'Added to every investigation in SAP (alternatives, chosen alternative, technical tests report): where to look when the requirement only shows data on a screen, verify how the standard creates a class before proposing a subclass, released CDS views even inside a Clean Core exception. Empty = the platform default.' },
       { key: 'tech_report_to_functional', kind: 'select', label: 'Report without decisions', desc: 'Sending a technical tests report with no alternatives and verdict ready (or ready with warnings) moves the case to Functional Test (when its lifecycle has that stage). The customer then records the results of the functional tests on the report page: the checklist, incidents, comments and attachments.',
         opts: [['on', 'Move the case to Functional Test'], ['off', 'Do not change the case status']] },
+      { key: 'tech_report_checklist_min', kind: 'number', min: 1, label: 'Functional tests checklist: minimum points', desc: 'Points the AI proposes for the customer to test (the consultant can edit them in the draft).' },
+      { key: 'tech_report_checklist_max', kind: 'number', min: 1, label: 'Functional tests checklist: maximum points', desc: 'Upper limit of those points.' },
+      { key: 'tech_report_files_max', kind: 'number', min: 0, label: 'Attachments of the test results', desc: 'Files (notes of the tests, screenshots) the person who tested can attach on the report page. 0 = no attachments.' },
+      { key: 'tech_report_file_mb', kind: 'number', min: 1, label: 'MB per attachment', desc: 'Size of each attachment (at most 10 MB, the storage limit).' },
+      { key: 'tech_report_link_days', kind: 'number', min: 1, label: 'Days the report link is valid', desc: 'Counted from the last save of the report; after that the page shows the link expired.' },
+      { key: 'tech_report_pending_categories', kind: 'textarea', label: 'Categories of the pending items', desc: 'One per line: Name | #colour | words that classify an item (comma separated). An item can also start with [Name]. The last line is used when no word matches. Known names (Transporte, Datos de prueba, Configuración, Código, Accesos y autorizaciones, Limpieza, Pruebas funcionales) keep their icon.' },
       { key: 'tech_report_pending_defaults', kind: 'textarea', label: 'Pending items always reminded', desc: 'One per line, added to the pending items of every report. The report also adds the objects in a local package and the manual objects not verified.' },
       { key: 'tech_test_module_hints', kind: 'hints', label: 'Hints per module', desc: 'Knowledge of a module (tables, how its enhancements are called, what cannot be read) added to the technical tests of the cases that mention one of the match terms (title, description, SAP area or objects). The general instructions stay the same for every module.' },
     ]},

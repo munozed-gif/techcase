@@ -1585,6 +1585,11 @@ app.post('/sap-write-mcp', async (req, res) => {
         const ti = parseMcpText(await callTool('transportInfo', { objSourceUrl: objectUrl }));
         const lockedTr = ti?.LOCKS?.HEADER?.TRKORR || ti?.transportInfo?.LOCKS?.HEADER?.TRKORR || ti?.TRKORR || null;
         if (lockedTr && String(lockedTr).trim() !== String(transport ?? '').trim()) {
+          // Setting "Object locked in another request" = stop: write nothing and say which request holds it.
+          if (req.body?.lockedTransport === 'stop' && transport) {
+            return res.json({ ok: false, step: 'transport', transport: String(lockedTr).trim(), transportSource: 'locked', requestedTransport: transport,
+              error: `${resolvedName} is locked in transport request ${String(lockedTr).trim()}, not in ${transport}: nothing was written (setting "Object locked in another request" = Stop). Release or merge that request, or change the setting.` });
+          }
           requestedTransport = transport || null;
           transport = String(lockedTr).trim();
           transportSource = 'locked';
