@@ -10019,7 +10019,7 @@ Answer ONLY with this JSON (texts in Spanish):
           })}
         </div>
       </div>
-      <TechReportSection caseData={caseData} auth={auth} settings={settings} runs={runs} objects={objects} genModel={genModel} packageReq={packageReq} transportReq={transportReq}
+      <TechReportSection caseData={caseData} auth={auth} settings={settings} ssCtx={ssCtx} runs={runs} objects={objects} genModel={genModel} packageReq={packageReq} transportReq={transportReq}
         aiWithSap={aiWithSap} moduleHints={moduleHintsFor(objects)} envName={env?.name ?? ''}
         storedInvestigation={settings[TECH_TEST_KEY]?.[caseId]?.investigation ?? null}
         onInvestigation={inv => save(runs, { investigation: inv })} />
@@ -10040,7 +10040,7 @@ function reportPendingCategories(pol) {
     .filter(([n]) => n).slice(0, 20).map(([name, color, words]) => ({ name, color: /^#[0-9a-f]{3,8}$/i.test(color ?? '') ? color : '#cbd5e1', words: String(words ?? '').split(',').map(w => w.trim()).filter(Boolean).slice(0, 30) }));
 }
 const REPORT_SECTION_DEFAULTS = { roadmap: true, dev_status: true, alternatives_detail: true, discarded: false, pending: true, run: true };
-function TechReportSection({ caseData, auth, settings, runs, objects, genModel, packageReq, transportReq, aiWithSap, moduleHints = '', envName = '', storedInvestigation = null, onInvestigation }) {
+function TechReportSection({ caseData, auth, settings, ssCtx, runs, objects, genModel, packageReq, transportReq, aiWithSap, moduleHints = '', envName = '', storedInvestigation = null, onInvestigation }) {
   const { lang } = useT();
   const es = lang === 'es';
   const L = (en, sp) => (es ? sp : en);
@@ -10140,20 +10140,22 @@ Answer ONLY with JSON (texts in Spanish):
 
   // Functional test plan by scenarios (src/lib/functionalTestPlan.js): generated first, its scenarios are the report's checklist.
   const testPlan = storedTestPlan(settings, caseId);
+  const [planNote, setPlanNote] = useState(null);   // { text, error? } — result of the last plan generation, shown in its block
   const planRef = p => p ? { title: p.title, url: p.doc?.url ?? null, count: (p.plan?.scenarios ?? []).length, at: p.at } : null;
   async function genTestPlan() {
-    setBusy('plan'); setErr(null); setMsg(null);
+    setBusy('plan'); setErr(null); setMsg(null); setPlanNote(null);
     try {
       const { built, stored } = await generateScenarioTestPlan({ caseData, settings, setSettingEntry: ssCtx.setSettingEntry, uiLang: es ? 'es' : 'en',
         phaseKey: 'functional_test', model: settings['analysis_model'] || genModel, callClaude, buildMarkdownHtmlDoc });
       setMsg(L(`Test plan saved in Docs: ${built.scenarios} scenarios.`, `Plan de pruebas guardado en Docs: ${built.scenarios} escenarios.`)
         + (built.uncovered.length ? L(` Requirements without a scenario: ${built.uncovered.join(', ')}.`, ` Requerimientos sin escenario: ${built.uncovered.join(', ')}.`) : '')
         + (built.cut ? L(' The AI answer was cut: scenarios may be missing.', ' La respuesta de la IA se cortó: pueden faltar escenarios.') : ''));
+      setPlanNote({ text: L(`Plan saved in Docs: ${built.scenarios} scenarios${built.uncovered.length ? ` (requirements without a scenario: ${built.uncovered.join(', ')})` : ''}.`, `Plan guardado en Docs: ${built.scenarios} escenarios${built.uncovered.length ? ` (requerimientos sin escenario: ${built.uncovered.join(', ')})` : ''}.`) });
       if (draft) setC({ test_checklist: checklistFromPlan(stored), test_plan: planRef(stored) });
       if (window.confirm(L(`Create ${built.activities.length} functional test activities (one per scenario)?`, `¿Crear ${built.activities.length} actividades de prueba funcional (una por escenario)?`))) {
         await createScenarioActivities({ caseId, activities: built.activities, phase: 'functional_test', settings: { ...settings, sap_tech_tests: { ...(settings.sap_tech_tests ?? {}), [caseId]: { ...(settings.sap_tech_tests?.[caseId] ?? {}), test_plan: stored } } }, setSettingEntry: ssCtx.setSettingEntry, es: built.lang === 'es' });
       }
-    } catch (e) { setErr(e?.message ?? String(e)); }
+    } catch (e) { setPlanNote({ error: true, text: L(`The plan could not be generated: ${e?.message ?? e}`, `No se pudo generar el plan: ${e?.message ?? e}`) }); }
     setBusy(null);
   }
 
@@ -10330,8 +10332,10 @@ Answer ONLY with JSON:
                 : L('Step 1: generate the functional test plan by scenarios before the report. Its scenarios become the report checklist, so the functional consultant runs the full plan from the report link and the results come back to the plan.', 'Paso 1: genera el plan de pruebas funcionales por escenarios antes del informe. Sus escenarios pasan a ser la lista del informe: el funcional ejecuta el plan completo desde el enlace y los resultados vuelven al plan.')}
             </p>
             <button type="button" disabled={!!busy} onClick={genTestPlan} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 disabled:opacity-40 flex items-center gap-1">
-              {busy === 'plan' ? <Loader2 size={12} className="animate-spin" /> : <ListChecks size={12} />}{testPlan ? L('Generate the plan again', 'Generar el plan de nuevo') : L('Generate test plan by scenarios', 'Generar plan de pruebas por escenarios')}</button>
+              {busy === 'plan' ? <Loader2 size={12} className="animate-spin" /> : <ListChecks size={12} />}{busy === 'plan' ? L('Generating…', 'Generando…') : testPlan ? L('Generate the plan again', 'Generar el plan de nuevo') : L('Generate test plan by scenarios', 'Generar plan de pruebas por escenarios')}</button>
           </div>
+          {busy === 'plan' && <p className="mt-2 text-xs text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" />{L('The AI is designing the scenarios from the spec, its requirements and the technical tests (1–3 minutes). Do not leave this screen.', 'La IA está diseñando los escenarios a partir de la spec, sus requerimientos y las pruebas técnicas (1 a 3 minutos). No salgas de esta pantalla.')}</p>}
+          {planNote && busy !== 'plan' && <p className={`mt-2 text-xs ${planNote.error ? 'text-red-600' : 'text-green-700 dark:text-green-400'}`}>{planNote.text}</p>}
         </div>
       )}
       {last && (
