@@ -46,7 +46,7 @@ function NovaLogo({ size = 80 }) {
   const d2  = Math.round(148 * sc);
   const fs  = Math.round(30 * sc);
   return (
-    <div style={{ position:'relative', width:size, height:size, flexShrink:0 }}>
+    <div data-keep-colors style={{ position:'relative', width:size, height:size, flexShrink:0 }}>
       <div style={{ position:'absolute', top:'50%', left:'50%', width:d1, height:d1, marginTop:-d1/2, marginLeft:-d1/2, borderRadius:'50%', border:'1px solid rgba(37,99,235,0.22)', pointerEvents:'none' }} />
       <div style={{ position:'absolute', top:'50%', left:'50%', width:d2, height:d2, marginTop:-d2/2, marginLeft:-d2/2, borderRadius:'50%', border:'1px solid rgba(37,99,235,0.11)', pointerEvents:'none' }} />
       <div style={{ position:'absolute', top:'50%', left:'50%', transform:'translate(-50%,-50%)', width:orb, height:orb, borderRadius:'50%', background:'radial-gradient(circle at 36% 33%,#3B82F6 0%,#0D1F3C 78%)', boxShadow:'0 4px 22px rgba(37,99,235,0.55)', display:'flex', alignItems:'center', justifyContent:'center', fontFamily:"'Barlow Condensed',sans-serif", fontWeight:800, color:'#fff', fontSize:fs, zIndex:10, userSelect:'none' }}>A</div>

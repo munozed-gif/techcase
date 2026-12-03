@@ -146,12 +146,15 @@ import CustomerSpecReviewView from "./src/views/CustomerSpecReviewView.jsx";
 import HHInviteView from "./src/views/HHInviteView.jsx";
 import ProspectInviteView from "./src/views/ProspectInviteView.jsx";
 import TechReportView from "./src/views/TechReportView.jsx";
+import { DeviceAppearance } from "./src/components/DeviceAppearance.jsx";
 import ProposalReviewView, { ProposalPreviewPage } from "./src/views/ProposalReviewView.jsx";
 import { LegalPage, LegalGate, LegalFooter } from "./src/components/Legal.jsx";
 import DocViewerPage from "./src/views/DocViewerPage.jsx";
 import { Tm } from "./src/components/BrandMark.jsx";
 // Customer link pages: © and links to the terms under the page.
 const withLegal = node => <div style={{ background: "#0B0F1A" }}>{node}<LegalFooter /></div>;
+// Links sent outside the platform follow the appearance (light / dark) of the viewer's device.
+const devA = node => <DeviceAppearance>{node}</DeviceAppearance>;
 import CustomerQuestionsView from "./src/views/CustomerQuestionsView.jsx";
 import MyReviewsView from "./src/views/MyReviewsView.jsx";
 
@@ -870,7 +873,7 @@ export default function App() {
 
   // /share/:token — public read-only project view, no login needed
   if (_shareMatch) {
-    return (
+    return devA(
       <LanguageProvider>
         <ProjectShareView token={_shareMatch[1]} />
       </LanguageProvider>
@@ -879,37 +882,37 @@ export default function App() {
 
   // /approve/:token — tokenized blueprint review, no login needed
   if (_approveMatch) {
-    return <ApprovalView token={_approveMatch[1]} />;
+    return devA(<ApprovalView token={_approveMatch[1]} />);
   }
 
   // /review/:token — customer-facing spec review link, no login needed
   if (_reviewMatch) {
-    return withLegal(<CustomerSpecReviewView token={_reviewMatch[1]} />);
+    return devA(withLegal(<CustomerSpecReviewView token={_reviewMatch[1]} />));
   }
 
   // /questions/:token — customer answers the case's open questions, no login needed
   if (_questionsMatch) {
-    return withLegal(<CustomerQuestionsView token={_questionsMatch[1]} />);
+    return devA(withLegal(<CustomerQuestionsView token={_questionsMatch[1]} />));
   }
   // /proposal/:token — customer proposal (accept / ask for changes / reject), no login needed
   if (_proposalMatch) {
-    return withLegal(<ProposalReviewView token={_proposalMatch[1]} />);
+    return devA(withLegal(<ProposalReviewView token={_proposalMatch[1]} />));
   }
   // /proposal-preview/:id — consultant previews the customer page before sending (data from localStorage)
   if (_proposalPreviewMatch) {
-    return <ProposalPreviewPage id={_proposalPreviewMatch[1]} />;
+    return devA(<ProposalPreviewPage id={_proposalPreviewMatch[1]} />);
   }
-  if (_docMatch) return <DocViewerPage />;
+  if (_docMatch) return devA(<DocViewerPage />);
   if (_legalMatch) {
     return <LegalPage kind={["terminos", "terms"].includes(_legalMatch[1]) ? "terms" : "privacy"} />;
   }
 
   // /hh-invite/:token, /hh/:code — consultant accepts a headhunter's representation
-  if (_hhInviteMatch) return <HHInviteView token={_hhInviteMatch[1]} />;
-  if (_hhRefMatch) return <HHInviteView code={_hhRefMatch[1]} />;
+  if (_hhInviteMatch) return devA(<HHInviteView token={_hhInviteMatch[1]} />);
+  if (_hhRefMatch) return devA(<HHInviteView code={_hhRefMatch[1]} />);
   // /i/:token, /unsubscribe/:token — prospect invitation e-mails
-  if (_prospectInviteMatch) return withLegal(<ProspectInviteView token={_prospectInviteMatch[1]} />);
-  if (_unsubscribeMatch) return withLegal(<ProspectInviteView token={_unsubscribeMatch[1]} unsubscribe />);
+  if (_prospectInviteMatch) return devA(withLegal(<ProspectInviteView token={_prospectInviteMatch[1]} />));
+  if (_unsubscribeMatch) return devA(withLegal(<ProspectInviteView token={_unsubscribeMatch[1]} unsubscribe />));
   if (_techReportMatch) return withLegal(<TechReportView token={_techReportMatch[1]} />);
   if (_landingMatch) return (
     <SystemSettingsProvider>
@@ -922,7 +925,7 @@ export default function App() {
 
   // /join/:token — show branded join screen before any auth check
   if (_joinMatch) {
-    return (
+    return devA(
       <LanguageProvider userId={null}>
         <SystemSettingsProvider>
           <JoinScreen
