@@ -10131,6 +10131,7 @@ Answer ONLY with JSON:
  "discarded":[{"title":"","reason":""}],
  "pending":["…"],
  "test_checklist":[{"item":"what the customer must test, in business words (screen, data, action)","expected":"the result that counts as satisfactory"}]}
+"pending": start each item with its category in brackets, one of [Transporte], [Datos de prueba], [Configuración], [Código], [Accesos y autorizaciones], [Limpieza], [Pruebas funcionales], [Otros] — e.g. "[Transporte] Liberar juntas las órdenes …".
 "test_checklist" (only when no alternatives): the points the functional consultant or the customer must test and confirm one by one, taken from the requirements of the case and the expected results of the run (3-12 points, no duplicates, concrete test data when known).`;
       const resp = await callClaude({ feature: 'sap_implementation', model: pol.tech_test_model || genModel,
         system: 'You are an SAP consultant writing a clear, honest report for a customer. Never invent results that are not in the data. Answer only with JSON.',
@@ -10344,7 +10345,7 @@ Answer ONLY with JSON:
           <label className="block text-xs font-semibold text-gray-600 dark:text-white/55">{L('Discarded (one per line: title — reason)', 'Descartadas (una por línea: título — motivo)')}
             <textarea rows={2} value={(draft.content.discarded ?? []).map(d => `${d.title}${d.reason ? ` — ${d.reason}` : ''}`).join('\n')}
               onChange={e => setC({ discarded: e.target.value.split('\n').filter(x => x.trim()).map(x => { const [t, ...r] = x.split(' — '); return { title: t.trim(), reason: r.join(' — ').trim() }; }) })} className={`${inp} mt-1`} /></label>
-          <label className="block text-xs font-semibold text-gray-600 dark:text-white/55">{L('Pending items of the implementation (one per line)', 'Pendientes de la implementación (uno por línea)')}
+          <label className="block text-xs font-semibold text-gray-600 dark:text-white/55">{L('Pending items of the implementation (one per line; optional category first, e.g. [Transporte], [Datos de prueba], [Configuración], [Código], [Accesos y autorizaciones], [Limpieza], [Pruebas funcionales] — without it the report guesses it)', 'Pendientes de la implementación (uno por línea; categoría opcional al inicio, p. ej. [Transporte], [Datos de prueba], [Configuración], [Código], [Accesos y autorizaciones], [Limpieza], [Pruebas funcionales] — sin ella el informe la deduce)')}
             <textarea rows={5} value={(draft.content.pending ?? []).join('\n')} onChange={e => setC({ pending: e.target.value.split('\n') })} className={`${inp} mt-1`} /></label>
           {!(draft.content.alternatives ?? []).length && (
             <div>

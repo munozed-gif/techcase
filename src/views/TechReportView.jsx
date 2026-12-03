@@ -2,7 +2,7 @@
 // alternatives to choose from (the case waits on standby until the decision), pending items and the detail of
 // the last run. ?full=1 opens every step. A draft is shown as a preview without the decision form.
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Archive, Paperclip, Upload, BarChart2, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Code2, Flag, Inbox, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, Star, Target, UserCheck, Users, X, XCircle } from "lucide-react";
+import { AlertTriangle, Archive, Database, KeyRound, Paperclip, Truck, Upload, BarChart2, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Code2, Flag, Inbox, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, Star, Target, UserCheck, Users, X, XCircle } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
 import { CardCarousel } from "../components/CardCarousel.jsx";
@@ -10,6 +10,21 @@ import { NovaLogo } from "../components/Sidebar.jsx";
 import { Tm } from "../components/BrandMark.jsx";
 
 const BG = { minHeight: "100dvh", background: "#0B0F1A", color: "#e5e7eb" };
+const BG_LIGHT = { minHeight: "100dvh", background: "#f1f5f9", color: "#0f172a" };
+// Light appearance (the viewer's system / browser setting): the page is written with dark classes; these rules
+// remap them inside .tr-light, except in the side bar (.tr-dark), which keeps the platform's dark look.
+const LIGHT_RULES = [
+  [".text-slate-100", "color:#0f172a"], [".text-slate-200", "color:#1e293b"], [".text-slate-300", "color:#334155"], [".text-slate-400", "color:#475569"],
+  [".text-slate-500", "color:#64748b"], [".text-green-300", "color:#15803d"], [".text-red-300", "color:#b91c1c"], [".text-amber-300", "color:#b45309"],
+  [".text-blue-300", "color:#1d4ed8"], [".text-green-400", "color:#16a34a"], [".text-red-400", "color:#dc2626"], [".text-amber-400", "color:#d97706"],
+  [".bg-slate-900", "background-color:#ffffff"], [".bg-slate-800\\/60", "background-color:#e2e8f0"], [".bg-slate-700\\/40", "background-color:#ffffff;box-shadow:0 1px 3px rgba(15,23,42,.08)"],
+  [".bg-slate-500\\/20", "background-color:rgba(100,116,139,.14)"], [".bg-\\[\\#111827\\]", "background-color:#ffffff"],
+  [".bg-\\[\\#0B0F1A\\]\\/95", "background-color:rgba(255,255,255,.96)"], [".border-white\\/10", "border-color:rgba(15,23,42,.12)"],
+  [".border-white\\/15", "border-color:rgba(15,23,42,.18)"], [".border-slate-500", "border-color:#94a3b8"],
+  [".hover\\:bg-white\\/5:hover", "background-color:rgba(15,23,42,.05)"], [".hover\\:text-blue-200:hover", "color:#1e40af"],
+  [".hover\\:text-slate-100:hover", "color:#0f172a"], ["input::placeholder, .tr-light textarea::placeholder", "color:#94a3b8"],
+];
+const LIGHT_CSS = LIGHT_RULES.map(([sel, decl]) => sel.split(", ").map(x => x.startsWith(".tr-light") ? x : `.tr-light ${x}:not(.tr-dark *)`).join(", ") + `{${decl}}`).join("\n");
 const card = "rounded-2xl border border-white/10 bg-[#111827] p-4 mb-3";
 const H2 = ({ children }) => <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">{children}</p>;
 const PILL = {
@@ -49,6 +64,30 @@ const VERDICT = {
   not_ready: ["No está listo para las pruebas funcionales", "bg-red-500/15 text-red-300"],
 };
 
+// Tiles inside the cards: lighter than the card so each point stands out.
+const tile = "rounded-xl border border-white/15 bg-slate-700/40 p-3 shadow-sm";
+const DEV_ST = {
+  ok: [CheckCircle2, "Correcto", "border-green-500/60 bg-green-500/15 text-green-300"], fail: [XCircle, "Falla", "border-red-500/60 bg-red-500/15 text-red-300"],
+  partial: [AlertTriangle, "Parcial", "border-amber-500/60 bg-amber-500/15 text-amber-300"], pending: [Circle, "Pendiente", "border-slate-400/60 bg-slate-500/20 text-slate-200"],
+};
+// Categories of the pending items: "[Category] text" in the report, or guessed from the words of the item.
+const PEND_CAT = {
+  "Transporte": [Truck, "#60a5fa"], "Datos de prueba": [Database, "#fbbf24"], "Configuración": [SlidersHorizontal, "#a78bfa"],
+  "Código": [Code2, "#2dd4bf"], "Accesos y autorizaciones": [KeyRound, "#f87171"], "Limpieza": [Archive, "#94a3b8"],
+  "Pruebas funcionales": [Target, "#34d399"], "Otros": [Circle, "#cbd5e1"],
+};
+const PEND_RULES = [
+  ["Accesos y autorizaciones", /autoriza|acceso|permiso|rol(es)? /i], ["Limpieza", /elimin|limpieza|obsolet|bopf|borrad/i],
+  ["Transporte", /transport|orden(es)? |liberar|\bV01\b|\bQA\b|paquete|DS4K/i], ["Datos de prueba", /\bFU\b|unidad(es)? de flete|dato|maestro|ubicaci[oó]n|DELETE_IND/i],
+  ["Configuración", /layout|perfil|customizing|cockpit|filtro|configura/i], ["Código", /abap|c[oó]digo|clase|avisos|sintaxis|m[eé]todo/i],
+  ["Pruebas funcionales", /prueba|repetir|verificar en pantalla|CT-\d/i],
+];
+function pendingCategory(text) {
+  const m = String(text).match(/^\s*\[([^\]]+)\]\s*(.*)$/s);
+  if (m) return [Object.keys(PEND_CAT).find(k => k.toLowerCase() === m[1].trim().toLowerCase()) ?? m[1].trim(), m[2]];
+  return [(PEND_RULES.find(([, re]) => re.test(text)) ?? ["Otros"])[0], String(text)];
+}
+
 export default function TechReportView({ token }) {
   const wantFull = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("full") === "1";
   const [r, setR] = useState(undefined);
@@ -70,6 +109,31 @@ export default function TechReportView({ token }) {
   const [tDone, setTDone] = useState(false);
   const [tEdit, setTEdit] = useState(false);
   const [slide, setSlide] = useState(null);
+  // Follow the viewer's appearance (system / browser): dark or light, and its changes while the page is open.
+  const [dark, setDark] = useState(() => typeof window === "undefined" || !window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches);
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const on = e => setDark(e.matches);
+    mq.addEventListener?.("change", on);
+    return () => mq.removeEventListener?.("change", on);
+  }, []);
+  // The platform's theme class on <html> (from the signed-in user's setting) would override the page's colours:
+  // while the report is open, <html> follows the viewer's appearance; the user's theme comes back on leaving.
+  useEffect(() => {
+    const el = document.documentElement;
+    const apply = () => { if (el.classList.contains("arena-dark") !== dark) el.classList.toggle("arena-dark", dark); };
+    apply();
+    const t = setTimeout(apply, 0);
+    const mo = new MutationObserver(apply);
+    mo.observe(el, { attributes: true, attributeFilter: ["class"] });
+    return () => {
+      clearTimeout(t); mo.disconnect();
+      let userDark = true;
+      try { userDark = (localStorage.getItem("ui_theme") ?? "dark") === "dark"; } catch { /* default dark */ }
+      el.classList.toggle("arena-dark", userDark);
+    };
+  }, [dark]);
   // Height of the area between the fixed header and footer, for the cards.
   const mainRef = useRef(null);
   const [mainH, setMainH] = useState(600);
@@ -163,6 +227,9 @@ export default function TechReportView({ token }) {
   const footerMode = alts.length ? (!decided && !isDraft && !r.expired ? "decide" : null) : (showResultsForm || isDraft ? "results" : null);
   const emailOk = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim());
   const resultsBlocked = busy || upBusy || !tResult || missingAns || !name.trim() || !emailOk || (tResult !== "ok" && !tInc.trim() && !checklist.some((t, i) => ansOf(t, i).result === "fail"));
+  const pendingGroups = Object.entries((c.pending ?? []).filter(p => String(p).trim()).reduce((acc, p) => {
+    const [cat, t] = pendingCategory(p); (acc[cat] = acc[cat] ?? []).push(t); return acc;
+  }, {})).sort((a, b) => Object.keys(PEND_CAT).indexOf(a[0]) - Object.keys(PEND_CAT).indexOf(b[0]));
   const slides = [
     { id: "summary", label: "Resumen", Icon: Target, content: (<div>
           <div className="flex flex-wrap gap-2 mb-2">
@@ -186,14 +253,19 @@ export default function TechReportView({ token }) {
           )}
     </div>) },
     sec.dev_status && c.dev_status?.length > 0 && { id: "dev", label: "Estado del desarrollo", Icon: Code2, content: (<div>
-            <div className="divide-y divide-white/10">
-              {c.dev_status.map((d, i) => (
-                <div key={i} className="py-2 flex flex-wrap items-start gap-2 text-sm">
-                  <span className="flex-1 min-w-[10rem] text-slate-100">{d.item}</span>
-                  <Pill k={d.status} />
-                  {d.comment && <span className="w-full text-xs text-slate-400">{d.comment}</span>}
-                </div>
-              ))}
+            <div className="space-y-2">
+              {c.dev_status.map((d, i) => {
+                const [Ic, lbl, cls] = DEV_ST[d.status] ?? DEV_ST.pending;
+                return (
+                  <div key={i} className={tile}>
+                    <div className="flex items-start gap-2">
+                      <span className="flex-1 min-w-0 text-sm font-semibold text-slate-100">{d.item}</span>
+                      <span className={`flex-shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold ${cls}`}><Ic size={13} />{lbl}</span>
+                    </div>
+                    {d.comment && <p className="mt-1.5 text-xs text-slate-300">{d.comment}</p>}
+                  </div>
+                );
+              })}
             </div>
     </div>) },
     alts.length > 0 && { id: "alts", label: decided ? "Alternativas" : "Alternativas — elija una", Icon: Flag, content: (<div>
@@ -267,7 +339,7 @@ export default function TechReportView({ token }) {
                     {checklist.map((t, i) => {
                       const a = ansOf(t, i);
                       return (
-                        <div key={t.id ?? i} className="rounded-xl border border-white/10 p-2 mb-1.5">
+                        <div key={t.id ?? i} className={`${tile} mb-2`}>
                           <p className="text-sm text-slate-100">{i + 1}. {t.item}</p>
                           {t.expected && <p className="text-xs text-slate-400">Resultado esperado: {t.expected}</p>}
                           <div className="flex flex-wrap gap-2 mt-2">
@@ -286,9 +358,14 @@ export default function TechReportView({ token }) {
                     })}
                   </div>
                 )}
-                {(<>
-                  <div>
-                    <p className="text-sm text-slate-300 mb-1">Resultado general de las pruebas</p>
+              </div>
+            )}
+            {tDone && <p className="mt-2 text-sm text-green-300 flex items-center gap-1.5"><CheckCircle2 size={15} />Resultados registrados. Gracias, el equipo los revisará.</p>}
+            {!isDraft && !results && r.expired && <p className="text-xs text-red-300">Este enlace venció. Pida uno nuevo al consultor.</p>}
+    </div>) },
+    !alts.length && (checklist.length > 0 || !isDraft) && (showResultsForm || isDraft) && { id: "results", label: "Resultado general y adjuntos", Icon: Paperclip, content: (<div className="space-y-3">
+                  <div className={tile}>
+                    <p className="text-sm font-semibold text-slate-100 mb-2">Resultado general de las pruebas</p>
                     <div className="flex flex-wrap gap-2">
                       {[["ok", "Satisfactorias", CheckCircle2, "border-green-500 bg-green-500/15 text-green-300"], ["incidents", "Con incidencias", AlertTriangle, "border-amber-500 bg-amber-500/15 text-amber-300"], ["failed", "No satisfactorias", XCircle, "border-red-500 bg-red-500/15 text-red-300"]].map(([v, l, Ic, on]) => (
                         <button key={v} type="button" onClick={() => setTResult(v)}
@@ -298,31 +375,40 @@ export default function TechReportView({ token }) {
                     </div>
                   </div>
                   {tResult && tResult !== "ok" && (
-                    <textarea rows={3} value={tInc} onChange={e => setTInc(e.target.value)} placeholder="Incidencias: indique cuáles (pasos, datos usados, qué se esperaba y qué se obtuvo)" className="w-full rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
+                    <textarea rows={4} value={tInc} onChange={e => setTInc(e.target.value)} placeholder="Incidencias: indique cuáles (pasos, datos usados, qué se esperaba y qué se obtuvo)" className="w-full rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
                   )}
                   <textarea rows={3} value={tCom} onChange={e => setTCom(e.target.value)} placeholder="Comentarios sobre las pruebas (opcional)" className="w-full rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
-                  <div>
+                  <div className={tile}>
+                    <p className="text-sm font-semibold text-slate-100 mb-2 flex items-center gap-1.5"><Paperclip size={14} />Archivos adjuntos</p>
                     <label className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 px-3 py-1.5 text-xs text-slate-200 cursor-pointer hover:bg-white/5">
                       {upBusy ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}Adjuntar notas o pantallas
                       <input type="file" multiple className="hidden" disabled={isDraft || upBusy || tFiles.length >= 10} onChange={upload}
                         accept="image/*,.pdf,.txt,.csv,.doc,.docx,.xls,.xlsx,.pptx" />
                     </label>
-                    <span className="ml-2 text-[11px] text-slate-500">Hasta 10 archivos de 10 MB (imágenes, PDF, Word, Excel, texto).</span>
+                    {isDraft && <span className="ml-2 text-[11px] text-amber-300">Disponible en el informe enviado.</span>}
+                    <span className="block mt-1 text-[11px] text-slate-500">Notas de las pruebas o pantallas: hasta 10 archivos de 10 MB (imágenes, PDF, Word, Excel, texto).</span>
                     {tFiles.length > 0 && (
                       <ul className="mt-1 text-xs text-slate-300 space-y-0.5">
                         {tFiles.map((f, i) => <li key={f.path} className="flex items-center gap-1"><Paperclip size={11} />{f.name}<button type="button" onClick={() => setTFiles(p => p.filter((_, k) => k !== i))} className="text-slate-500 hover:text-red-300 ml-1"><X size={11} /></button></li>)}
                       </ul>
                     )}
                   </div>
-                  {missingAns && checklist.length > 0 && <p className="text-[11px] text-slate-500">Responda cada punto de la lista; los no satisfactorios necesitan una explicación.</p>}
-                </>)}
-              </div>
-            )}
-            {tDone && <p className="mt-2 text-sm text-green-300 flex items-center gap-1.5"><CheckCircle2 size={15} />Resultados registrados. Gracias, el equipo los revisará.</p>}
-            {!isDraft && !results && r.expired && <p className="text-xs text-red-300">Este enlace venció. Pida uno nuevo al consultor.</p>}
     </div>) },
     sec.pending && c.pending?.filter(p => String(p).trim()).length > 0 && { id: "pending", label: "Pendientes", Icon: AlertTriangle, content: (<div>
-            <ul className="list-disc pl-5 space-y-1 text-sm text-slate-300">{c.pending.filter(p => String(p).trim()).map((p, i) => <li key={i}>{p}</li>)}</ul>
+            <div className="space-y-2">
+              {pendingGroups.map(([cat, items]) => {
+                const [Ic, color] = PEND_CAT[cat] ?? PEND_CAT.Otros;
+                return (
+                  <div key={cat} className={tile} style={{ borderColor: color + "55" }}>
+                    <p className="flex items-center gap-2 text-sm font-semibold mb-1.5" style={{ color }}>
+                      <span className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: color + "22" }}><Ic size={15} /></span>
+                      {cat}<span className="text-[11px] text-slate-400 font-normal">({items.length})</span>
+                    </p>
+                    <ul className="list-disc pl-5 space-y-1 text-sm text-slate-200">{items.map((t, k) => <li key={k}>{t}</li>)}</ul>
+                  </div>
+                );
+              })}
+            </div>
     </div>) },
     (sec.run || full) && run.steps?.length > 0 && { id: "run", label: "Detalle de la última corrida", Icon: Play, content: (<div>
             <p className="text-xs text-slate-400 mb-2">
@@ -363,12 +449,13 @@ export default function TechReportView({ token }) {
     ["Ambiente de las pruebas", run.env ? `${run.env}${run.client ? ` · mandante ${run.client}` : ""}` : null],
     ["Fecha del informe", r.sent_at ? new Date(r.sent_at).toLocaleDateString("es") : null], ["Preparado por", r.creator_name], ["Veredicto", vl],
     ["Enlace válido hasta", r.expires_at ? new Date(r.expires_at).toLocaleDateString("es") : null]].filter(([, v]) => v);
-  const firstSlide = slides.find(s => s.id === (alts.length ? "alts" : "tests"))?.id ?? slides[0]?.id;
+  const firstSlide = slides[0]?.id;   // the report opens on the summary
 
   return (
-    <div className="arena-dark" style={{ ...BG, height: "100dvh", display: "flex", overflow: "hidden" }}>
+    <div className={dark ? "arena-dark" : "tr-light"} style={{ ...(dark ? BG : BG_LIGHT), height: "100dvh", display: "flex", overflow: "hidden" }}>
+      {!dark && <style>{LIGHT_CSS}</style>}
       {/* Side bar (full height): logo and name of the platform, case information */}
-      <aside className="hidden sm:flex flex-col w-56 lg:w-64 flex-shrink-0 border-r border-white/10 text-white"
+      <aside className="tr-dark arena-dark hidden sm:flex flex-col w-56 lg:w-64 flex-shrink-0 border-r border-white/10 text-white"
         style={{ background: "#0B0F1A", backgroundImage: "radial-gradient(circle at 50% -10%,rgba(79,110,247,.22) 0%,transparent 65%),linear-gradient(rgba(79,110,247,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(79,110,247,.07) 1px,transparent 1px)", backgroundSize: "100% 100%,48px 48px,48px 48px" }}>
         <div className="py-5 px-4 border-b border-blue-900 flex flex-col items-center gap-2 flex-shrink-0">
           <NovaLogo size={80} />
@@ -394,7 +481,7 @@ export default function TechReportView({ token }) {
       <div className="flex-1 min-w-0 flex flex-col">
       {/* Fixed header: report, case detail and lifecycle */}
       <header className="flex-shrink-0 border-b border-white/10 bg-[#0B0F1A]/95">
-        <div className="px-4 pt-3 pb-2">
+        <div className="px-4 sm:px-[72px] pt-3 pb-2">
           <div className="flex items-center gap-3">
             <div className="sm:hidden" style={{ position: "relative", zIndex: 0, isolation: "isolate" }}><NovaLandingMark size={36} /></div>
             <div className="min-w-0 flex-1">
@@ -415,7 +502,7 @@ export default function TechReportView({ token }) {
           <div className="overflow-x-auto -mx-1 px-1">
             <div className="relative flex items-start justify-between" style={{ minWidth: Math.max(480, flow.length * 72) }}>
               <div className="absolute top-3 left-3 right-3 h-0.5 z-0"
-                style={{ background: `linear-gradient(to right, #4F6EF7 ${progressPct}%, #334155 ${progressPct}%)` }} />
+                style={{ background: `linear-gradient(to right, #4F6EF7 ${progressPct}%, ${dark ? "#334155" : "#cbd5e1"} ${progressPct}%)` }} />
               {flow.map((st, i) => {
                 const done = curIsTerminal || i < curIdx;
                 const active = !curIsTerminal && i === curIdx;
@@ -423,12 +510,12 @@ export default function TechReportView({ token }) {
                 return (
                   <div key={st.key} className="relative z-10 flex flex-col items-center flex-1 gap-1">
                     <div className="w-6 h-6 rounded-full flex items-center justify-center"
-                      style={{ background: done || active ? st.color : "#111827", border: done || active ? "none" : "2px solid #334155",
+                      style={{ background: done || active ? st.color : (dark ? "#111827" : "#ffffff"), border: done || active ? "none" : `2px solid ${dark ? "#334155" : "#cbd5e1"}`,
                                boxShadow: active ? `0 0 0 4px ${st.color}40` : undefined }}>
                       {done ? <Check size={11} color="#fff" /> : <Icon size={11} color={active ? "#fff" : "#64748b"} />}
                     </div>
                     <span className="text-[10.5px] leading-tight font-semibold text-center px-0.5"
-                      style={{ color: active ? st.color : done ? "#cbd5e1" : "#64748b" }}>{stLabel(st.key, st.label)}</span>
+                      style={{ color: active ? st.color : done ? (dark ? "#cbd5e1" : "#334155") : "#64748b" }}>{stLabel(st.key, st.label)}</span>
                   </div>
                 );
               })}
@@ -464,25 +551,25 @@ export default function TechReportView({ token }) {
 
       {/* Fixed footer: who answers and the send button */}
       <footer className="flex-shrink-0 border-t border-white/10 bg-[#0B0F1A]/95">
-        <div className="px-3 sm:px-4 py-2 grid grid-cols-2 sm:flex sm:items-center gap-2">
+        <div className="px-3 sm:px-[72px] py-2 grid grid-cols-2 sm:flex sm:items-center gap-2">
           {footerMode ? (<>
-            <input value={name} onChange={e => setName(e.target.value)} disabled={isDraft} placeholder={footerMode === "results" ? "Nombre de quien hizo las pruebas" : "Su nombre"} className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm disabled:opacity-60" />
-            <input value={email} onChange={e => setEmail(e.target.value)} disabled={isDraft} type="email" placeholder="Correo" className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm disabled:opacity-60" />
-            {isDraft ? <span className="col-span-2 text-[11px] text-slate-400 sm:max-w-[16rem]">Vista previa: aquí se escriben el nombre y el correo y se envían {alts.length ? "la decisión" : "los resultados"}.</span>
-              : footerMode === "results" ? (
-                <button type="button" disabled={resultsBlocked} onClick={submitResults} className="col-span-2 rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white disabled:opacity-50 whitespace-nowrap">
+            <input value={name} onChange={e => setName(e.target.value)} placeholder={footerMode === "results" ? "Nombre de quien hizo las pruebas" : "Su nombre"} className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm disabled:opacity-60" />
+            <input value={email} onChange={e => setEmail(e.target.value)} type="email" placeholder="Correo" className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm disabled:opacity-60" />
+            {footerMode === "results" ? (
+                <button type="button" disabled={isDraft || resultsBlocked} title={isDraft ? "Vista previa: los resultados se envían desde el informe enviado" : undefined} onClick={submitResults} className="col-span-2 rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white disabled:opacity-50 whitespace-nowrap">
                   {busy ? <Loader2 size={14} className="animate-spin inline" /> : "Enviar resultados"}</button>
               ) : (
-                <button type="button" disabled={busy || !alt || !name.trim()} onClick={decide} className="col-span-2 rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white disabled:opacity-50 whitespace-nowrap">
+                <button type="button" disabled={isDraft || busy || !alt || !name.trim()} onClick={decide} className="col-span-2 rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white disabled:opacity-50 whitespace-nowrap">
                   {busy ? <Loader2 size={14} className="animate-spin inline" /> : "Confirmar decisión"}</button>
               )}
           </>) : (
             <p className="col-span-2 text-xs text-slate-400 flex-1">{decided ? "Decisión registrada. Gracias." : results ? `Resultados registrados por ${results.name}.` : r.expired ? "Este enlace venció. Pida uno nuevo al consultor." : ""}</p>
           )}
         </div>
-        {(err || (footerMode === "results" && !isDraft && resultsBlocked && !busy)) && (
-          <div className="px-4 pb-2 -mt-1">
+        {(err || isDraft || (footerMode === "results" && resultsBlocked && !busy)) && (
+          <div className="px-4 sm:px-[72px] pb-2 -mt-1">
             {err ? <p className="text-xs text-red-300">{err}</p>
+              : isDraft ? <p className="text-[11px] text-amber-300">Vista previa: puede probar el formulario; {alts.length ? "la decisión se confirma" : "los resultados se envían"} desde el informe enviado al cliente.</p>
               : <p className="text-[11px] text-slate-500">{!tResult ? "Elija el resultado general de las pruebas." : missingAns ? "Responda cada punto de la lista; los no satisfactorios necesitan una explicación." : !name.trim() || !emailOk ? "Escriba su nombre y un correo válido." : "Indique las incidencias."}</p>}
           </div>
         )}
