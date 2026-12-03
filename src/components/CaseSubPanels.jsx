@@ -516,6 +516,25 @@ function renderMarkdown(md) {
 }
 
 // ── Generation Context Helper ─────────────────────────────────
+// Framing of the project inputs sent with the case documents in the analysis steps (summary, requirements,
+// questions, coverage, validation, gap fixing). They are shared by every case of the project.
+const PROJECT_DOCS_NOTE = 'PROJECT REFERENCE DOCUMENTS — the blocks marked [Project Document: …] below belong to the project, not to this case: documentation of the solutions installed at the customer (e.g. an industry add-on and its objects, classes, customizing and rules). Use them as facts about how the installed system works: to understand the case documents, to check that the case documents are consistent with them, and to answer doubts yourself instead of asking the customer. They are NOT customer requirements: never list a requirement that only appears in them. A real conflict between a case document and a project document that affects this case is a valid point to raise, citing both.';
+const PROJECT_STANDARDS_NOTE = 'PROJECT DEVELOPMENT STANDARDS — the blocks marked [ABAP Standards Document: …] below are the rules every development of this project must follow (naming, development model / Clean Core policy, transports). Apply them: name the objects, indexes, enhancement projects and transports as they say, and use their Clean Core rules when judging the proposed solution. Do not ask the customer about what they already define; ask only about what they leave open. They are NOT customer requirements.';
+
+// Fingerprint of the project inputs (project documents and ABAP standards), so the analysis steps are
+// marked outdated when they change.
+function projectInputsHashPart(settings, projectId) {
+  if (!projectId) return '';
+  const docs = (settings?.project_docs ?? {})[projectId] ?? [];
+  const cfg = (settings?.sap_integration ?? {})[`proj_${projectId}`] ?? {};
+  const tmpls = cfg.abap_templates ?? (cfg.abap_template ? [cfg.abap_template] : []);
+  const keys = [
+    ...docs.map(d => `p:${d.url ?? d.name}|${d.size_kb ?? ''}`),
+    ...tmpls.map(t => `s:${typeof t === 'string' ? t : (t.url ?? t.file_url ?? t.name)}|${t?.size_kb ?? ''}`),
+  ].sort();
+  return keys.length ? `\nproject:${keys.join(',')}` : '';
+}
+
 function buildContextString(caseData, genCtx = {}, extra = {}) {
   const cfg = { ...GENERATION_CONTEXT_DEFAULTS, ...genCtx };
   const lines = [];
@@ -1696,7 +1715,8 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     const key = (documents ?? []).filter(d => !isGeneratedDoc(d))
       .map(d => `${d.file_name}|${d.created_at ?? ''}|${d.file_size_kb ?? ''}`).sort().join('\n')
       + ((docOrder ?? []).length ? `\norder:${docOrder.join(',')}` : '')
-      + decisionHashPart(specDecision);
+      + decisionHashPart(specDecision)
+      + projectInputsHashPart(ssCtx.settings, caseData.project_id);
     let h = 5381; for (let i = 0; i < key.length; i++) h = ((h << 5) + h + key.charCodeAt(i)) | 0;
     return `${(h >>> 0).toString(36)}`;
   })();
@@ -2034,7 +2054,7 @@ Respond with ONLY a JSON array (empty if nothing changes), no markdown fences:
     setReqLoading('extract'); setReqError(null);
     let result = null;
     try {
-      const docBlocks = await buildDocumentBlocks();
+      const docBlocks = await buildAllDocBlocks();
       const prompt = `List EVERY requirement the customer states for this SAP case, from the attached customer documents (and the case description). One item per distinct requirement — functional rules, fields and data, screens, outputs/reports, integrations, authorizations, validations and error messages, and non-functional needs. Do not merge different requirements into one item and do not invent requirements.
 For test matrices (sheets of test scenarios), do NOT list each row: group the scenarios by type and add one item per group with kind "test_scenario" (e.g. "Scenarios 1-12: purchase orders with discount — must ...").
 
@@ -2087,7 +2107,7 @@ Respond with ONLY a JSON array, no markdown fences:
     setQLoading(true); setQError(null);
     let result = null;
     try {
-      const docBlocks = await buildDocumentBlocks();
+      const docBlocks = await buildAllDocBlocks();
       const prompt = `Before a functional specification is written for this SAP case, find what must be asked to the customer:
 - CONTRADICTIONS between the documents (or within one): e.g. the spec says one value and the test matrix another;
 - AMBIGUITIES: rules or terms that can be read in more than one way;
@@ -2408,7 +2428,7 @@ Respond with ONLY a JSON array, no markdown fences:
     try {
       const gaps = stats.openGaps.map(g => `- ${g.id}: ${g.text}${g.note ? ` — missing: ${g.note}` : ''}`);
       const rules = stats.openRules.map(v => `- ${v.text} — ${v.detail}`);
-      const docBlocks = await buildDocumentBlocks();
+      const docBlocks = await buildAllDocBlocks();
       const prompt = `Below is the current specification. A coverage review found these gaps. Return the COMPLETE corrected specification (same sections, same format, same language) that closes every gap: specify each missing or partial requirement from the attached customer documents, add the objects the project rules require (marked "(regla del proyecto)") to the technical objects table, and keep everything else that is correct. Keep the Complexity column and do not write hours. Update the "Trazabilidad de requerimientos" section. If a requirement truly cannot be resolved from the documents, list it under Assumptions / Next Steps as an open question with its id.
 ${gaps.length ? `\nREQUIREMENT GAPS:\n${gaps.join('\n')}` : ''}${rules.length ? `\nPROJECT RULE VIOLATIONS:\n${rules.join('\n')}` : ''}${requirementsPromptBlock(requirements)}${questionsPromptBlock(questions)}${specDecision ? `\n${decisionContextBlock(specDecision)}\nA requirement or answer that contradicts the customer decision is not closed by going back to a rejected approach: keep the chosen alternative and list the conflict as an open point.` : ''}${rulesPromptBlock(activeRules(ssCtx.settings, caseData.project_id))}
 
@@ -2538,14 +2558,23 @@ ${md}`;
             });
             clearTimeout(tid);
             const { text } = r.ok ? await r.json() : {};
-            if (text) projBlocks.push({ type: 'text', text: `[Project Document: ${doc.name}]\n${text}` });
-          } catch (_) {}
+            projBlocks.push({ type: 'text', text: text
+              ? `[Project Document: ${doc.name}]\n${text}`
+              : `[Project Document: ${doc.name} — could not be read as text. It exists; do not report its content as missing.]` });
+          } catch (_) {
+            projBlocks.push({ type: 'text', text: `[Project Document: ${doc.name} — could not be loaded. It exists; do not report its content as missing.]` });
+          }
         }
       } catch (_) {}
     }
+    // The project documents and the ABAP standards are shared by every case of the project: say what
+    // they are, so the requirements come only from the case documents and the questions do not ask
+    // the customer what these documents already answer.
+    if (projBlocks.length) projBlocks.unshift({ type: 'text', text: PROJECT_DOCS_NOTE });
+    const abapBlocks = abap.blocks.length ? [{ type: 'text', text: PROJECT_STANDARDS_NOTE }, ...abap.blocks] : [];
     // Case documents (the customer's requirement) first, then project documents and ABAP
     // standards. Cap the total text; anything cut is marked so the AI doesn't read it as complete.
-    const all = [...caseBlocks, ...projBlocks, ...abap.blocks];
+    const all = [...caseBlocks, ...projBlocks, ...abapBlocks];
     const CAP = DOC_CHARS_TOTAL + pol.doc_limits.combined_extra_chars;
     let totalChars = 0;
     const capped = [];
@@ -3542,7 +3571,7 @@ ${mdToHtml(markdownContent)}
     setWizardLoading(true);
     setWizardError(null);
     try {
-      const docBlocks = await buildDocumentBlocks();
+      const docBlocks = await buildAllDocBlocks();
       const _wizPdfNote = (documents ?? []).filter(d => (d.file_name ?? '').toLowerCase().endsWith('.pdf') || (d.file_type ?? '').includes('pdf')).map(d => d.file_name).join(', ');
       const wizPdfNote = _wizPdfNote ? `\n\n[Reference PDFs: ${_wizPdfNote}]` : '';
       const prompt = `Analyze this SAP support case and suggest the ABAP objects likely needed to implement the solution.${docBlocks.length > 0 ? '\n\nThe attached document(s) above contain the detailed requirements — use them as the primary source.' : ''}
@@ -3649,7 +3678,7 @@ Generate 4-7 targeted questions relevant to the ${obj.type} type (e.g. for a Rep
     setWizardLoading(true);
     setWizardError(null);
     try {
-      const docBlocks = await buildDocumentBlocks();
+      const docBlocks = await buildAllDocBlocks();
       const qaSummary = wizardObjects.map(o => {
         const qa = (o.questions ?? []).map(q => `Q: ${q.question}\nA: ${q.a ?? '(not answered)'}`).join('\n');
         return `## Object: ${o.name} (${o.type})\nPurpose: ${o.purpose}\n${qa}`;
