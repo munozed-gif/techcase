@@ -1,3 +1,13 @@
+// pdf-parse/worker must load before pdf-parse: it sets the DOMMatrix / Path2D / ImageData globals
+// (from @napi-rs/canvas) that pdf.js needs in Node, and it ships the worker as a data URL because
+// on serverless the worker file is not next to the bundle. Without it every PDF failed here with
+// "DOMMatrix is not defined" (same setup as api/extract-pdf.js). Static imports also make the
+// bundler include @napi-rs/canvas in the function.
+import { getData as getPdfWorker } from "pdf-parse/worker";
+import { PDFParse } from "pdf-parse";
+
+PDFParse.setWorker(getPdfWorker());
+
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).end();
 
@@ -42,17 +52,10 @@ export default async function handler(req, res) {
 
     // PDF
     if (ext === "pdf") {
-      const mod = await import("pdf-parse");
+      const parser = new PDFParse({ data: new Uint8Array(buffer) });
       let text;
-      if (mod.PDFParse) {
-        // pdf-parse v2: class API
-        const parser = new mod.PDFParse({ data: buffer });
-        try { text = (await parser.getText()).text; }
-        finally { await parser.destroy?.(); }
-      } else {
-        // pdf-parse v1: default export is a function
-        text = (await (mod.default ?? mod)(buffer)).text;
-      }
+      try { text = (await parser.getText()).text; }
+      finally { await parser.destroy?.(); }
       text = (text ?? "").replace(/\n-- \d+ of \d+ --\n/g, "\n");
       return out(text);
     }
