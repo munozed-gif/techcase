@@ -9945,22 +9945,19 @@ Answer ONLY with this JSON (texts in Spanish):
       {/* Card 1: the technical tests (environment, test data, run, runtime confirmations, run history) */}
       <TtCard icon={FlaskConical} tone="bg-blue-500/15 text-blue-600 dark:text-blue-400" title={L('Technical tests', 'Pruebas técnicas')} open={ttOpen} onToggle={() => setTtOpen(v => !v)}
         status={lastRun ? <><span className={`font-semibold ${(V[lastRun.verdict] ?? V.error)[1]}`}>{(V[lastRun.verdict] ?? V.error)[0]}</span> · {L('last run', 'última corrida')} {new Date(lastRun.at).toLocaleString()} · {runs.length} {L(runs.length === 1 ? 'run' : 'runs', runs.length === 1 ? 'corrida' : 'corridas')}{lastRun.env ? ` · ${lastRun.env}` : ''}</> : L('No runs yet', 'Sin corridas aún')}>
-      <div className="grid grid-cols-1 sm:grid-cols-[16rem_1fr] gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-[16rem_1fr] gap-3 items-start">
         <label className="text-xs font-semibold text-gray-600 dark:text-white/50">{L('SAP environment of the tests', 'Ambiente SAP de las pruebas')}
           <select value={envId} onChange={e => { setEnvId(e.target.value); }} className={`${inp} mt-1`}>
             {environments.map(e => <option key={e.id} value={e.id}>{e.name}{e.client ? ` · ${L('client', 'mandante')} ${e.client}` : ''}</option>)}
           </select>
         </label>
-        <label className="text-xs font-semibold text-gray-600 dark:text-white/50">{L('Test data and instructions (optional)', 'Datos de prueba e instrucciones (opcional)')}
-          <textarea rows={3} value={notes} onChange={e => setNotes(e.target.value)} onBlur={() => save(runs)} className={`${inp} mt-1`}
-            placeholder={L('e.g. freight unit 4100000060 should show GT-GT09001; 4100000052 should stay empty', 'p. ej. la unidad de flete 4100000060 debe mostrar GT-GT09001; la 4100000052 debe quedar vacía')} />
-        </label>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={run} disabled={busy || !canRun || !env}
+        <div className="space-y-2 sm:pt-5">
+          <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={run} disabled={busy || !canRun || !env}
           className={TT_BTN_P}>
           {busy ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}{busy ? L('Running the tests…', 'Ejecutando las pruebas…') : L('Run technical tests', 'Ejecutar pruebas técnicas')}</button>
-          <details className="mt-2 text-xs w-full">
+          </div>
+          <details className="text-xs w-full">
             <summary className="cursor-pointer text-violet-700 dark:text-violet-300">{L('Runtime confirmations', 'Confirmaciones en ejecución')} ({rtConfs.length})</summary>
             <div className="mt-1.5 space-y-1.5">
               <p className="text-gray-500 dark:text-white/50">{L('Record what was run in the system and seen on screen (e.g. the cockpit showed the expected value): the tests take it as runtime evidence.', 'Registra lo que se ejecutó en el sistema y se vio en pantalla (p. ej. el Cockpit mostró el valor esperado): las pruebas lo toman como evidencia en ejecución.')}</p>
@@ -9974,8 +9971,13 @@ Answer ONLY with this JSON (texts in Spanish):
               )}
             </div>
           </details>
-        <span className="text-[11px] text-gray-500 dark:text-white/40">{L('Read-only in SAP: nothing is changed. The AI plans and runs the checks.', 'Solo lectura en SAP: no se cambia nada. La IA planifica y ejecuta los chequeos.')}</span>
+        </div>
       </div>
+        <label className="block text-xs font-semibold text-gray-600 dark:text-white/50">{L('Test data and instructions (optional)', 'Datos de prueba e instrucciones (opcional)')}
+          <textarea rows={3} value={notes} onChange={e => setNotes(e.target.value)} onBlur={() => save(runs)} className={`${inp} mt-1`}
+            placeholder={L('e.g. freight unit 4100000060 should show GT-GT09001; 4100000052 should stay empty', 'p. ej. la unidad de flete 4100000060 debe mostrar GT-GT09001; la 4100000052 debe quedar vacía')} />
+        </label>
+      <p className="text-[11px] text-gray-500 dark:text-white/40">{L('Read-only in SAP: nothing is changed. The AI plans and runs the checks.', 'Solo lectura en SAP: no se cambia nada. La IA planifica y ejecuta los chequeos.')}</p>
       {!canRun && <p className="text-xs text-amber-600">{L('Your role cannot run the SAP implementation.', 'Tu rol no puede ejecutar la implementación SAP.')}</p>}
       {err && <p className="text-xs text-red-600">{err}</p>}
 
