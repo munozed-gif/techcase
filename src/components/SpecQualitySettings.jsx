@@ -290,6 +290,7 @@ function AnalysisPolicySettings({ ssCtx }) {
           {Check({ sec: 'auto_steps', k: 'review_after_fix_gaps', label: 'Revisión de la generación después de Corregir brechas', hint: 'Revisión de la spec corregida.' })}
           {Check({ sec: 'auto_steps', k: 'coverage_after_generation', label: 'Cobertura después de generar las specs', hint: 'También al reintentar las specs que fallaron.' })}
           {Check({ sec: 'auto_steps', k: 'solution_review_after_generation', label: 'Revisión de la solución en SAP después de generar las specs', hint: 'Lee en el sistema SAP conectado (solo lectura) el código que la solución reutiliza, comprueba existencia, prerrequisitos de las pruebas, impacto y nivel Clean Core A/B/C/D por componente. Usa más tokens y tiempo; también se ejecuta a mano desde la spec.' })}
+          {Check({ sec: 'auto_steps', k: 'solution_review_after_fix_gaps', label: 'Revisión de la solución en SAP después de Corregir brechas', hint: 'Revisa en SAP la spec corregida (solo con la verificación en vivo activa).' })}
           {Check({ sec: 'auto_steps', k: 'review_after_generation', label: 'Revisión de la generación después de generar las specs', hint: 'También al reintentar las specs que fallaron.' })}
         </div>
       </div>
@@ -362,6 +363,7 @@ function AnalysisPolicySettings({ ssCtx }) {
         <div className="grid sm:grid-cols-2 gap-2">
           {Num({ sec: 'live_check', k: 'max_objects', label: 'Objetos buscados como máximo', hint: 'Nombres Z/Y del caso que se buscan en el sistema.', unit: 'objetos' })}
           {Num({ sec: 'live_check', k: 'source_chars', label: 'Caracteres del código existente', hint: 'Comienzo del código fuente encontrado que se envía a la IA.', unit: 'caract.', step: 500 })}
+          {Num({ sec: 'live_check', k: 'reconnect_attempts', label: 'Reintentos de conexión a SAP', hint: 'Con la verificación en vivo activa, todo paso que trabaja con SAP (analizar, verificar requerimientos y preguntas, generar, corregir brechas, revisar la solución) se conecta primero y se detiene si SAP no responde. Si la conexión se cae durante el paso, se reconecta este número de veces (esperas de 3, 8, 15 y 20 s) y continúa; si no vuelve, el paso se detiene sin seguir sin SAP.', unit: 'veces' })}
           {Num({ sec: 'live_check', k: 'verify_batch', label: 'Requerimientos por llamada (verificación en SAP)', hint: 'El checklist se verifica en partes de este tamaño; con muchos requerimientos en una sola llamada la respuesta se corta y el resto queda sin verificar.', unit: 'req.' })}
         </div>
         {Check({ sec: 'live_check', k: 'existing_dev', label: 'Buscar el desarrollo existente del caso', hint: 'En la verificación en vivo, busca en SAP lo ya construido para el caso (órdenes cuyo texto nombra el caso, objetos del paquete del caso, textos con la referencia del caso), qué hace cada objeto y si sirve. La spec marca cada objeto como Nuevo, Modificar o Reutilizar y las horas se ajustan (Catálogo de horas → Objetos que ya existen en SAP).' })}

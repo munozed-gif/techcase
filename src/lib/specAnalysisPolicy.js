@@ -64,7 +64,8 @@ export const SPEC_ANALYSIS_DEFAULTS = {
     review_after_questions: true, verify_requirements_in_sap: true, verify_questions_in_sap: true, coverage_after_answers: true,
     coverage_after_fix_gaps: true, review_after_fix_gaps: true,
     coverage_after_generation: true, review_after_generation: true,
-    solution_review_after_generation: false,   // SAP review of the generated solution (behaviour, prerequisites, impact, Clean Core)
+    solution_review_after_generation: true,    // SAP review of the generated solution (behaviour, prerequisites, impact, Clean Core); only with the live check on
+    solution_review_after_fix_gaps: true,      // the same after Fix gaps
   },
   doc_limits: {
     per_file_chars: 120000,           // per customer document
@@ -95,7 +96,8 @@ export const SPEC_ANALYSIS_DEFAULTS = {
     verify_batch: 8,   // requirements per AI call in the SAP check of the checklist
     verify_base_rules: true,   // send SAP_VERIFY_BASE_RULES in the SAP checks of requirements / questions
     verify_rules: '',          // additional rules for every project (vertical / customer specific)
-    classic_api_url: CLASSIC_API_URL,   // classic API list (Cloudification Repository) for Clean Core level B; '' = not used
+    classic_api_url: CLASSIC_API_URL,
+    reconnect_attempts: 3,   // with the live check on: reconnections when SAP drops during a step, then the step stops   // classic API list (Cloudification Repository) for Clean Core level B; '' = not used
   },
   // What the customer copy of Specs C / D leaves out (lib/customerSpec.js).
   customer_export: { strip_preamble: true, hide_arena: true, gate_estimate_on_clean_core: true },
@@ -143,6 +145,7 @@ export function specAnalysisPolicy(settings) {
       verify_base_rules: s.live_check?.verify_base_rules === false ? false : D.live_check.verify_base_rules,
       // An older version stored the base rules themselves here: those are now built in, keep only what was added.
       verify_rules: typeof s.live_check?.verify_rules === 'string' ? s.live_check.verify_rules.replace(SAP_VERIFY_BASE_RULES, '').trim() : D.live_check.verify_rules,
+      reconnect_attempts: Math.min(10, num(s.live_check?.reconnect_attempts, D.live_check.reconnect_attempts, 0)),
       classic_api_url: typeof s.live_check?.classic_api_url === 'string' ? s.live_check.classic_api_url.trim() : D.live_check.classic_api_url,
     },
     customer_export: bools(s.customer_export, D.customer_export),

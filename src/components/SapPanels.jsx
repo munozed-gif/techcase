@@ -8506,11 +8506,22 @@ Output ONLY the ABAP source code, no explanations.`;
           // For non-ADT mode: retry with fresh URL on MCP errors
           const isMcpError = !isAdtMode && /mcp|communicat|connection|tunnel/i.test(mcpErr.message ?? '');
           if (isMcpError) {
-            try {
-              freshMcpUrl = (await resolveVmUrl(freshMcpUrl)) || freshMcpUrl;
-            } catch { /* ignore */ }
-            addLog(`${obj.name}: MCP unreachable — retrying without live SAP context...`, 'generating');
-            resp = await callClaude({ feature: 'sap_implementation',  ...callArgs, mcp_servers: undefined });
+            // Never continue without SAP: reconnect (fresh tunnel address) and run the call again; stop after 3 tries.
+            let _lastErr = mcpErr;
+            resp = null;
+            for (let _try = 1; _try <= 3 && resp == null; _try++) {
+              await new Promise(r => setTimeout(r, [3000, 8000, 15000][_try - 1]));
+              try { freshMcpUrl = (await resolveVmUrl(freshMcpUrl)) || freshMcpUrl; } catch { /* keep the address */ }
+              addLog(L(`${obj.name}: SAP connection lost — reconnecting (attempt ${_try} of 3)…`, `${obj.name}: se perdió la conexión con SAP — reconectando (intento ${_try} de 3)…`), 'warn');
+              try {
+                const _mcp = await buildSapMcpConfig(sapConfig, freshMcpUrl);
+                resp = await callClaude({ feature: 'sap_implementation', ...callArgs, mcp_servers: _mcp });
+              } catch (e2) {
+                _lastErr = e2;
+                if (!/mcp|communicat|connection|tunnel/i.test(e2?.message ?? '')) throw e2;
+              }
+            }
+            if (resp == null) throw new Error(L(`SAP did not come back after 3 reconnection attempts (${_lastErr?.message ?? ''}) — stopped without generating ${obj.name} without SAP.`, `SAP no volvió tras 3 intentos de reconexión (${_lastErr?.message ?? ''}) — se detuvo sin generar ${obj.name} sin SAP.`));
           } else {
             throw mcpErr;
           }
