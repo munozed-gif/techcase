@@ -23,6 +23,8 @@ import { useDbConnections, useProjectDbConnections } from "../hooks/useCoreHooks
 import { usePlanConfig, useSystemSettings, usePermissions } from "../hooks/useSystemSettings.jsx";
 import { resolvePolicies, caseValidationScope, isProtectedSapEnv, sapNamingProblems } from "../lib/validationPolicies.js";
 import { callClaude, logEvent, notify, notifyManagers, sendEmail, buildEmailHtml } from "../lib/utils.js";
+import { generateScenarioTestPlan, createScenarioActivities, checklistFromPlan, storedTestPlan } from "../lib/functionalTestPlan.js";
+import { buildMarkdownHtmlDoc } from "../lib/markdownDoc.js";
 import { Badge, Spinner } from "../components/ProfileComponents.jsx";
 import { Input, Modal, Select, Textarea } from "../components/ui.jsx";
 import { fmtDate, fmt } from "../lib/uiUtils.jsx";
@@ -10136,6 +10138,25 @@ Answer ONLY with JSON (texts in Spanish):
     setBusy(null);
   }
 
+  // Functional test plan by scenarios (src/lib/functionalTestPlan.js): generated first, its scenarios are the report's checklist.
+  const testPlan = storedTestPlan(settings, caseId);
+  const planRef = p => p ? { title: p.title, url: p.doc?.url ?? null, count: (p.plan?.scenarios ?? []).length, at: p.at } : null;
+  async function genTestPlan() {
+    setBusy('plan'); setErr(null); setMsg(null);
+    try {
+      const { built, stored } = await generateScenarioTestPlan({ caseData, settings, setSettingEntry: ssCtx.setSettingEntry, uiLang: es ? 'es' : 'en',
+        phaseKey: 'functional_test', model: settings['analysis_model'] || genModel, callClaude, buildMarkdownHtmlDoc });
+      setMsg(L(`Test plan saved in Docs: ${built.scenarios} scenarios.`, `Plan de pruebas guardado en Docs: ${built.scenarios} escenarios.`)
+        + (built.uncovered.length ? L(` Requirements without a scenario: ${built.uncovered.join(', ')}.`, ` Requerimientos sin escenario: ${built.uncovered.join(', ')}.`) : '')
+        + (built.cut ? L(' The AI answer was cut: scenarios may be missing.', ' La respuesta de la IA se cortó: pueden faltar escenarios.') : ''));
+      if (draft) setC({ test_checklist: checklistFromPlan(stored), test_plan: planRef(stored) });
+      if (window.confirm(L(`Create ${built.activities.length} functional test activities (one per scenario)?`, `¿Crear ${built.activities.length} actividades de prueba funcional (una por escenario)?`))) {
+        await createScenarioActivities({ caseId, activities: built.activities, phase: 'functional_test', settings: { ...settings, sap_tech_tests: { ...(settings.sap_tech_tests ?? {}), [caseId]: { ...(settings.sap_tech_tests?.[caseId] ?? {}), test_plan: stored } } }, setSettingEntry: ssCtx.setSettingEntry, es: built.lang === 'es' });
+      }
+    } catch (e) { setErr(e?.message ?? String(e)); }
+    setBusy(null);
+  }
+
   async function prepare() {
     if (!last) return;
     setBusy('ai'); setErr(null); setMsg(null);
@@ -10175,7 +10196,8 @@ Answer ONLY with JSON:
         dev_status: (out.dev_status ?? []).slice(0, 20), discarded: (out.discarded ?? []).slice(0, 10),
         alternatives: (out.alternatives ?? []).slice(0, 6).map((a, i) => ({ id: String(a.id || `a${i + 1}`), title: String(a.title ?? ''), description: String(a.description ?? ''), clean_core: String(a.clean_core ?? ''), evidence: String(a.evidence ?? '').slice(0, 800), effort: '', timeline: '', recommended: !!a.recommended })),
         pending: (out.pending ?? pend).map(String).slice(0, 30),
-        test_checklist: (Array.isArray(out.test_checklist) && out.test_checklist.length ? out.test_checklist
+        ...(testPlan ? { test_plan: planRef(testPlan) } : {}),
+        test_checklist: testPlan ? checklistFromPlan(testPlan) : (Array.isArray(out.test_checklist) && out.test_checklist.length ? out.test_checklist
           : (last.expected ?? []).filter((x, i, a) => a.findIndex(y => y.expected === x.expected) === i).map(x => ({ item: x.case, expected: x.expected })))
           .slice(0, Math.max(1, implNum(pol, 'tech_report_checklist_max', 1))).map((x, i) => ({ id: `t${i + 1}`, item: String(x.item ?? ''), expected: String(x.expected ?? '') })),
         sections: { ...REPORT_SECTION_DEFAULTS, ...(draft?.content?.sections ?? {}) },
@@ -10290,6 +10312,19 @@ Answer ONLY with JSON:
       </div>
       {!last && <p className="text-xs text-gray-500">{L('Run the technical tests first.', 'Primero ejecute las pruebas técnicas.')}</p>}
       {last && (
+        <div className={`rounded-xl border p-2 ${testPlan ? 'border-gray-200 dark:border-white/10' : 'border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10'}`}>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs text-gray-700 dark:text-white/70 flex-1">
+              {testPlan
+                ? <>{L('Functional test plan by scenarios', 'Plan de pruebas funcionales por escenarios')}: <span className="font-semibold">{(testPlan.plan?.scenarios ?? []).length} {L('scenarios', 'escenarios')}</span> · {new Date(testPlan.at).toLocaleString()}{testPlan.doc?.url && <> · <a href={`/doc?u=${encodeURIComponent(testPlan.doc.url)}`} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">{L('open', 'abrir')}</a></>} — {L('its scenarios are the checklist the functional consultant answers in the report.', 'sus escenarios son la lista que el funcional responde en el informe.')}</>
+                : L('Step 1: generate the functional test plan by scenarios before the report. Its scenarios become the report checklist, so the functional consultant runs the full plan from the report link and the results come back to the plan.', 'Paso 1: genera el plan de pruebas funcionales por escenarios antes del informe. Sus escenarios pasan a ser la lista del informe: el funcional ejecuta el plan completo desde el enlace y los resultados vuelven al plan.')}
+            </p>
+            <button type="button" disabled={!!busy} onClick={genTestPlan} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 disabled:opacity-40 flex items-center gap-1">
+              {busy === 'plan' ? <Loader2 size={12} className="animate-spin" /> : <ListChecks size={12} />}{testPlan ? L('Generate the plan again', 'Generar el plan de nuevo') : L('Generate test plan by scenarios', 'Generar plan de pruebas por escenarios')}</button>
+          </div>
+        </div>
+      )}
+      {last && (
         <div className="rounded-xl border border-gray-200 dark:border-white/10 p-2">
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-xs text-gray-600 dark:text-white/60 flex-1">{L('Optional: investigate the real options in SAP (read-only) before writing the alternatives — extension points the standard calls, release state, standard fields, key-user logic — with evidence.', 'Opcional: investigar en SAP (solo lectura) las opciones reales antes de redactar las alternativas — puntos de extensión que el estándar llama, estado de liberación, campos estándar, lógica de key user — con evidencia.')}</p>
@@ -10380,6 +10415,12 @@ Answer ONLY with JSON:
               onChange={e => setC({ discarded: e.target.value.split('\n').filter(x => x.trim()).map(x => { const [t, ...r] = x.split(' — '); return { title: t.trim(), reason: r.join(' — ').trim() }; }) })} className={`${inp} mt-1`} /></label>
           <label className="block text-xs font-semibold text-gray-600 dark:text-white/55">{L('Pending items of the implementation (one per line; optional category first, e.g. [Transporte], [Datos de prueba], [Configuración], [Código], [Accesos y autorizaciones], [Limpieza], [Pruebas funcionales] — without it the report guesses it)', 'Pendientes de la implementación (uno por línea; categoría opcional al inicio, p. ej. [Transporte], [Datos de prueba], [Configuración], [Código], [Accesos y autorizaciones], [Limpieza], [Pruebas funcionales] — sin ella el informe la deduce)')}
             <textarea rows={5} value={(draft.content.pending ?? []).join('\n')} onChange={e => setC({ pending: e.target.value.split('\n') })} className={`${inp} mt-1`} /></label>
+          {!(draft.content.alternatives ?? []).length && testPlan && !(draft.content.test_checklist ?? []).some(x => String(x.id ?? '').startsWith('ESC')) && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 p-2">
+              <p className="text-xs text-amber-800 dark:text-amber-200 flex-1">{L('This draft has its own short checklist; the test plan has the full scenarios.', 'Este borrador tiene su propia lista corta; el plan de pruebas tiene los escenarios completos.')}</p>
+              <button type="button" onClick={() => setC({ test_checklist: checklistFromPlan(testPlan), test_plan: planRef(testPlan) })} className="px-3 py-1 text-xs font-semibold rounded-lg bg-amber-600 text-white">{L(`Use the plan's scenarios (${(testPlan.plan?.scenarios ?? []).length})`, `Usar los escenarios del plan (${(testPlan.plan?.scenarios ?? []).length})`)}</button>
+            </div>
+          )}
           {!(draft.content.alternatives ?? []).length && (
             <div>
               <p className="text-xs font-semibold text-gray-600 dark:text-white/55 mb-1">{L('Functional tests checklist — each point is answered satisfactory / not satisfactory on the report page', 'Lista de pruebas funcionales — cada punto se responde satisfactorio / no satisfactorio en la página del informe')}</p>

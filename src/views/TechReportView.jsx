@@ -76,6 +76,7 @@ const PEND_CAT = {
   "Código": [Code2, "#2dd4bf"], "Accesos y autorizaciones": [KeyRound, "#f87171"], "Limpieza": [Archive, "#94a3b8"],
   "Pruebas funcionales": [Target, "#34d399"], "Otros": [Circle, "#cbd5e1"],
 };
+const SCN_TYPE = { main: "Flujo principal", variant: "Variante", validation: "Validación", negative: "Negativo", boundary: "Límite", regression: "Regresión", authorization: "Autorización" };
 const PEND_RULES = [
   ["Accesos y autorizaciones", /autoriza|acceso|permiso|rol(es)? /i], ["Limpieza", /elimin|limpieza|obsolet|bopf|borrad/i],
   ["Transporte", /transport|orden(es)? |liberar|\bV01\b|\bQA\b|paquete|DS4K/i], ["Datos de prueba", /\bFU\b|unidad(es)? de flete|dato|maestro|ubicaci[oó]n|DELETE_IND/i],
@@ -346,13 +347,28 @@ export default function TechReportView({ token }) {
               <div className="space-y-3">
                 {checklist.length > 0 && (
                   <div>
-                    <p className="text-sm text-slate-300 mb-1">Lista de pruebas: indique para cada punto si el resultado fue satisfactorio.</p>
+                    <p className="text-sm text-slate-300 mb-1">{c.test_plan ? "Escenarios del plan de pruebas funcionales: ejecute cada uno con sus pasos y datos, e indique si el resultado fue satisfactorio." : "Lista de pruebas: indique para cada punto si el resultado fue satisfactorio."}</p>
+                    {c.test_plan?.url && <p className="text-xs text-slate-400 mb-2">Plan completo ({c.test_plan.count} escenarios, con la matriz de cobertura de los requerimientos): <a href={`/doc?u=${encodeURIComponent(c.test_plan.url)}`} target="_blank" rel="noreferrer" className="text-blue-300 underline">abrir el plan de pruebas</a></p>}
                     {checklist.map((t, i) => {
                       const a = ansOf(t, i);
                       return (
                         <div key={t.id ?? i} className={`${tile} mb-2`}>
-                          <p className="text-sm text-slate-100">{i + 1}. {t.item}</p>
-                          {t.expected && <p className="text-xs text-slate-400">Resultado esperado: {t.expected}</p>}
+                          <p className="text-sm text-slate-100">{String(t.id ?? "").startsWith("ESC") ? `${t.id} · ` : `${i + 1}. `}{t.item}</p>
+                          {(t.type || (t.requirements ?? []).length > 0) && <p className="text-[11px] text-slate-400">{[SCN_TYPE[t.type] ?? t.type, (t.requirements ?? []).length ? `Requerimientos: ${t.requirements.join(", ")}` : null].filter(Boolean).join(" · ")}</p>}
+                          {t.test_data && <p className="text-xs text-slate-300 mt-0.5"><span className="text-slate-400">Datos de prueba:</span> {t.test_data}</p>}
+                          {(t.steps ?? []).length > 0 && (
+                            <div className="mt-1">
+                              <button type="button" onClick={() => toggle(`steps:${t.id ?? i}`)} className="text-xs text-blue-300 hover:text-blue-200 flex items-center gap-1">
+                                {open.has(`steps:${t.id ?? i}`) ? <ChevronDown size={12} /> : <ChevronRight size={12} />}{open.has(`steps:${t.id ?? i}`) ? "Ocultar pasos" : `Ver pasos (${t.steps.length})`}</button>
+                              {open.has(`steps:${t.id ?? i}`) && (
+                                <div className="mt-1 pl-4 text-xs text-slate-300">
+                                  <ol className="list-decimal space-y-0.5">{t.steps.map((st, k) => <li key={k}>{st}</li>)}</ol>
+                                  {(t.validations ?? []).length > 0 && <ul className="list-disc mt-1 space-y-0.5 text-slate-400">{t.validations.map((v, k) => <li key={k}>{v}</li>)}</ul>}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          {t.expected && <p className="text-xs text-slate-400 mt-0.5">Resultado esperado: {t.expected}</p>}
                           <div className="flex flex-wrap gap-2 mt-2">
                             {[["ok", "Satisfactorio", CheckCircle2, "border-green-500 bg-green-500/15 text-green-300"], ["fail", "No satisfactorio", XCircle, "border-red-500 bg-red-500/15 text-red-300"], ["na", "No probado", Circle, "border-slate-400 bg-slate-500/20 text-slate-200"]].map(([v, l, Ic, on]) => (
                               <button key={v} type="button" onClick={() => setAns(t, i, { result: a.result === v ? "" : v })}

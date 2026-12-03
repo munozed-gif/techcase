@@ -191,3 +191,135 @@ export function buildTestPlan(plan, inp, phaseKey) {
   });
   return { markdown: md.join("\n"), activities, scenarios: scenarios.length, uncovered: uncovered.map(r => r.id), cut: !!plan._cut, lang: es ? "es" : "en" };
 }
+
+// ── One flow for the test plan, the report and the results ──────────────────────────────────────────────────
+// 1. The plan by scenarios is generated after the technical tests (Activities or the technical tests report).
+// 2. Its scenarios are the checklist of the technical tests report; the plan document is linked in the report.
+// 3. The functional consultant runs the scenarios and records the results on the report page.
+// 4. "Update the execution log" writes those results into a new version of the plan and into the test activities,
+//    without calling the AI again.
+// The plan is kept with the case's technical tests: settings.sap_tech_tests[caseId].test_plan.
+export const TEST_PLAN_KEY = "test_plan";
+export const storedTestPlan = (settings, caseId) => settings?.sap_tech_tests?.[caseId]?.[TEST_PLAN_KEY] ?? null;
+
+async function saveCaseDocument(caseId, file, notes) {
+  const { data: { user } } = await supabase.auth.getUser();
+  const safe = file.name.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-zA-Z0-9.\-_]/g, "_");
+  const path = `${caseId}/${Date.now()}-${safe}`;
+  const { error: upErr } = await supabase.storage.from("case-documents").upload(path, file, { upsert: false });
+  if (upErr) throw upErr;
+  const { data: { publicUrl } } = supabase.storage.from("case-documents").getPublicUrl(path);
+  const { error } = await supabase.from("case_documents").insert({ case_id: caseId, uploaded_by: user?.id ?? null, file_name: file.name, file_url: publicUrl,
+    file_type: file.type || "text/html", file_size_kb: Math.round(file.size / 1024), notes });
+  if (error) throw error;
+  return publicUrl;
+}
+
+function planDocument(buildMarkdownHtmlDoc, built, inp, caseData, phaseKey, { updated = false } = {}) {
+  const es = built.lang === "es";
+  const date = new Date().toLocaleDateString(es ? "es" : "en-US", { year: "numeric", month: "long", day: "numeric" });
+  const title = es ? (phaseKey === "user_test" ? "Plan de pruebas de usuario (UAT)" : "Plan de pruebas funcionales") : (phaseKey === "user_test" ? "User acceptance test plan" : "Functional test plan");
+  const html = buildMarkdownHtmlDoc({
+    eyebrow: es ? "CONSULTORÍA SAP — PLAN DE PRUEBAS POR ESCENARIOS" : "SAP CONSULTING — TEST PLAN BY SCENARIOS",
+    title, caseTitle: caseData.title ?? "", date, accentRgb: [26, 75, 140],
+    metaRows: [[es ? "Caso" : "Case", caseData.title ?? ""], [es ? "Módulo SAP" : "SAP Module", caseData.area_sap ?? ""],
+      [es ? "Escenarios" : "Scenarios", String(built.scenarios)], [es ? "Requerimientos" : "Requirements", String(inp.requirements.length)],
+      ...(built.uncovered.length ? [[es ? "Sin escenario" : "Without a scenario", built.uncovered.join(", ")]] : []),
+      ...(updated ? [[es ? "Registro de ejecución" : "Execution log", es ? `actualizado con los resultados de ${inp.results?.name ?? "-"}` : `updated with the results of ${inp.results?.name ?? "-"}`]] : []),
+      [es ? "Fecha" : "Date", date]],
+    markdown: built.markdown,
+  }).replace('<html lang="en">', `<html lang="${built.lang}">`);
+  const safeName = (caseData.title ?? "Case").replace(/[^a-z0-9]/gi, "_");
+  const file = new File([html], `TestPlan_${phaseKey}_${safeName}_${new Date().toISOString().slice(0, 10)}${updated ? "_resultados" : ""}.html`, { type: "text/html" });
+  return { file, title };
+}
+
+// Generates the plan by scenarios, saves its document and keeps the plan with the case.
+// Returns { built, stored } (built.activities: one test activity per scenario, for the consultant to confirm).
+export async function generateScenarioTestPlan({ caseData, settings, setSettingEntry, uiLang, phaseKey = "functional_test", model, callClaude, buildMarkdownHtmlDoc }) {
+  const inp = await loadTestPlanInputs(caseData.id, settings, uiLang);
+  const pol = testPlanPolicy(settings);
+  const es = String(inp.lang).startsWith("es");
+  let stop = null;
+  const args = { feature: "activities_ai", model,
+    system: "You are an SAP test manager. You design test plans by scenarios that cover every requirement, process variant and validation of the scope, using only the facts in the sources. Answer only with JSON.",
+    messages: [{ role: "user", content: testPlanPrompt(inp, caseData, phaseKey, pol) }], max_tokens: pol.maxTokens, onStop: r => { stop = r; } };
+  const textOf = resp => typeof resp === "string" ? resp : (resp?.content ?? []).filter(b => b.type === "text").map(b => b.text).join("\n");
+  let text = textOf(await callClaude(args));
+  if (stop === "max_tokens") { args.max_tokens = Math.min(64000, pol.maxTokens * 2); stop = null; text = textOf(await callClaude(args)); }
+  const plan = parsePlanJson(text);
+  if (!plan || !(plan.scenarios ?? []).length) throw new Error(es ? "La IA no devolvió escenarios legibles. Intente de nuevo." : "The AI returned no readable scenarios. Try again.");
+  const built = buildTestPlan(plan, inp, phaseKey);
+  const { file, title } = planDocument(buildMarkdownHtmlDoc, built, inp, caseData, phaseKey);
+  const url = await saveCaseDocument(caseData.id, file, es ? `${title} — por escenarios (${built.scenarios})` : `${title} — by scenarios (${built.scenarios})`);
+  const { _cut, ...planData } = plan;
+  const stored = { at: new Date().toISOString(), phase: phaseKey, lang: built.lang, title, cut: !!_cut, uncovered: built.uncovered,
+    doc: { name: file.name, url }, plan: { ...planData, scenarios: (planData.scenarios ?? []).filter(s => s && s.title) }, activity_ids: {} };
+  await setSettingEntry("sap_tech_tests", caseData.id, { ...(settings?.sap_tech_tests?.[caseData.id] ?? {}), [TEST_PLAN_KEY]: stored });
+  return { built, stored, inp };
+}
+
+// Test activities of the scenarios (phase of the plan), each after the previous one; the ids are kept with the plan.
+export async function createScenarioActivities({ caseId, activities, phase, settings, setSettingEntry, existingActivities = [], es = true }) {
+  let maxNo = existingActivities.reduce((m, a) => Math.max(m, a.task_no ?? 0), 0);
+  if (!existingActivities.length) {
+    const { data: last } = await supabase.from("case_activities").select("task_no").eq("case_id", caseId).order("task_no", { ascending: false, nullsFirst: false }).limit(1);
+    maxNo = last?.[0]?.task_no ?? 0;
+  }
+  const ids = {}; let prev = null;
+  for (let i = 0; i < activities.length; i++) {
+    const a = activities[i];
+    const { data, error } = await supabase.from("case_activities").insert({
+      case_id: caseId, task_no: maxNo + i + 1, sort_order: maxNo + i + 1, title: a.title,
+      description: `${a.description}${a.acceptance_criteria ? `\n\n${es ? "Criterio de aceptación" : "Acceptance criteria"}: ${a.acceptance_criteria}` : ""}`,
+      detail: "", est_hours: a.est_hours, activity_type: "task", status: "pending", progress_pct: 0, phase, predecessor_ids: prev ? [prev] : null,
+    }).select("id").single();
+    if (error) throw error;
+    prev = data.id;
+    const sid = String(a.title).split(" · ")[0];
+    if (sid) ids[sid] = data.id;
+  }
+  const cur = storedTestPlan(settings, caseId);
+  if (cur) await setSettingEntry("sap_tech_tests", caseId, { ...(settings?.sap_tech_tests?.[caseId] ?? {}), [TEST_PLAN_KEY]: { ...cur, activity_ids: { ...(cur.activity_ids ?? {}), ...ids } } });
+  return ids;
+}
+
+// Checklist of the technical tests report from the plan's scenarios (same ids, so the results map back).
+export function checklistFromPlan(stored) {
+  return (stored?.plan?.scenarios ?? []).map(s => ({ id: String(s.id), item: String(s.title ?? ""), expected: String(s.expected ?? ""),
+    type: s.type ?? null, requirements: s.requirements ?? [], test_data: String(s.test_data ?? ""), steps: (s.steps ?? []).map(String).slice(0, 12),
+    validations: (s.validations ?? []).map(String).slice(0, 8), priority: s.priority ?? null }));
+}
+
+// Results recorded on the report page → new version of the plan document (execution log, incidents) and the
+// test activities (passed / needs adjustment with the reason). No AI call.
+export async function applyResultsToPlan({ caseData, settings, setSettingEntry, uiLang, buildMarkdownHtmlDoc }) {
+  const stored = storedTestPlan(settings, caseData.id);
+  if (!stored?.plan) throw new Error("No hay un plan de pruebas por escenarios para este caso.");
+  const inp = await loadTestPlanInputs(caseData.id, settings, uiLang);
+  if (!inp.results) throw new Error(String(inp.lang).startsWith("es") ? "El informe todavía no tiene resultados del funcional." : "The report has no results yet.");
+  // The checklist of the report is the plan's scenarios: map by scenario id.
+  const scen = stored.plan.scenarios ?? [];
+  const plan = { ...stored.plan, scenarios: scen.map(s => ({ ...s, checklist_ref: s.id })) };
+  const built = buildTestPlan(plan, inp, stored.phase);
+  const { file, title } = planDocument(buildMarkdownHtmlDoc, built, inp, caseData, stored.phase, { updated: true });
+  const url = await saveCaseDocument(caseData.id, file, built.lang === "es" ? `${title} — registro de ejecución con resultados` : `${title} — execution log with results`);
+  let passed = 0, failed = 0;
+  const byId = Object.fromEntries((inp.results.items ?? []).map(it => [String(it.id), it]));
+  const actIds = stored.activity_ids ?? {};
+  const { data: acts } = await supabase.from("case_activities").select("id, title, phase").eq("case_id", caseData.id).eq("phase", stored.phase);
+  for (const s of scen) {
+    const it = byId[String(s.id)];
+    if (!it || it.result === "na") continue;
+    const actId = actIds[s.id] ?? (acts ?? []).find(a => String(a.title).startsWith(`${s.id} ·`))?.id;
+    if (!actId) continue;
+    const patch = it.result === "ok"
+      ? { test_outcome: "passed", status: "completed", progress_pct: 100 }
+      : { test_outcome: "needs_adjustment", adjustment_notes: String(it.comment ?? "").slice(0, 2000) };
+    const { error } = await supabase.from("case_activities").update(patch).eq("id", actId);
+    if (!error) { if (it.result === "ok") passed++; else failed++; }
+  }
+  await setSettingEntry("sap_tech_tests", caseData.id, { ...(settings?.sap_tech_tests?.[caseData.id] ?? {}),
+    [TEST_PLAN_KEY]: { ...stored, results_doc: { name: file.name, url, at: new Date().toISOString(), by: inp.results.name } } });
+  return { url, passed, failed, overall: inp.results.result };
+}
