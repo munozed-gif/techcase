@@ -45,6 +45,7 @@ export default function SolutionReviewPanel({ review, running, current, specLabe
       {open && (
         <div className="px-3 pb-3 space-y-2 text-xs">
           {!review?.at && !running && <p className="text-gray-500">{L('Reads, read-only, the code the solution reuses (including private methods), checks that every object exists, the configuration and data the tests need, the impact of what it changes and the Clean Core level of each component.', 'Lee en el sistema (solo lectura) el código que la solución reutiliza (incluidos los métodos privados), comprueba que cada objeto exista, la configuración y los datos que necesitan las pruebas, el impacto de lo que modifica y el nivel Clean Core de cada componente.')}</p>}
+          {review?.env && <p className="text-[11px] text-gray-500">{L('Objects and configuration checked in', 'Objetos y configuración revisados en')} <b>{review.env}</b>{review.client ? ` (${L('client', 'mandante')} ${review.client})` : ''}{review.testEnv ? <> · {L('test data in', 'datos de prueba en')} <b>{review.testEnv}</b></> : ''}</p>}
           {review?.summary && <p className="text-gray-700 dark:text-gray-200 whitespace-pre-wrap">{review.summary}</p>}
           {review?.clean_core?.components?.length > 0 && (
             <div>

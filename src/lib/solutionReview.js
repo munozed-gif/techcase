@@ -127,3 +127,20 @@ export function solutionReviewPromptBlock(review) {
   return `\nSAP REVIEW OF THE SOLUTION (read-only checks in the customer system — correct the spec where it contradicts them):${review.clean_core?.level ? `\n- Clean Core level of the solution: ${review.clean_core.level} (${(review.clean_core.components ?? []).map(c => `${c.name}: ${c.level ?? '?'}`).join(', ')}). State this level and its basis in the spec.` : ''}
 ${f.map(x => `- ${x.id} [${x.severity}/${x.area}] ${x.object ? `${x.object}: ` : ''}spec says "${x.spec_says}" — system shows: ${x.system_shows}${x.evidence ? ` (evidence: ${x.evidence})` : ''}${x.fix ? ` → ${x.fix}` : ''}`).join('\n')}`;
 }
+
+/** Second part of the review when the test data is in another environment (Uses of the environments):
+ *  only the data each test scenario needs, counted in the test client. Same JSON as the main review. */
+export function solutionTestDataPrompt({ caseTitle, specKey, md, env, client, lang, maxRows = 50 }) {
+  return `You have READ-ONLY access to the customer's SAP TEST environment ${env} (client ${client}) through the SAP tools. Spec ${specKey.toUpperCase()} below is about to be sent to the customer. Objects and configuration were already reviewed in another environment; here check ONLY the APPLICATION DATA the test scenarios need in this test client.
+
+For each test scenario of the spec: list the data it needs (documents such as orders of a given type, records of the tables the solution reads, master data such as customers / employees / technicians, time events, etc.) and count it with read-only queries (runQuery with SELECT COUNT(*) or tableContents, at most ${maxRows} rows). Write keys in their internal format. Do not read personal data unless the case is about it. Report as a finding every scenario whose data does not exist (it must be created before the tests) and every key the spec names that is not found, quoting the query and its result. Never create, change or delete anything.
+
+CASE: ${caseTitle}
+
+SPEC ${specKey.toUpperCase()}:
+${md}
+
+Respond with ONLY a JSON object, no markdown fences, in ${lang === 'es' ? 'Spanish' : 'English'}:
+{ "summary": "2–4 sentences: is the test data in client ${client} ready for the scenarios",
+  "findings": [ { "id": "D-01", "severity": "critical" | "medium" | "minor", "area": "test" | "prerequisite", "object": "scenario / data", "spec_says": "what the scenario needs", "system_shows": "what client ${client} has", "evidence": "query → result", "fix": "data to create or what the spec must say" } ] }`;
+}

@@ -18,10 +18,11 @@ import { QuestionsPanel, linkQRefsHtml, onQRefClick } from "./SpecQuestions.jsx"
 import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
 import { askableQuestions, areaOf, qAreaName, DEFAULT_Q_AREAS } from "../lib/questions.js";
 import { specAnalysisPolicy, modificationRegex, docSummaryModel, truncatedNote, sapVerifyRulesText } from "../lib/specAnalysisPolicy.js";
-import { loadClassicApis, sapObjectNames, classicLookup, solutionReviewPrompt, parseSolutionReview, solutionReviewPromptBlock } from "../lib/solutionReview.js";
+import { loadClassicApis, sapObjectNames, classicLookup, solutionReviewPrompt, parseSolutionReview, solutionReviewPromptBlock, solutionTestDataPrompt } from "../lib/solutionReview.js";
 import { customerSafeSpec } from "../lib/customerSpec.js";
 import SolutionReviewPanel from "./SolutionReviewPanel.jsx";
 import SapLinkToast from "./SapLinkToast.jsx";
+import { pickEnv, envForUse, useLabel } from "../lib/sapEnvUses.js";
 import { SapRequiredError, isSapRequiredError, isSapConnError, SAP_DOWN_NOTE, saidSapDown, reconnectDelay, sleep } from "../lib/sapLive.js";
 import { detectDocLang } from "../lib/docLang.js";
 import { SignoffPanel } from "./SpecSignoff.jsx";
@@ -1204,15 +1205,19 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     ];
     return lines.join('\n');
   })();
-  async function buildMcpConfig(overrideUrl, { connOk } = {}) {
-    if (!sapConnCfg || !(connOk ?? sapConnTest?.ok)) return [];
-    // A step running for minutes keeps the config of when it started: use the address the last test resolved.
-    const _r = resolvedCfgRef.current;
-    const sapConnCfg_ = _r && _r.host === sapConnCfg.host && _r.name === sapConnCfg.name ? { ...sapConnCfg, mcp_server_url: _r.mcp_server_url ?? sapConnCfg.mcp_server_url } : sapConnCfg;
-    const isAdtEnv = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConnCfg.mcp_type);
+  async function buildMcpConfig(overrideUrl, { connOk, cfg = null } = {}) {
+    // cfg: another environment of the project (e.g. the one for test data), already tested by the caller.
+    const sapConnCfg_ = cfg ?? (() => {
+      if (!sapConnCfg || !(connOk ?? sapConnTest?.ok)) return null;
+      // A step running for minutes keeps the config of when it started: use the address the last test resolved.
+      const _r = resolvedCfgRef.current;
+      return _r && _r.host === sapConnCfg.host && _r.name === sapConnCfg.name ? { ...sapConnCfg, mcp_server_url: _r.mcp_server_url ?? sapConnCfg.mcp_server_url } : sapConnCfg;
+    })();
+    if (!sapConnCfg_) return [];
+    const isAdtEnv = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConnCfg_.mcp_type);
     let effectiveMcpUrl = '';
     if (isAdtEnv) {
-      effectiveMcpUrl = (sapConnCfg.adt_mcp_url ?? '').trim();
+      effectiveMcpUrl = (sapConnCfg_.adt_mcp_url ?? '').trim();
       if (!effectiveMcpUrl) {
         try {
           const { data: sData } = await supabase.from('system_settings').select('value').eq('key', 'adt_bridge_tunnel_url').maybeSingle();
@@ -1226,11 +1231,12 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     if (!effectiveMcpUrl) return [];
     try {
       // Password-less (server-side) environments get a short-lived ticket instead (sapCreds.js).
-      const token = await sapMcpAuthToken(sapConnCfg, sapConnCfg._vpnProxyUrl ? { proxyUrl: sapConnCfg._vpnProxyUrl } : {});
+      const token = await sapMcpAuthToken(sapConnCfg_, sapConnCfg_._vpnProxyUrl ? { proxyUrl: sapConnCfg_._vpnProxyUrl } : {});
       if (!token) return [];
       return [{ type: 'url', url: `${effectiveMcpUrl}/mcp`, name: 'arena-sap', authorization_token: token }];
     } catch { return []; }
   }
+
   const { spec, loading: specLoading, saveSpec, refetch } = useCaseSpecification(caseData.id, auth.user?.id);
   // Save some AI-analysis results into the spec notes without losing what is already there
   // (request summary, SAP coverage, proposal check, generated specs…).
@@ -1482,13 +1488,15 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   const [sapConnInfo, setSapConnInfo]     = useState(null);
   const [sapConnLoading, setSapConnLoading] = useState(false);
   const [sapConnCfg, setSapConnCfg]       = useState(null); // full config incl. password, for test
+  // Environment for the test data when the project assigns another one (Uses of the environments); null = sapConnCfg.
+  const [sapTestEnvCfg, setSapTestEnvCfg] = useState(null);
   // Environments this case can use and which one it uses: its own choice (sap_case_env) or the project default.
   const [sapEnvChoice, setSapEnvChoice]   = useState(null); // { envs, caseEnvId, projectEnvId, activeId }
   const [sapEnvSaving, setSapEnvSaving]   = useState(false);
   // Test data check (read-only SELECTs on the case's test data): the environment's default
   // (allowTestData) unless the case sets its own (notes.testDataOverride: true / false).
   const [caseTestData, setCaseTestData]   = useState(null);
-  const testDataEnvDefault = () => sapConnCfg?.allowTestData === true;
+  const testDataEnvDefault = () => (sapTestEnvCfg ?? sapConnCfg)?.allowTestData === true;
   const testDataOn = () => (caseTestData ?? testDataEnvDefault()) === true;
   async function changeCaseTestData(v) {
     setCaseTestData(v);
@@ -2169,37 +2177,53 @@ Respond with ONLY a JSON array, no markdown fences:
   }
   // { live, mcp, env, step, reconnects } — live false (no tools) only when the configuration does not ask
   // for the live check and the step does not need SAP (required). Throws SapRequiredError otherwise.
-  async function requireSap(step, { required = false, reconnect = false } = {}) {
-    if (!required && !sapLiveOn()) return { live: false, mcp: [], env: null, step, reconnects: 0 };
+  async function requireSap(step, { required = false, reconnect = false, use = 'verify' } = {}) {
+    if (!required && !sapLiveOn()) return { live: false, mcp: [], env: null, step, use, reconnects: 0 };
+    // Test data in another environment of the project (Uses of the environments): tested and used on its own.
+    const other = use === 'test_data' && sapTestEnvCfg ? sapTestEnvCfg : null;
+    const cfg0 = other ?? sapConnCfg;
     const at = () => new Date().toISOString();
     const fail = msg => {
-      setSapLink({ step, state: 'failed', message: msg, at: at() });
+      setSapLink({ step, state: 'failed', message: msg, at: at(), env: cfg0?.name ?? null });
       throw new SapRequiredError(L(
-        `${step}: the configuration requires the live SAP check and SAP is not reachable (${msg}). The step stopped — nothing was done without SAP. Check the connection (SAP Connection step) and run it again.`,
-        `${step}: la configuración exige verificar en vivo en SAP y SAP no responde (${msg}). El paso se detuvo — no se hizo nada sin SAP. Revise la conexión (paso Conexión SAP) y vuelva a ejecutarlo.`));
+        `${step}: the configuration requires the live SAP check and SAP is not reachable${cfg0?.name ? ` (${cfg0.name})` : ''} (${msg}). The step stopped — nothing was done without SAP. Check the connection (SAP Connection step) and run it again.`,
+        `${step}: la configuración exige verificar en vivo en SAP y SAP no responde${cfg0?.name ? ` (${cfg0.name})` : ''} (${msg}). El paso se detuvo — no se hizo nada sin SAP. Revise la conexión (paso Conexión SAP) y vuelva a ejecutarlo.`));
     };
-    if (!sapConnCfg) fail(L('no SAP environment is set up for this case or project', 'no hay un ambiente SAP configurado para este caso o proyecto'));
+    if (!cfg0) fail(L('no SAP environment is set up for this case or project', 'no hay un ambiente SAP configurado para este caso o proyecto'));
     const tries = Math.max(0, pol.live_check.reconnect_attempts);
     let msg = '';
     for (let i = 0; i <= tries; i++) {
       if (i > 0 || reconnect) await sleep(reconnectDelay(reconnect ? i : i - 1));
-      setSapLink({ step, state: reconnect || i > 0 ? 'reconnecting' : 'connecting', attempt: i + 1, of: tries + 1, at: at() });
-      let ok = !reconnect && i === 0 && sapConnTest?.ok === true;
-      if (!ok) {
-        const r = await runConnTest();
-        ok = r?.ok === true;
-        if (!ok) msg = r?.message || msg;
+      setSapLink({ step, state: reconnect || i > 0 ? 'reconnecting' : 'connecting', attempt: i + 1, of: tries + 1, at: at(), env: cfg0.name ?? null });
+      let ok = false, cfgNow = cfg0;
+      if (other) {
+        const p = await probeSap(other);
+        ok = p.result?.ok === true; cfgNow = p.resolvedCfg ?? other;
+        if (!ok) msg = p.result?.message || msg;
+      } else {
+        ok = !reconnect && i === 0 && sapConnTest?.ok === true;
+        if (!ok) {
+          const r = await runConnTest();
+          ok = r?.ok === true;
+          if (!ok) msg = r?.message || msg;
+        }
       }
       if (ok) {
-        const mcp = await buildMcpConfig(undefined, { connOk: true });
+        const mcp = other ? await buildMcpConfig(undefined, { cfg: cfgNow }) : await buildMcpConfig(undefined, { connOk: true });
         if (mcp?.length) {
-          setSapLink({ step, state: 'ok', at: at(), env: sapConnCfg?.name ?? null });
-          return { live: true, mcp, env: sapConnCfg?.name ?? null, step, reconnects: 0 };
+          setSapLink({ step, state: 'ok', at: at(), env: cfg0.name ?? null });
+          return { live: true, mcp, env: cfg0.name ?? null, client: cfg0.client ?? null, use, step, reconnects: 0 };
         }
         msg = L("the environment's SAP access could not be prepared", 'no se pudo preparar el acceso SAP del ambiente');
       }
     }
     fail(msg || L('the connection test failed', 'la prueba de conexión falló'));
+  }
+  // The environment(s) a step works on, for the prompts: name, client and what each is used for.
+  function sapEnvNote(sap) {
+    if (!sap?.live) return '';
+    const testEnv = sapTestEnvCfg && sap.use !== 'test_data' ? sapTestEnvCfg : null;
+    return `\nSAP ENVIRONMENT OF THIS STEP: ${sap.env ?? '?'} (client ${sap.client ?? '?'}) — used for ${useLabel(sap.use ?? 'verify', 'en').toLowerCase()}. Quote the client in the evidence of client-dependent data (customizing, application data).${testEnv ? `\nTEST DATA is in another environment: ${testEnv.name} (client ${testEnv.client}), checked in a separate step. In this client check objects and configuration only; never conclude from this client that test data (documents, records, master data) does not exist.` : ''}\n`;
   }
   // callClaude with the step's SAP tools: on a connection drop (an error of the tools, or the model saying the
   // tools stopped answering) it reconnects and runs the call again; it stops after the configured attempts.
@@ -2209,7 +2233,7 @@ Respond with ONLY a JSON array, no markdown fences:
     for (let i = 0; ; i++) {
       let down = null, r;
       try {
-        r = await callClaude({ ...args, system: `${args.system ?? ''}${SAP_DOWN_NOTE}`, mcp_servers: sap.mcp });
+        r = await callClaude({ ...args, system: `${args.system ?? ''}${sapEnvNote(sap)}${SAP_DOWN_NOTE}`, mcp_servers: sap.mcp });
         if (!saidSapDown(r)) return r;
         down = L('the SAP tools stopped answering', 'las herramientas SAP dejaron de responder');
       } catch (e) {
@@ -2222,7 +2246,7 @@ Respond with ONLY a JSON array, no markdown fences:
           `${sap.step}: SAP stopped answering (${down}) and did not come back after ${tries} reconnection attempt(s). The step stopped — nothing was done without SAP. Run it again when the connection is back.`,
           `${sap.step}: SAP dejó de responder (${down}) y no volvió tras ${tries} intento(s) de reconexión. El paso se detuvo — no se hizo nada sin SAP. Vuelva a ejecutarlo cuando la conexión esté de vuelta.`));
       }
-      const again = await requireSap(sap.step, { required: true, reconnect: true });
+      const again = await requireSap(sap.step, { required: true, reconnect: true, use: sap.use ?? 'verify' });
       sap.mcp = again.mcp;
       sap.reconnects = (sap.reconnects ?? 0) + 1;
     }
@@ -2350,7 +2374,23 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
       const parsed = parseSolutionReview(raw);
       if (!parsed) throw new Error(L('The SAP review could not be read — run it again (or raise its token limit in Settings → Spec quality).', 'No se pudo leer la revisión en SAP — ejecútela de nuevo (o suba su límite de tokens en Configuración → Calidad de spec).'));
       await markSapUse('solution_review', sap);
-      return done({ ...base, at: new Date().toISOString(), env: sap.env, reconnects: sap.reconnects, classicList: !!classicMap, ...parsed });
+      // Test data in the project's environment for test data (when it is another one and allows reading data).
+      let testPart = null;
+      if (sapTestEnvCfg && testDataOn()) {
+        setSolReviewRun({ step: L(`Test data in ${sapTestEnvCfg.name}…`, `Datos de prueba en ${sapTestEnvCfg.name}…`) });
+        const tSap = await requireSap(L('SAP review — test data', 'Revisión en SAP — datos de prueba'), { required: true, use: 'test_data' });
+        const tRaw = await callSap(tSap, { feature: 'spec_solution_sap', model: analysisModel,
+          system: 'You are an SAP test lead with live, read-only access to the customer test system. You check that the data of the test scenarios exists. Respond ONLY with a valid JSON object.',
+          messages: [{ role: 'user', content: sanitizeForJson(solutionTestDataPrompt({ caseTitle: caseData.title, specKey: key, md: md.slice(0, 60000),
+            env: sapTestEnvCfg.name, client: sapTestEnvCfg.client, lang: specLang() === 'es' ? 'es' : 'en', maxRows: Math.min(200, Math.max(1, Number(sapTestEnvCfg.testDataMaxRows) || 50)) })) }],
+          max_tokens: Math.min(8000, pol.max_tokens.solution_review) });
+        testPart = parseSolutionReview(tRaw);
+        if (testPart) testPart.findings = testPart.findings.map((f, i) => ({ ...f, id: `D-${String(i + 1).padStart(2, '0')}`, env: sapTestEnvCfg.name }));
+      }
+      const merged = testPart ? { ...parsed,
+        summary: `${parsed.summary}\n\n${L(`Test data (${sapTestEnvCfg.name}):`, `Datos de prueba (${sapTestEnvCfg.name}):`)} ${testPart.summary}`,
+        findings: [...parsed.findings, ...testPart.findings].sort((x, y) => ['critical', 'medium', 'minor'].indexOf(x.severity) - ['critical', 'medium', 'minor'].indexOf(y.severity)) } : parsed;
+      return done({ ...base, at: new Date().toISOString(), env: sap.env, client: sap.client, testEnv: testPart ? sapTestEnvCfg.name : null, reconnects: sap.reconnects, classicList: !!classicMap, ...merged });
     } catch (e) {
       return done({ ...base, error: e.message });
     }
@@ -4337,12 +4377,7 @@ Important: Use realistic Z object names, actual SAP table names (BKPF, BSEG, KNA
       const _projEnvs = caseData.project_id ? _envsOf(_allSap[`proj_${caseData.project_id}`]) : [];
       const clientSapData = _allSap[caseData.customer_id ?? caseData.client_id] ?? _allSap[caseData.client_id] ?? {};
       const sapEnvs = _projEnvs.length ? _projEnvs : _envsOf(clientSapData);
-      const selectedEnvId = (sapCaseEnvRow?.value ?? {})[caseData.id]
-        ?? (sapProjEnvRow?.value ?? {})[caseData.project_id]
-        ?? null;
-      const sapCfg = selectedEnvId
-        ? (sapEnvs.find(e => e.id === selectedEnvId) ?? sapEnvs[0] ?? null)
-        : (sapEnvs[0] ?? null);
+      const sapCfg = pickEnv(sapEnvs, 'verify', { caseEnvId: (sapCaseEnvRow?.value ?? {})[caseData.id] ?? null, projectEnvId: (sapProjEnvRow?.value ?? {})[caseData.project_id] ?? null });
       // Resolution order: template disable > per-case (if allowed) > per-environment > project (if allowed) > client > global
       const envLiveCheck = sapCfg?.liveCheckOnGenerate;
       const projectLiveCheckValGen = (ssCtx.settings['sap_project_live_check'] ?? {})[caseData.project_id] ?? null;
@@ -4502,15 +4537,23 @@ Important: Use realistic Z object names, actual SAP table names (BKPF, BSEG, KNA
       // All available envs: project first, then client as fallback
       const allEnvs = projEnvs.length > 0 ? projEnvs : clientEnvs;
 
-      // Case env selection overrides project selection; both point to an env ID within allEnvs
-      const selectedEnvId = (sapCaseEnvRow?.value ?? {})[caseData.id]
-        ?? (sapProjEnvRow?.value ?? {})[caseData.project_id]
-        ?? null;
-      const sapCfg = selectedEnvId
-        ? (allEnvs.find(e => e.id === selectedEnvId) ?? allEnvs[0] ?? null)
-        : (allEnvs[0] ?? null);
+      // Environment for the analysis and checks: the case's own choice, then the project's environment for
+      // "Analysis and checks" (Uses of the environments), then the project default. Test data: the project's
+      // environment for test data when it is another one.
+      const _envIds = { caseEnvId: (sapCaseEnvRow?.value ?? {})[caseData.id] ?? null, projectEnvId: (sapProjEnvRow?.value ?? {})[caseData.project_id] ?? null };
+      const sapCfg = pickEnv(allEnvs, 'verify', _envIds);
+      const _testEnv = envForUse(allEnvs, 'test_data');
+      const _withVpn = async env => {
+        let u = env.proxyUrl?.trim() || null;
+        if (!u && env.connectionId) {
+          const { data: conn } = await supabase.from('db_connections').select('db_type, meta').eq('id', env.connectionId).maybeSingle();
+          if (conn?.db_type === 'vpn') u = conn.meta?.proxy_url?.trim() || null;
+        }
+        return { ...env, ...(u ? { _vpnProxyUrl: u } : {}) };
+      };
+      setSapTestEnvCfg(_testEnv?.host && _testEnv.id !== sapCfg?.id ? await _withVpn(_testEnv) : null);
       setSapEnvChoice({
-        envs: allEnvs.map(e => ({ id: e.id, name: e.name || e.label || e.host, client: e.client, envType: e.envType })),
+        envs: allEnvs.map(e => ({ id: e.id, name: e.name || e.label || e.host, client: e.client, envType: e.envType, uses: e.uses ?? [] })),
         caseEnvId: (sapCaseEnvRow?.value ?? {})[caseData.id] ?? null,
         projectEnvId: (sapProjEnvRow?.value ?? {})[caseData.project_id] ?? null,
         activeId: sapCfg?.id ?? null,
@@ -4544,22 +4587,14 @@ Important: Use realistic Z object names, actual SAP table names (BKPF, BSEG, KNA
     }
   }
 
-  async function testSapConnection(cfgOverride = null) {
-    // Only a settings object counts as an override (never a click event).
-    const baseCfg = (cfgOverride && typeof cfgOverride === 'object' && cfgOverride.host) ? cfgOverride : sapConnCfg;
-    if (!baseCfg || sapConnTest === 'testing') return null;
-    lastConnTestRef.current = null;
+  // Connection test of one environment, without touching the screen state: { result, resolvedCfg }.
+  // Auto-refreshes the tunnel URL from vm_tunnel_registry so a restarted cloudflared never requires a manual
+  // settings update (User VPN mode: always the latest registry URL). Same route as Check Infrastructure: in
+  // ABAP ADT mode the ADT bridge (it runs the project's VPN and fills in the saved SAP password); otherwise the
+  // SAP MCP server. The registry only replaces an empty or temporary (trycloudflare) address.
+  async function probeSap(baseCfg) {
     // Counted for the VM cost share of this case (Costs tab).
     supabase.rpc('log_sap_op', { p_case: caseData.id, p_kind: 'connection_test' }).then(() => {}, () => {});
-    setSapConnTest('testing');
-    const lsKey = `sap_test_${caseData.id}`;
-
-    // Auto-refresh tunnel URL from vm_tunnel_registry so a restarted cloudflared never
-    // requires a manual settings update before the live check or spec generation.
-    // In User VPN mode, always use the latest registry URL (laptop's start-local.sh tunnel).
-    // Same route as Check Infrastructure: in ABAP ADT mode the ADT bridge (it runs the
-    // project's VPN and fills in the saved SAP password); otherwise the SAP MCP server.
-    // The registry only replaces an empty or temporary (trycloudflare) address.
     let resolvedCfg = baseCfg;
     const isAdtEnv = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(baseCfg.mcp_type);
     let mcpBase = '';
@@ -4575,79 +4610,45 @@ Important: Use realistic Z object names, actual SAP table names (BKPF, BSEG, KNA
     } else {
       const current = (baseCfg.mcp_server_url?.trim() || sapMcpServerUrl || '').replace(/\/mcp\/?$/, '');
       const resolved = baseCfg.vpn_mode === 'user' ? await resolveVmUrl('') || current : await resolveVmUrl(current);
-      if (resolved && resolved !== current.replace(/\/$/, '')) {
-        resolvedCfg = { ...baseCfg, mcp_server_url: resolved };
-        setSapConnCfg(resolvedCfg);
-      }
+      if (resolved && resolved !== current.replace(/\/$/, '')) resolvedCfg = { ...baseCfg, mcp_server_url: resolved };
       mcpBase = (resolved || '').replace(/\/mcp\/?$/, '').replace(/\/$/, '').trim();
     }
-    resolvedCfgRef.current = resolvedCfg;
+    const httpMsg = status => (status === 401 ? 'HTTP 401 — Wrong username, password or client (MANDT).'
+      : status === 403 ? 'HTTP 403 — User lacks ADT authorizations.'
+      : status === 404 ? 'HTTP 404 — ADT service not active (check SICF).' : null);
     try {
       if (mcpBase) {
         // Route through MCP server — server-side, bypasses CORS, uses VM's VPN access
         const r = await fetch(`${mcpBase}/sap-info`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...(await bridgeAuthHeaders(mcpBase)) },
-          body: JSON.stringify({
-            host:     resolvedCfg.host,
-            username: resolvedCfg.username,
-            password: resolvedCfg.password,
-            client:   resolvedCfg.client || '100',
-          }),
+          body: JSON.stringify({ host: resolvedCfg.host, username: resolvedCfg.username, password: resolvedCfg.password, client: resolvedCfg.client || '100' }),
           signal: AbortSignal.timeout(42000),
         }).then(res => res.json()).catch(e => ({ ok: false, error: e.message }));
-        if (r?.ok) {
-          const next = {
-            ok: true,
-            info: r.systemInfo || `Connected (${resolvedCfg.host})`,
-            capabilities: r.capabilities ?? [],
-            components:   r.components ?? [],
-            sid: r.debug?.sid ?? null,
-          };
-          setSapConnTest(next); lastConnTestRef.current = next;
-          try { localStorage.setItem(lsKey, JSON.stringify(next)); } catch {}
-        } else {
-          const status = r?.status;
-          const msg = status === 401 ? 'HTTP 401 — Wrong username, password or client (MANDT).'
-            : status === 403 ? 'HTTP 403 — User lacks ADT authorizations.'
-            : status === 404 ? 'HTTP 404 — ADT service not active (check SICF).'
-            : r?.error || `HTTP ${status || 'error'}`;
-          const next = { ok: false, message: msg };
-          setSapConnTest(next); lastConnTestRef.current = next;
-          try { localStorage.setItem(lsKey, JSON.stringify(next)); } catch {}
-        }
-      } else {
-        // Fallback: direct browser → SAP via sapLiveCheck (CORS-limited, no VPN)
-        const result = await sapLiveCheck(sapConnCfg);
-        if (result && !result.error) {
-          const next = {
-            ok: true,
-            info: result.systemInfo ?? result.description ?? 'Connected',
-            capabilities: result.capabilities ?? [],
-            components:   result.components ?? [],
-            sid: result.sid ?? null,
-          };
-          setSapConnTest(next); lastConnTestRef.current = next;
-          try { localStorage.setItem(lsKey, JSON.stringify(next)); } catch {}
-        } else {
-          const status = result?.error;
-          const msg = status === 401 ? 'HTTP 401 — Wrong username, password or client (MANDT).'
-            : status === 403 ? 'HTTP 403 — User lacks ADT authorizations.'
-            : status === 404 ? 'HTTP 404 — ADT service not active (check SICF).'
-            : status ? `HTTP ${status} — SAP returned an error.`
-            : result?.message ? `Proxy error: ${result.message}`
-            : 'Connection failed.';
-          const next = { ok: false, message: msg };
-          setSapConnTest(next); lastConnTestRef.current = next;
-          try { localStorage.setItem(lsKey, JSON.stringify(next)); } catch {}
-        }
+        if (r?.ok) return { resolvedCfg, result: { ok: true, info: r.systemInfo || `Connected (${resolvedCfg.host})`, capabilities: r.capabilities ?? [], components: r.components ?? [], sid: r.debug?.sid ?? null } };
+        return { resolvedCfg, result: { ok: false, message: httpMsg(r?.status) || r?.error || `HTTP ${r?.status || 'error'}` } };
       }
+      // Fallback: direct browser → SAP via sapLiveCheck (CORS-limited, no VPN)
+      const result = await sapLiveCheck(baseCfg);
+      if (result && !result.error) return { resolvedCfg, result: { ok: true, info: result.systemInfo ?? result.description ?? 'Connected', capabilities: result.capabilities ?? [], components: result.components ?? [], sid: result.sid ?? null } };
+      const status = result?.error;
+      return { resolvedCfg, result: { ok: false, message: httpMsg(status) || (status ? `HTTP ${status} — SAP returned an error.` : result?.message ? `Proxy error: ${result.message}` : 'Connection failed.') } };
     } catch (e) {
-      const next = { ok: false, message: e.message };
-      setSapConnTest(next); lastConnTestRef.current = next;
-      try { localStorage.setItem(lsKey, JSON.stringify(next)); } catch {}
+      return { resolvedCfg, result: { ok: false, message: e.message } };
     }
-    return lastConnTestRef.current;
+  }
+  async function testSapConnection(cfgOverride = null) {
+    // Only a settings object counts as an override (never a click event).
+    const baseCfg = (cfgOverride && typeof cfgOverride === 'object' && cfgOverride.host) ? cfgOverride : sapConnCfg;
+    if (!baseCfg || sapConnTest === 'testing') return null;
+    lastConnTestRef.current = null;
+    setSapConnTest('testing');
+    const { result: next, resolvedCfg } = await probeSap(baseCfg);
+    if (resolvedCfg !== baseCfg) setSapConnCfg(resolvedCfg);
+    resolvedCfgRef.current = resolvedCfg;
+    setSapConnTest(next); lastConnTestRef.current = next;
+    try { localStorage.setItem(`sap_test_${caseData.id}`, JSON.stringify(next)); } catch {}
+    return next;
   }
 
   useEffect(() => {
@@ -6907,6 +6908,26 @@ Respond with ONLY a valid JSON object, no markdown fences:
             {/* ── Node 5: Live SAP Connection ── */}
             {activeNode === 5 && (
               <div className="space-y-3">
+                {sapEnvChoice?.envs?.some(e => e.uses?.length) && (() => {
+                  // What each need of this case uses (project → SAP → Uses of the environments).
+                  const byId = id => sapEnvChoice.envs.find(e => e.id === id);
+                  const verifyEnv = byId(sapEnvChoice.activeId);
+                  const testEnv = sapEnvChoice.envs.find(e => e.uses?.includes('test_data')) ?? verifyEnv;
+                  const implEnv = sapEnvChoice.envs.find(e => e.uses?.includes('implementation'));
+                  const projVerify = sapEnvChoice.envs.find(e => e.uses?.includes('verify'));
+                  const lbl = e => (e ? `${e.name}${e.client ? ` · ${L('client', 'mandante')} ${e.client}` : ''}` : '—');
+                  return (
+                    <div className="border border-violet-200 dark:border-violet-800 bg-violet-50/50 dark:bg-violet-900/10 rounded-xl p-3 space-y-1 text-xs">
+                      <div className="font-semibold text-gray-500 uppercase tracking-wide">{L('SAP environments of this case by use', 'Ambientes SAP de este caso por uso')}</div>
+                      <div><span className="text-gray-500">{useLabel('verify', lang)}:</span> <b>{lbl(verifyEnv)}</b></div>
+                      <div><span className="text-gray-500">{useLabel('test_data', lang)}:</span> <b>{lbl(testEnv)}</b></div>
+                      {implEnv && <div><span className="text-gray-500">{useLabel('implementation', lang)}:</span> <b>{lbl(implEnv)}</b> <span className="text-gray-400">({L('unless the SAP tab of the case chooses another', 'salvo que la pestaña SAP del caso elija otro')})</span></div>}
+                      {sapEnvChoice.caseEnvId && projVerify && projVerify.id !== sapEnvChoice.caseEnvId && (
+                        <p className="text-amber-700 dark:text-amber-300">{L(`The project assigns ${projVerify.name} to analysis and checks, but this case chose its own environment (${byId(sapEnvChoice.caseEnvId)?.name}). Choose "Project default" below to follow the project.`, `El proyecto asigna ${projVerify.name} a análisis y verificación, pero este caso eligió su propio ambiente (${byId(sapEnvChoice.caseEnvId)?.name}). Elija «Predeterminado del proyecto» abajo para seguir al proyecto.`)}</p>
+                      )}
+                    </div>
+                  );
+                })()}
                 {sapEnvChoice?.envs?.length > 1 && (() => {
                   const envLabel = e => `${e.name}${e.client ? ` · ${L('client', 'mandante')} ${e.client}` : ''}`;
                   const projDefault = sapEnvChoice.envs.find(e => e.id === sapEnvChoice.projectEnvId) ?? sapEnvChoice.envs[0];
@@ -6918,7 +6939,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
                         <select value={sapEnvChoice.caseEnvId ?? ''} disabled={!canChange || sapEnvSaving || sapConnLoading}
                           onChange={e => changeCaseSapEnv(e.target.value)}
                           className="flex-1 text-sm border border-gray-200 dark:border-gray-600 rounded-lg px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 disabled:opacity-60">
-                          <option value="">{L('Project default', 'Predeterminado del proyecto')}{projDefault ? ` — ${envLabel(projDefault)}` : ''}</option>
+                          <option value="">{L('Project default', 'Predeterminado del proyecto')}{(sapEnvChoice.envs.find(e => e.uses?.includes('verify')) ?? projDefault) ? ` — ${envLabel(sapEnvChoice.envs.find(e => e.uses?.includes('verify')) ?? projDefault)}` : ''}</option>
                           {sapEnvChoice.envs.map(e => <option key={e.id} value={e.id}>{envLabel(e)}</option>)}
                         </select>
                         {(sapEnvSaving || sapConnLoading) && <MiniSpin />}
@@ -7883,10 +7904,13 @@ ${String(sapObjResult).slice(0, 8000)}`;
                       }
                       // Test data check: only when the environment (or this case) allows reading data.
                       if (sapObjResult && testDataOn()) {
-                        const maxRows = Math.min(200, Math.max(1, Number(sapConnCfg?.testDataMaxRows) || 50));
+                        // The test data is read in the project's environment for test data when it is another one.
+                        const dataSap = sapTestEnvCfg ? await requireSap(L('Analysis — test data', 'Análisis — datos de prueba'), { use: 'test_data' }) : analyzeSap;
+                        const dataCfg = sapTestEnvCfg ?? sapConnCfg;
+                        const maxRows = Math.min(200, Math.max(1, Number(dataCfg?.testDataMaxRows) || 50));
                         const ansQ = questions.filter(q => q.status === 'answered' && q.answer?.trim());
                         const testReqs = inScope(requirements).filter(r => r.kind === 'test_scenario' || /prueba|test|escenario|CT-\d/i.test(r.text));
-                        const dataPrompt = `Verify in the live SAP system (client ${sapConnCfg?.client ?? ''}) the TEST DATA this case relies on, with READ-ONLY queries.
+                        const dataPrompt = `Verify in the live SAP system (${dataCfg?.name ?? ''}, client ${dataCfg?.client ?? ''}) the TEST DATA this case relies on, with READ-ONLY queries.
 1. From the analysis, the test scenarios and the customer answers below, list the concrete data the case names: document numbers (freight units, orders, deliveries…), locations, business partners, customers, codes (zones, plants…), and the volumes it assumes.
 2. Check each one with the SAP query tools (runQuery with a SELECT, or tableContents), at most ${maxRows} rows per query (use the tool's row limit). Select only the columns you need; use COUNT(*) for volumes. Write keys in their internal format (e.g. numeric document numbers with leading zeros to the field length). Do not read personal data (names, e-mails, phones, bank data) unless the case is about them.
 3. Follow the relations the requirement needs (e.g. document → destination location → address → zone), stopping when the fact is confirmed or refuted.
@@ -7914,7 +7938,7 @@ ${ansQ.length ? `\nCUSTOMER ANSWERS:\n${ansQ.map(q => `- ${q.id}: ${q.text} → 
 
 OBJECTS ALREADY CHECKED:
 ${sapObjResult}`;
-                        const dataResult = await callSap(analyzeSap, { feature: 'sap_live_check', model: analysisModel,
+                        const dataResult = await callSap(dataSap, { feature: 'sap_live_check', model: analysisModel,
                           system: 'You are an SAP consultant verifying test data in a live system with read-only queries. Never change anything. Be precise and concise.',
                           messages: [{ role: 'user', content: dataPrompt }], max_tokens: pol.max_tokens.live_check_data }).catch(e => { if (isSapRequiredError(e)) throw e; return null; });
                         supabase.rpc('log_sap_op', { p_case: caseData.id, p_kind: 'live_check' }).then(() => {}, () => {});

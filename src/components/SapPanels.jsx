@@ -30,6 +30,8 @@ import { Badge, Spinner } from "../components/ProfileComponents.jsx";
 import { Input, Modal, Select, Textarea } from "../components/ui.jsx";
 import { fmtDate, fmt } from "../lib/uiUtils.jsx";
 import { PackageCheckCard } from "./PackageCheckCard.jsx";
+import { EnvUsesCard, EnvUseChecks } from "./SapEnvUses.jsx";
+import { envForUse } from "../lib/sapEnvUses.js";
 import { getLifecycleStages, withProposalStage } from "../lib/businessConstants.js";
 import { useLifecycleTemplates } from "../hooks/useLifecycleHooks.js";
 
@@ -1528,6 +1530,8 @@ function SapIntegrationPanel({ clientId, auth, editable = null }) {
         );
       })()}
 
+      <EnvUsesCard environments={environments} canEdit={canEdit} saving={saving} lang={lang} onChange={next => saveEnvironments(next)} />
+
       {environments.length === 0 ? (
         <div className="text-center py-10 border border-dashed border-gray-200 rounded-xl text-gray-400 text-sm">
           {t('sap.no_environments')}
@@ -1856,6 +1860,8 @@ function SapIntegrationPanel({ clientId, auth, editable = null }) {
                         )}
                       </div>
                     )}
+
+                    <EnvUseChecks env={env} environments={environments} canEdit={canEdit} lang={lang} onChange={next => setEnvironments(next)} />
 
                     <div className="space-y-2 border-t border-gray-100 dark:border-gray-700 pt-3">
                       <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Features</div>
@@ -4275,6 +4281,8 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy }) {
         </p>
       </div>
 
+      <EnvUsesCard environments={environments} canEdit={canEdit} saving={saving} lang={lang} onChange={next => saveEnvironments(next)} />
+
       {/* Credential management */}
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-6">
         <div className="flex items-center justify-between">
@@ -4644,6 +4652,8 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy }) {
                           )}
                         </div>
                       )}
+
+                      <EnvUseChecks env={env} environments={environments} canEdit={canEdit} lang={lang} onChange={next => setEnvironments(next)} />
 
                       <div className="space-y-2 border-t border-gray-100 dark:border-gray-700 pt-3">
                         <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Features</div>
@@ -10653,7 +10663,9 @@ function SapImplementationTab({ caseData, auth, activities, updateActivity }) {
   // The implementation has its own environment per case (sap_case_impl_env); changing it does not
   // change the one the Spec tab checks against (sap_case_env). Empty = the Spec tab's, then the project's.
   const sapCaseImplEnvMap = settings['sap_case_impl_env'] ?? {};
-  const selectedSapEnvId = sapCaseImplEnvMap[caseData.id] ?? sapCaseEnvMap[caseData.id] ?? sapProjectEnvMap[caseData.project_id] ?? null;
+  // Implementation: the case's own implementation environment, then the project's environment for implementation
+  // (Uses of the environments), then the Spec tab's, then the project default.
+  const selectedSapEnvId = sapCaseImplEnvMap[caseData.id] ?? envForUse(sapEnvironments, 'implementation')?.id ?? sapCaseEnvMap[caseData.id] ?? sapProjectEnvMap[caseData.project_id] ?? null;
   const specEnvName = (() => { const id = sapCaseEnvMap[caseData.id] ?? sapProjectEnvMap[caseData.project_id]; return (sapEnvironments.find(e => e.id === id) ?? sapEnvironments[0])?.name ?? ''; })();
   const sapConfig = selectedSapEnvId
     ? (sapEnvironments.find(e => e.id === selectedSapEnvId) ?? sapEnvironments[0] ?? null)
