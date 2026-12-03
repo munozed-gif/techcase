@@ -213,7 +213,7 @@ export default function TechReportView({ token }) {
           )}
     </div>) },
     sec.dev_status && c.dev_status?.length > 0 && { id: "dev", label: "Estado del desarrollo", Icon: Code2, content: (<div>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+            <div className="space-y-2">
               {c.dev_status.map((d, i) => {
                 const [Ic, lbl, cls] = DEV_ST[d.status] ?? DEV_ST.pending;
                 return (
@@ -318,9 +318,14 @@ export default function TechReportView({ token }) {
                     })}
                   </div>
                 )}
-                {(<>
-                  <div>
-                    <p className="text-sm text-slate-300 mb-1">Resultado general de las pruebas</p>
+              </div>
+            )}
+            {tDone && <p className="mt-2 text-sm text-green-300 flex items-center gap-1.5"><CheckCircle2 size={15} />Resultados registrados. Gracias, el equipo los revisará.</p>}
+            {!isDraft && !results && r.expired && <p className="text-xs text-red-300">Este enlace venció. Pida uno nuevo al consultor.</p>}
+    </div>) },
+    !alts.length && (checklist.length > 0 || !isDraft) && (showResultsForm || isDraft) && { id: "results", label: "Resultado general y adjuntos", Icon: Paperclip, content: (<div className="space-y-3">
+                  <div className={tile}>
+                    <p className="text-sm font-semibold text-slate-100 mb-2">Resultado general de las pruebas</p>
                     <div className="flex flex-wrap gap-2">
                       {[["ok", "Satisfactorias", CheckCircle2, "border-green-500 bg-green-500/15 text-green-300"], ["incidents", "Con incidencias", AlertTriangle, "border-amber-500 bg-amber-500/15 text-amber-300"], ["failed", "No satisfactorias", XCircle, "border-red-500 bg-red-500/15 text-red-300"]].map(([v, l, Ic, on]) => (
                         <button key={v} type="button" onClick={() => setTResult(v)}
@@ -330,31 +335,27 @@ export default function TechReportView({ token }) {
                     </div>
                   </div>
                   {tResult && tResult !== "ok" && (
-                    <textarea rows={3} value={tInc} onChange={e => setTInc(e.target.value)} placeholder="Incidencias: indique cuáles (pasos, datos usados, qué se esperaba y qué se obtuvo)" className="w-full rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
+                    <textarea rows={4} value={tInc} onChange={e => setTInc(e.target.value)} placeholder="Incidencias: indique cuáles (pasos, datos usados, qué se esperaba y qué se obtuvo)" className="w-full rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
                   )}
                   <textarea rows={3} value={tCom} onChange={e => setTCom(e.target.value)} placeholder="Comentarios sobre las pruebas (opcional)" className="w-full rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
-                  <div>
+                  <div className={tile}>
+                    <p className="text-sm font-semibold text-slate-100 mb-2 flex items-center gap-1.5"><Paperclip size={14} />Archivos adjuntos</p>
                     <label className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 px-3 py-1.5 text-xs text-slate-200 cursor-pointer hover:bg-white/5">
                       {upBusy ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}Adjuntar notas o pantallas
                       <input type="file" multiple className="hidden" disabled={isDraft || upBusy || tFiles.length >= 10} onChange={upload}
                         accept="image/*,.pdf,.txt,.csv,.doc,.docx,.xls,.xlsx,.pptx" />
                     </label>
-                    <span className="ml-2 text-[11px] text-slate-500">Hasta 10 archivos de 10 MB (imágenes, PDF, Word, Excel, texto).</span>
+                    {isDraft && <span className="ml-2 text-[11px] text-amber-300">Disponible en el informe enviado.</span>}
+                    <span className="block mt-1 text-[11px] text-slate-500">Notas de las pruebas o pantallas: hasta 10 archivos de 10 MB (imágenes, PDF, Word, Excel, texto).</span>
                     {tFiles.length > 0 && (
                       <ul className="mt-1 text-xs text-slate-300 space-y-0.5">
                         {tFiles.map((f, i) => <li key={f.path} className="flex items-center gap-1"><Paperclip size={11} />{f.name}<button type="button" onClick={() => setTFiles(p => p.filter((_, k) => k !== i))} className="text-slate-500 hover:text-red-300 ml-1"><X size={11} /></button></li>)}
                       </ul>
                     )}
                   </div>
-                  {missingAns && checklist.length > 0 && <p className="text-[11px] text-slate-500">Responda cada punto de la lista; los no satisfactorios necesitan una explicación.</p>}
-                </>)}
-              </div>
-            )}
-            {tDone && <p className="mt-2 text-sm text-green-300 flex items-center gap-1.5"><CheckCircle2 size={15} />Resultados registrados. Gracias, el equipo los revisará.</p>}
-            {!isDraft && !results && r.expired && <p className="text-xs text-red-300">Este enlace venció. Pida uno nuevo al consultor.</p>}
     </div>) },
     sec.pending && c.pending?.filter(p => String(p).trim()).length > 0 && { id: "pending", label: "Pendientes", Icon: AlertTriangle, content: (<div>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+            <div className="space-y-2">
               {pendingGroups.map(([cat, items]) => {
                 const [Ic, color] = PEND_CAT[cat] ?? PEND_CAT.Otros;
                 return (
@@ -511,23 +512,23 @@ export default function TechReportView({ token }) {
       <footer className="flex-shrink-0 border-t border-white/10 bg-[#0B0F1A]/95">
         <div className="px-3 sm:px-4 py-2 grid grid-cols-2 sm:flex sm:items-center gap-2">
           {footerMode ? (<>
-            <input value={name} onChange={e => setName(e.target.value)} disabled={isDraft} placeholder={footerMode === "results" ? "Nombre de quien hizo las pruebas" : "Su nombre"} className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm disabled:opacity-60" />
-            <input value={email} onChange={e => setEmail(e.target.value)} disabled={isDraft} type="email" placeholder="Correo" className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm disabled:opacity-60" />
-            {isDraft ? <span className="col-span-2 text-[11px] text-slate-400 sm:max-w-[16rem]">Vista previa: aquí se escriben el nombre y el correo y se envían {alts.length ? "la decisión" : "los resultados"}.</span>
-              : footerMode === "results" ? (
-                <button type="button" disabled={resultsBlocked} onClick={submitResults} className="col-span-2 rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white disabled:opacity-50 whitespace-nowrap">
+            <input value={name} onChange={e => setName(e.target.value)} placeholder={footerMode === "results" ? "Nombre de quien hizo las pruebas" : "Su nombre"} className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm disabled:opacity-60" />
+            <input value={email} onChange={e => setEmail(e.target.value)} type="email" placeholder="Correo" className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm disabled:opacity-60" />
+            {footerMode === "results" ? (
+                <button type="button" disabled={isDraft || resultsBlocked} title={isDraft ? "Vista previa: los resultados se envían desde el informe enviado" : undefined} onClick={submitResults} className="col-span-2 rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white disabled:opacity-50 whitespace-nowrap">
                   {busy ? <Loader2 size={14} className="animate-spin inline" /> : "Enviar resultados"}</button>
               ) : (
-                <button type="button" disabled={busy || !alt || !name.trim()} onClick={decide} className="col-span-2 rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white disabled:opacity-50 whitespace-nowrap">
+                <button type="button" disabled={isDraft || busy || !alt || !name.trim()} onClick={decide} className="col-span-2 rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white disabled:opacity-50 whitespace-nowrap">
                   {busy ? <Loader2 size={14} className="animate-spin inline" /> : "Confirmar decisión"}</button>
               )}
           </>) : (
             <p className="col-span-2 text-xs text-slate-400 flex-1">{decided ? "Decisión registrada. Gracias." : results ? `Resultados registrados por ${results.name}.` : r.expired ? "Este enlace venció. Pida uno nuevo al consultor." : ""}</p>
           )}
         </div>
-        {(err || (footerMode === "results" && !isDraft && resultsBlocked && !busy)) && (
+        {(err || isDraft || (footerMode === "results" && resultsBlocked && !busy)) && (
           <div className="px-4 pb-2 -mt-1">
             {err ? <p className="text-xs text-red-300">{err}</p>
+              : isDraft ? <p className="text-[11px] text-amber-300">Vista previa: puede probar el formulario; {alts.length ? "la decisión se confirma" : "los resultados se envían"} desde el informe enviado al cliente.</p>
               : <p className="text-[11px] text-slate-500">{!tResult ? "Elija el resultado general de las pruebas." : missingAns ? "Responda cada punto de la lista; los no satisfactorios necesitan una explicación." : !name.trim() || !emailOk ? "Escriba su nombre y un correo válido." : "Indique las incidencias."}</p>}
           </div>
         )}
