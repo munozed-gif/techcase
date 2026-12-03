@@ -42,7 +42,11 @@ export function checkRules(md, rules) {
   for (const r of rules ?? []) {
     if (r.enabled === false) continue;
     if (r.check === 'table_needs_app') {
-      const tables = objects.filter(o => o.kind === 'table' && !/vista|view|sm30/i.test(`${o.type} ${o.name}`));
+      // Only Z/Y (or own namespace) database tables the development creates or changes: not views, customer
+      // includes (CI_…), exit includes (ZX…), structures / appends, indexes, or standard objects reused.
+      const tables = objects.filter(o => o.kind === 'table' && o.action !== 'reuse' && o.action !== 'remove'
+        && /^([ZY]|\/[A-Z0-9]+\/)/i.test(String(o.name).trim()) && !/^(CI_|ZX)/i.test(String(o.name).trim())
+        && !/vista|view|sm30|include|estructura|structure|append|[ií]ndice|index/i.test(`${o.type} ${o.name}`));
       if (tables.length && !objects.some(o => o.kind === 'fiori')) {
         out.push({ id: r.id, text: r.text, detail: `Tablas sin app Fiori de mantenimiento: ${tables.map(t => t.name).join(', ')}` });
       }

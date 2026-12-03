@@ -2448,7 +2448,7 @@ SPECIFICATION: ${specState}`;
       const conds = signoffConditions().map(c => c.key === 'coverage'
         ? { ...c, ok: cv.stats.total > 0 && cv.checked && cv.current && cv.stats.coverageOk, detail: cv.checked ? `${cv.stats.pct}% — ${cv.stats.openGaps.length} ${L('open gaps', 'brechas abiertas')}` : c.detail }
         : c);
-      const gaps = cv.stats.rows.filter(r => r.status !== 'covered');
+      const gaps = cv.stats.rows.filter(r => r.status !== 'covered' && r.status !== 'assumed');
       const prompt = `You are reviewing, as a senior SAP consultant, the documents just generated for this case, before the consultant signs them off and sends them to the customer.
 Write a concise review in ${lang === 'es' ? 'Spanish' : 'English'} with EXACTLY these sections (markdown):
 
@@ -2472,8 +2472,8 @@ Be specific (requirement and question ids, objects). No introduction, no closing
 
 CASE: ${caseData.title}
 
-COVERAGE of Spec ${key.toUpperCase()}: ${cv.checked ? `${cv.stats.pct}% (${cv.stats.covered}/${cv.stats.total})${cv.current ? '' : ' — checked on an older version'}` : 'not checked'}.
-GAPS:
+COVERAGE of Spec ${key.toUpperCase()}: ${cv.checked ? `${cv.stats.pct}% (${cv.stats.covered} covered + ${cv.stats.assumed} left out on purpose by accepted assumptions, of ${cv.stats.total})${cv.current ? '' : ' — checked on an older version'}` : 'not checked'}.
+${cv.stats.assumed ? `LEFT OUT BY ACCEPTED ASSUMPTIONS (not gaps: they wait on the customer's answer — do not list them as gaps):\n${cv.stats.rows.filter(r => r.status === 'assumed').map(r => `- ${r.id} (${(r.via ?? []).join(', ')}): ${r.note ?? ''}`).join('\n')}\n` : ''}GAPS:
 ${gaps.map(r => `- ${r.id} (${r.status}): ${r.text}\n  NOTE: ${r.note ?? ''}${cv.stats.accepted?.[r.id] ? ' [gap accepted]' : ''}`).join('\n') || '- none'}
 ${cv.violations?.length ? `PROJECT RULES NOT MET:\n${cv.violations.map(v => `- ${v.text}: ${v.detail ?? ''}`).join('\n')}` : ''}
 
@@ -2595,6 +2595,10 @@ ${md.slice(0, pol.review_spec_chars)}`;
     if (!md || !list.length) return null;
     setReqLoading('check'); setReqError(null);
     let result = null;
+    // Open questions generated on their assumption (acknowledged): what the spec leaves out because of them is
+    // not a gap of the spec ("assumed"), it waits on the customer's answer.
+    const ackQs = (questions ?? []).filter(q => q.status === 'acknowledged' && String(q.assumption ?? '').trim());
+    const ackIds = new Set(ackQs.map(q => q.id));
     try {
       const prompt = `Check whether this SAP specification covers each customer requirement.
 
@@ -2607,9 +2611,11 @@ ${md}
 For EACH requirement id answer:
 - "covered": the spec explicitly and fully specifies it (where: the section / object that does);
 - "partial": it is mentioned but incomplete or ambiguous (note: what is missing);
-- "missing": the spec does not address it (an open question listed in the spec counts as "partial").
+- "assumed": the spec deliberately leaves it out or limits it BECAUSE of one of the accepted assumptions below, and says so (e.g. "out of the estimate, pending Q-15"); the part the assumption does not touch must be complete — otherwise it is "partial". Put the question ids in "via";
+- "missing": the spec does not address it (an open question listed in the spec counts as "partial", unless it is one of the accepted assumptions below).
+${ackQs.length ? `\nACCEPTED ASSUMPTIONS (open questions the consultant decided to generate on; the spec follows them on purpose):\n${ackQs.map(q => `- ${q.id}: ${q.text}\n  Assumption: ${q.assumption}`).join('\n')}\n` : '\nThere are no accepted assumptions: never use "assumed".\n'}
 Respond with ONLY a JSON array, no markdown fences:
-[{ "id": "REQ-01", "status": "covered" | "partial" | "missing", "where": "section / object", "note": "what is missing (empty if covered)" }]${jsonLangNote(lang)}`;
+[{ "id": "REQ-01", "status": "covered" | "partial" | "assumed" | "missing", "where": "section / object", "note": "what is missing (empty if covered); for assumed: what the assumption leaves out", "via": ["Q-15"] }]${jsonLangNote(lang)}`;
       const raw = await callClaude({ feature: 'spec_coverage', model: analysisModel,
         system: 'You are a strict SAP QA reviewer. Only mark a requirement covered when the specification really specifies it. Respond ONLY with a valid JSON array.',
         messages: [{ role: 'user', content: prompt }], max_tokens: pol.max_tokens.coverage });
@@ -2617,7 +2623,13 @@ Respond with ONLY a JSON array, no markdown fences:
       noteTrunc('coverage', items);
       if (!items) throw new Error(L('The coverage result could not be read — run it again.', 'No se pudo leer el resultado de la cobertura — ejecútelo de nuevo.'));
       const prev = reqCoverage?.[key]?.accepted ?? {};
-      const next = { ...reqCoverage, [key]: { at: new Date().toISOString(), specHash: textHash(md), items: items.map(i => ({ id: String(i.id), status: ['covered', 'partial', 'missing'].includes(i.status) ? i.status : 'missing', where: i.where ?? '', note: i.note ?? '' })), accepted: prev } };
+      const next = { ...reqCoverage, [key]: { at: new Date().toISOString(), specHash: textHash(md), items: items.map(i => {
+        let status = ['covered', 'partial', 'assumed', 'missing'].includes(i.status) ? i.status : 'missing';
+        // "assumed" only through an accepted assumption that is still open; else it is a gap.
+        const via = [...new Set([...(Array.isArray(i.via) ? i.via : []), ...(`${i.note ?? ''} ${i.where ?? ''}`.match(/\bQ-\d+\b/g) ?? [])].map(String))].filter(id => ackIds.has(id));
+        if (status === 'assumed' && !via.length) status = 'partial';
+        return { id: String(i.id), status, where: i.where ?? '', note: i.note ?? '', ...(status === 'assumed' ? { via } : {}) };
+      }), accepted: prev } };
       setReqCoverage(next);
       await saveAiNotesPatch({ reqCoverage: next });
       result = next[key];
