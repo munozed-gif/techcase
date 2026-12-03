@@ -2154,18 +2154,19 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
       const bs = Math.max(1, pol.live_check.verify_batch || 8);
       const parsed = [];
       const known = [];
+      let lastErr = '';
       for (let i = 0; i < list.length; i += bs) {
         const part = list.slice(i, i + bs);
         setRVerify({ running: true, done: i, total: list.length });
         const raw = await callClaude({ feature: 'spec_requirements_sap', model: analysisModel,
           system: 'You are an SAP technical consultant with live, read-only access to the customer system. You check the requirements checklist of a case against the system. Respond ONLY with a valid JSON array.',
-          messages: [{ role: 'user', content: promptFor(part, known) }], max_tokens: pol.max_tokens.requirement_verify, mcp_servers: mcp }).catch(() => null);
+          messages: [{ role: 'user', content: promptFor(part, known) }], max_tokens: pol.max_tokens.requirement_verify, mcp_servers: mcp }).catch(e => { lastErr = e?.message ?? String(e); return null; });
         const got = raw == null ? null : parseJsonArray(raw, 'requirements');
         if (!got) continue;
         parsed.push(...got);
         for (const v of got) if (v?.id && (v.verdict === 'confirmed' || v.verdict === 'corrected') && String(v.answer ?? '').trim()) known.push(`- ${v.id}: ${String(v.answer).trim().slice(0, 400)}`);
       }
-      if (!parsed.length) throw new Error(L('The SAP check of the requirements could not be read — run it again.', 'No se pudo leer la verificación SAP de los requerimientos — ejecútela de nuevo.'));
+      if (!parsed.length) throw new Error(L('The SAP check of the requirements could not be read — run it again.', 'No se pudo leer la verificación SAP de los requerimientos — ejecútela de nuevo.') + (lastErr ? ` (${lastErr})` : ''));
       const at = new Date().toISOString();
       const byId = new Map(parsed.filter(x => x?.id).map(x => [String(x.id), x]));
       const ids = new Set(list.map(r => r.id));
