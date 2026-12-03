@@ -1333,6 +1333,8 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   // Specs and questions for the customer are written in the customer's language; analysis stays in the user's.
   // Detected language of the documents, else Settings → AI → default document language, else the interface.
   const specLang = () => docLanguageFor(docLangRef.current, ssCtx.settings, lang);
+  const PROJECT_DOC_MAX_IMAGES = 8;                         // images per project document / ABAP standard
+  const AI_REQUEST_MEDIA_BYTES = 3_000_000;                 // base64 of PDFs + images in one AI call (server body limit 4.5 MB)
   const MAX_DOC_IMAGES = Math.max(0, pol.doc_limits.images_per_call ?? 16);   // images per AI call (embedded + attached) — Settings → Spec quality             // notes.signoff: { by, name, at, specHash }
   const genGateOverrideRef = useRef(false);
   // Latest AI notes of the spec (kept across quick consecutive saves).
@@ -2535,38 +2537,66 @@ ${md}`;
   }
 
   // Builds ALL doc blocks: case docs + project docs + ABAP standards (text capped at DOC_CHARS_TOTAL + doc_limits.combined_extra_chars)
+  // Text and images of a project-level document (project reference docs, ABAP standards). The images
+  // (diagrams, screenshots, tables pasted as pictures) share the budget of the AI call with the case
+  // documents: `budget` = { images: count left, bytes: base64 size left }; it is updated here.
+  async function projectDocWithImages({ url, name, kind, maxChars, budget, timeoutMs = 45000 }) {
+    const wantImages = !!budget && budget.images > 0 && budget.bytes > 50000;
+    const ctrl = new AbortController();
+    const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const hasExt = /\.[a-z0-9]{2,5}$/i.test(name);
+      const r = await fetch('/api/extract-text', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url, fileName: hasExt ? name : `${name}.pdf`, maxChars, images: wantImages, maxImages: wantImages ? Math.min(PROJECT_DOC_MAX_IMAGES, budget.images) : undefined }),
+        signal: ctrl.signal,
+      });
+      const { text, images } = r.ok ? await r.json() : {};
+      if (!text) return { ok: false, blocks: [{ type: 'text', text: `[${kind}: ${name} — could not be read as text. It exists; do not report its content as missing.]` }] };
+      const blocks = [{ type: 'text', text: `[${kind}: ${name}]\n${text}` }];
+      const imgs = wantImages ? (images ?? []) : [];
+      let added = 0, left = 0;
+      for (const im of imgs) {
+        if (budget.images <= 0 || budget.bytes <= 50000) { left++; continue; }
+        let block;
+        try { block = await imageToBlock(`data:${im.media_type};base64,${im.data}`, im.media_type); }
+        catch { continue; }
+        const size = block.source.data.length;
+        if (size > budget.bytes) { left++; continue; }
+        blocks.push({ type: 'text', text: `[Image ${added + 1} embedded in ${kind.toLowerCase()} ${name}${im.page ? `, page ${im.page}` : ''} — part of that document: read it as such]` });
+        blocks.push(block);
+        budget.images--; budget.bytes -= size; added++;
+      }
+      if (left) blocks.push({ type: 'text', text: `[${left} more image(s) of ${name} not included: image limit of this request reached. They exist; do not report them as missing.]` });
+      return { ok: true, blocks };
+    } catch (_) {
+      return { ok: false, blocks: [{ type: 'text', text: `[${kind}: ${name} — could not be loaded. It exists; do not report its content as missing.]` }] };
+    } finally { clearTimeout(tid); }
+  }
+
   async function buildAllDocBlocks() {
-    const [caseBlocks, abap] = await Promise.all([
-      buildDocumentBlocks(),
-      buildAbapStandardsForSpec(),
-    ]);
-    // Project docs as text blocks
+    const caseBlocks = await buildDocumentBlocks();
+    // Images and bytes left for the project documents after the case documents (the request to the
+    // AI must stay under the server's body limit, and the API takes a limited number of images).
+    const used = caseBlocks.filter(b => b.type === 'image' || b.type === 'document');
+    const budget = {
+      images: Math.max(0, MAX_DOC_IMAGES - caseBlocks.filter(b => b.type === 'image').length),
+      bytes: Math.max(0, AI_REQUEST_MEDIA_BYTES - used.reduce((a, b) => a + (b.source?.data?.length ?? 0), 0)),
+    };
+    // Project docs (text and images), then the ABAP standards (same budget).
     const projBlocks = [];
     if (caseData.project_id) {
       try {
         const { data } = await supabase.from('system_settings').select('value').eq('key', 'project_docs').maybeSingle();
         const docs = (data?.value ?? {})[caseData.project_id] ?? [];
         for (const doc of docs) {
-          try {
-            const ctrl = new AbortController();
-            const tid = setTimeout(() => ctrl.abort(), 20000);
-            const r = await fetch('/api/extract-text', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ url: doc.url, fileName: doc.name, maxChars: pol.doc_limits.project_doc_chars }),
-              signal: ctrl.signal,
-            });
-            clearTimeout(tid);
-            const { text } = r.ok ? await r.json() : {};
-            projBlocks.push({ type: 'text', text: text
-              ? `[Project Document: ${doc.name}]\n${text}`
-              : `[Project Document: ${doc.name} — could not be read as text. It exists; do not report its content as missing.]` });
-          } catch (_) {
-            projBlocks.push({ type: 'text', text: `[Project Document: ${doc.name} — could not be loaded. It exists; do not report its content as missing.]` });
-          }
+          const r = await projectDocWithImages({ url: doc.url, name: doc.name, kind: 'Project Document', maxChars: pol.doc_limits.project_doc_chars, budget });
+          projBlocks.push(...r.blocks);
         }
       } catch (_) {}
     }
+    const abap = await buildAbapStandardsForSpec({ budget });
     // The project documents and the ABAP standards are shared by every case of the project: say what
     // they are, so the requirements come only from the case documents and the questions do not ask
     // the customer what these documents already answer.
@@ -2598,7 +2628,7 @@ ${md}`;
   }
 
   // Returns { blocks, contextText } with ABAP standards as extracted text + naming rules
-  async function buildAbapStandardsForSpec() {
+  async function buildAbapStandardsForSpec({ budget = null } = {}) {
     const projId   = caseData.project_id;
     const clientId = caseData.client_id;
     const caseId   = caseData.id;
@@ -2607,23 +2637,16 @@ ${md}`;
       ? (sapIntCfg[`proj_${projId}`]?.abap_templates ?? (sapIntCfg[`proj_${projId}`]?.abap_template ? [sapIntCfg[`proj_${projId}`].abap_template] : []))
       : [];
 
-    // Extract ABAP standards as text (avoids large base64 PDF blocks that cause Vercel timeouts)
+    // Extract ABAP standards as text (avoids large base64 PDF blocks that cause Vercel timeouts);
+    // their images only when a budget is given (analysis steps).
     const blocks = [];
     for (const tmpl of rawTemplates) {
       const url = typeof tmpl === 'string' ? tmpl : (tmpl.url ?? tmpl.file_url);
       const name = typeof tmpl === 'string' ? url.split('/').pop().split('?')[0] : (tmpl.name ?? tmpl.file_name ?? 'ABAP Standards');
       if (!url) continue;
-      try {
-        const hasExt = /\.[a-z0-9]{2,5}$/i.test(name);
-        const r = await fetch('/api/extract-text', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url, fileName: hasExt ? name : name + '.pdf', maxChars: pol.doc_limits.standards_chars }),
-        });
-        const { text } = r.ok ? await r.json() : {};
-        if (text) blocks.push({ type: 'text', text: `[ABAP Standards Document: ${name}]\n${text}` });
-        else console.warn('[abap-standards] could not extract text from', name, r.status);
-      } catch (e) { console.warn('[abap-standards] extract failed for', name, e?.message); }
+      const r = await projectDocWithImages({ url, name, kind: 'ABAP Standards Document', maxChars: pol.doc_limits.standards_chars, budget });
+      if (!r.ok) console.warn('[abap-standards] could not extract text from', name);
+      blocks.push(...r.blocks);
     }
 
     const clientStd  = (ssCtx.settings['abap_standards_client']  ?? {})[clientId]  ?? {};
