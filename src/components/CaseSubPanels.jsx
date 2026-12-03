@@ -15,6 +15,7 @@ import { runCaseChecks, blockingIssues } from "../lib/caseChecks.js";
 import { CaseChecksPanel } from "./CaseChecksPanel.jsx";
 import { normalizeQuestions, questionsPromptBlock, openQuestions, mergeLinkAnswers } from "../lib/questions.js";
 import { QuestionsPanel, linkQRefsHtml, onQRefClick } from "./SpecQuestions.jsx";
+import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
 import { askableQuestions, areaOf, qAreaName, DEFAULT_Q_AREAS } from "../lib/questions.js";
 import { specAnalysisPolicy, modificationRegex, docSummaryModel, truncatedNote, sapVerifyRulesText } from "../lib/specAnalysisPolicy.js";
 import { detectDocLang } from "../lib/docLang.js";
@@ -1337,6 +1338,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   const [qError, setQError] = useState(null);
   const [qLinks, setQLinks] = useState([]);                 // spec_question_links of the case
   const [qCopied, setQCopied] = useState(null);
+  const [qSend, setQSend] = useState(null);       // send card: { area, link, count }
   const [signoff, setSignoff] = useState(null);
   const docLangRef = useRef(null);                          // language of the customer documents (notes.docLang)
   // Specs and questions for the customer are written in the customer's language; analysis stays in the user's.
@@ -2530,25 +2532,37 @@ ${md.slice(0, pol.review_spec_chars)}`;
     }).catch(() => {});
   }, [specLoading, caseData.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // One link per area (or one for all): only the questions not answered yet (open or on an assumption).
-  async function sendQuestionsLink(area = null, ids = null) {
+  // The send icon opens the send card (recipients, copy link, e-mail); the link is created on the first copy / send.
+  // An existing pending link (link) opens the same card to copy it again or e-mail it.
+  function askableFor(area) {
     let list = askableQuestions(questions);
     if (area) list = list.filter(q => areaOf(q, pol.question_areas) === area);
-    if (ids) list = list.filter(q => ids.includes(q.id));
-    if (!list.length) return;
-    try {
-      const { data, error } = await supabase.from('spec_question_links').insert({
-        case_id: caseData.id, case_title: caseData.title ?? '',
-        questions: list.map(q => ({ id: q.id, kind: q.kind, area: areaOf(q, pol.question_areas), text: q.text, sources: q.sources, assumption: q.assumption })),
-        platform: { name: ssCtx.settings['platform_name'] || 'Arena Solution Platform', tagline: ssCtx.settings['platform_tagline'] || 'SAP Solutions', lang: specLang(), area: area ?? null,
-          ...(area ? { area_label: [qAreaName(area, 'en', pol.question_areas), qAreaName(area, 'es', pol.question_areas)] } : {}) },
-      }).select().single();
-      if (error) throw error;
-      await copyQuestionsLink(data);
-      supabase.rpc('spec_questions_notify', { p_link: data.id }).then(() => {}, () => {});   // in-app notice to the customer users
-      await loadQuestionLinks();
-    } catch (e) { setQError(e.message); }
+    return list;
+  }
+  function sendQuestionsLink(area = null, link = null) {
+    if (!link && !askableFor(area).length) return;
+    setQSend({ area: link ? (link.platform?.area ?? null) : area, link, count: link ? (link.questions ?? []).length : askableFor(area).length });
+  }
+  async function createQuestionsLink(area = null) {
+    const list = askableFor(area);
+    if (!list.length) throw new Error(L('No unanswered questions to send.', 'No hay preguntas sin responder para enviar.'));
+    const { data, error } = await supabase.from('spec_question_links').insert({
+      case_id: caseData.id, case_title: caseData.title ?? '',
+      questions: list.map(q => ({ id: q.id, kind: q.kind, area: areaOf(q, pol.question_areas), text: q.text, sources: q.sources, assumption: q.assumption })),
+      // lang: the language of the user who sends the link (the page is shown in it).
+      platform: { name: ssCtx.settings['platform_name'] || 'Arena Solution Platform', tagline: ssCtx.settings['platform_tagline'] || 'SAP Solutions', lang, area: area ?? null,
+        ...(area ? { area_label: [qAreaName(area, 'en', pol.question_areas), qAreaName(area, 'es', pol.question_areas)] } : {}),
+        // Names of the categories (one card per category on the page).
+        area_labels: Object.fromEntries([...new Set(list.map(q => areaOf(q, pol.question_areas)))].map(a => [a, [qAreaName(a, 'en', pol.question_areas), qAreaName(a, 'es', pol.question_areas)]])) },
+    }).select().single();
+    if (error) throw error;
+    supabase.rpc('spec_questions_notify', { p_link: data.id }).then(() => {}, () => {});   // in-app notice to the customer users
+    loadQuestionLinks();
+    return data;
   }
   async function copyQuestionsLink(l) {
+    // The page is shown in the language of whoever copies the link to send it.
+    if (l.platform?.lang !== lang) supabase.from('spec_question_links').update({ platform: { ...(l.platform ?? {}), lang } }).eq('id', l.id).then(() => loadQuestionLinks(), () => {});
     try { await navigator.clipboard.writeText(`${window.location.origin}/questions/${l.token}`); } catch (_) {}
     setQCopied(l.id); setTimeout(() => setQCopied(null), 2500);
   }
@@ -8697,6 +8711,10 @@ ${sapObjResult}`;
             onConfirm={(profileKey, resolvedProfile) => { setShowGenModal(false); handleGenerateSpecs({ ...(pendingGenOpts ?? {}), genProfile: resolvedProfile }); }}
             onClose={() => setShowGenModal(false)}
           />
+        )}
+        {qSend && (
+          <QuestionsSendCard target={qSend} caseData={caseData} L={L} lang={lang} areas={pol.question_areas} settings={ssCtx.settings}
+            senderName={auth.profile?.full_name ?? ''} ensureLink={createQuestionsLink} onClose={() => setQSend(null)} onDone={() => loadQuestionLinks()} />
         )}
       </div>
     );

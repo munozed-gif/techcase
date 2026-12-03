@@ -1,39 +1,54 @@
 // /questions/:token — the customer answers the open questions of a case without logging in
-// (spec_questions_by_token / spec_questions_answer). Answers can be saved as a draft and sent once.
+// (spec_questions_by_token / spec_questions_answer). Same look as the technical tests report: side bar with the
+// case information, fixed header, one card per category of questions and a fixed footer with who answers.
+// Answers can be saved as a draft and sent once. The page is in the language of the user who sent the link.
 import { useState, useEffect, useRef } from "react";
-import { AlertCircle, CheckCircle2, Clock, Loader2, Send, Save, HelpCircle, ChevronLeft } from "lucide-react";
+import { AlertCircle, Briefcase, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2, Database, HelpCircle, KeyRound, Loader2, Save, Send, Server, Share2, Target, Lightbulb } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
+import { NovaLogo } from "../components/Sidebar.jsx";
+import { Tm } from "../components/BrandMark.jsx";
+import { CardCarousel } from "../components/CardCarousel.jsx";
+import { BG, BG_LIGHT, LIGHT_CSS, SIDEBAR_BG, usePublicTheme } from "../components/PublicPageTheme.js";
 import { qAreaName } from "../lib/questions.js";
 
 const T = {
   en: {
-    title: 'Questions about your requirement', intro: 'Before we write the functional specification we need your answers to these points. Answer what you can — you can save and come back later with the same link.',
+    title: 'Questions about your requirement', page: 'Questions for the customer', intro: 'Before we write the functional specification we need your answers to these points. Answer what you can — you can save and come back later with the same link.',
     contradiction: 'Contradiction', ambiguity: 'To clarify', missing: 'Missing information',
-    sources: 'Where we found it', assumption: 'If there is no answer we will assume', answerPh: 'Your answer…',
-    name: 'Your name', email: 'Your email (optional)', save: 'Save draft', saved: 'Draft saved', send: 'Send answers', sending: 'Sending…',
+    sources: 'Where we found it', assumption: 'If there is no answer we will assume', answerPh: 'Your answer…', useAssumption: 'Agree with the assumption',
+    assumptionOk: a => `Agreed: ${a}`,
+    name: 'Your name', email: 'Your e-mail (optional)', save: 'Save draft', saved: 'Draft saved', send: 'Send answers', sending: 'Sending…',
     nameReq: 'Please enter your name to send the answers.', confirmSend: n => `Send the answers? ${n} question(s) without an answer will use the stated assumption.`,
     doneTitle: 'Answers received', doneMsg: 'Thank you. The team will use your answers in the specification.',
     notFound: 'Link not found', notFoundMsg: 'This link does not exist, was revoked or has expired.', contact: 'If you think this is a mistake, contact the team that sent you the link.',
-    expires: d => `Link valid for ${d} more day${d === 1 ? '' : 's'}`, from: 'Sent by', project: 'Project', answered: (a, n) => `${a} of ${n} answered`,
+    caseInfo: 'Case information', case: 'Case', project: 'Project', area: 'Area', sapArea: 'SAP area', priority: 'Priority', consultants: 'Consultant(s)',
+    from: 'Sent by', sentOn: 'Sent on', validUntil: 'Link valid until', progress: 'Answered', answered: (a, n) => `${a} of ${n} answered`,
+    start: 'Start', byCat: 'By category', nCats: 'Categories', open: 'Open', detail: 'Detail', back: 'Back', hint: 'Go through each category with the arrows or the tabs above.',
+    priorities: { low: 'Low', medium: 'Medium', high: 'High', critical: 'Critical', urgent: 'Urgent' },
   },
   es: {
-    title: 'Preguntas sobre su requerimiento', intro: 'Antes de escribir la especificación funcional necesitamos sus respuestas a estos puntos. Responda lo que pueda — puede guardar y volver más tarde con el mismo enlace.',
+    title: 'Preguntas sobre su requerimiento', page: 'Preguntas para el cliente', intro: 'Antes de escribir la especificación funcional necesitamos sus respuestas a estos puntos. Responda lo que pueda — puede guardar y volver más tarde con el mismo enlace.',
     contradiction: 'Contradicción', ambiguity: 'Por aclarar', missing: 'Información faltante',
-    sources: 'Dónde lo encontramos', assumption: 'Si no hay respuesta asumiremos', answerPh: 'Su respuesta…',
+    sources: 'Dónde lo encontramos', assumption: 'Si no hay respuesta asumiremos', answerPh: 'Su respuesta…', useAssumption: 'De acuerdo con el supuesto',
+    assumptionOk: a => `De acuerdo: ${a}`,
     name: 'Su nombre', email: 'Su correo (opcional)', save: 'Guardar borrador', saved: 'Borrador guardado', send: 'Enviar respuestas', sending: 'Enviando…',
     nameReq: 'Ingrese su nombre para enviar las respuestas.', confirmSend: n => `¿Enviar las respuestas? ${n} pregunta(s) sin respuesta usarán el supuesto indicado.`,
     doneTitle: 'Respuestas recibidas', doneMsg: 'Gracias. El equipo usará sus respuestas en la especificación.',
     notFound: 'Enlace no encontrado', notFoundMsg: 'Este enlace no existe, fue revocado o venció.', contact: 'Si cree que es un error, contacte al equipo que le envió el enlace.',
-    expires: d => `Enlace válido por ${d} día${d === 1 ? '' : 's'} más`, from: 'Enviado por', project: 'Proyecto', answered: (a, n) => `${a} de ${n} respondidas`,
+    caseInfo: 'Información del caso', case: 'Caso', project: 'Proyecto', area: 'Área', sapArea: 'Área SAP', priority: 'Prioridad', consultants: 'Consultor(es)',
+    from: 'Enviado por', sentOn: 'Fecha de envío', validUntil: 'Enlace válido hasta', progress: 'Respondidas', answered: (a, n) => `${a} de ${n} respondidas`,
+    start: 'Inicio', byCat: 'Por categoría', nCats: 'Categorías', open: 'Abrir', detail: 'Detalle', back: 'Volver', hint: 'Recorra cada categoría con las flechas o las pestañas de arriba.',
+    priorities: { low: 'Baja', medium: 'Media', high: 'Alta', critical: 'Crítica', urgent: 'Urgente' },
   },
 };
-const BG_PAGE = { minHeight: '100dvh', background: '#0B0F1A', color: '#fff' };
-const BG_EMBED = { background: '#0B0F1A', color: '#fff', borderRadius: 16, overflow: 'hidden' };
-const KIND_CLS = { contradiction: 'bg-red-900/40 text-red-300 border-red-700/40', ambiguity: 'bg-amber-900/40 text-amber-300 border-amber-700/40', missing: 'bg-blue-900/40 text-blue-300 border-blue-700/40' };
+const KIND_CLS = { contradiction: 'bg-red-500/15 text-red-300 border-red-500/40', ambiguity: 'bg-amber-500/15 text-amber-300 border-amber-500/40', missing: 'bg-blue-500/15 text-blue-300 border-blue-500/40' };
+const AREA_ICON = { functional: Target, abap: Code2, basis: Server, security: KeyRound, integration: Share2, data: Database, testing: CheckCircle2, management: Briefcase };
+const tile = "rounded-xl border border-white/15 bg-slate-700/40 p-3 shadow-sm";
+const field = "w-full rounded-xl border border-white/10 bg-slate-900 p-2 text-sm text-slate-100 outline-none focus:ring-2 focus:ring-[#4F6EF7]";
 
-// embedded: shown inside the app (My reviews) for a signed-in customer user — no page header, a
-// back button, and the user's name pre-filled.
+// embedded: shown inside the app (My reviews) for a signed-in customer user — no side bar, a back button,
+// the app's theme and the user's name pre-filled.
 export default function CustomerQuestionsView({ token, embedded = false, defaultName = '', onBack, onSent }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -43,7 +58,18 @@ export default function CustomerQuestionsView({ token, embedded = false, default
   const [busy, setBusy] = useState(null);       // 'save' | 'send'
   const [msg, setMsg] = useState(null);
   const [done, setDone] = useState(false);
-  const loaded = useRef(false);
+  const [slide, setSlide] = useState(null);
+  const [showInfo, setShowInfo] = useState(false);
+  const dark = usePublicTheme(!embedded);
+  const mainRef = useRef(null);
+  const [mainH, setMainH] = useState(600);
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setMainH(el.clientHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [!!data, done]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     supabase.rpc('spec_questions_by_token', { p_token: token }).then(({ data: d, error: e }) => {
@@ -52,10 +78,10 @@ export default function CustomerQuestionsView({ token, embedded = false, default
       setAnswers(Object.fromEntries(Object.entries(d.answers ?? {}).map(([k, v]) => [k, v?.answer ?? ''])));
       setName(d.customer_name || defaultName || '');
       if (d.status === 'answered') setDone(true);
-      loaded.current = true;
     });
-  }, [token]);
+  }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The language of the user who sent (or last copied) the link; else the browser's.
   const lang = (() => {
     const l = data?.platform?.lang;
     if (l && T[l]) return l;
@@ -63,13 +89,11 @@ export default function CustomerQuestionsView({ token, embedded = false, default
     return T[nav] ? nav : 'es';
   })();
   const L = T[lang];
-  const BG = embedded ? { ...BG_EMBED, minHeight: 320 } : BG_PAGE;
-  const back = embedded && onBack ? (
-    <button onClick={onBack} className="inline-flex items-center gap-1 text-sm text-gray-300 hover:text-white px-4 pt-4"><ChevronLeft size={16} />{lang === 'es' ? 'Volver' : 'Back'}</button>
-  ) : null;
+  const loc = lang === 'es' ? 'es' : 'en';
   const qs = data?.questions ?? [];
   const nAnswered = qs.filter(q => answers[q.id]?.trim()).length;
   const payload = () => Object.fromEntries(qs.map(q => [q.id, { answer: answers[q.id] ?? '' }]));
+  const shell = { ...(dark ? BG : BG_LIGHT), ...(embedded ? { minHeight: 0, height: '78vh', borderRadius: 16, overflow: 'hidden' } : { height: '100dvh', overflow: 'hidden' }), display: 'flex' };
 
   async function save(final) {
     setMsg(null);
@@ -85,82 +109,187 @@ export default function CustomerQuestionsView({ token, embedded = false, default
     if (final) { setDone(true); onSent?.(); } else { setMsg({ err: false, text: L.saved }); setTimeout(() => setMsg(null), 2500); }
   }
 
-  if (error) return (
-    <div style={BG} className="flex flex-col items-center justify-center px-6">{back}
-      <div className="text-center max-w-sm">
-        <div className="w-14 h-14 rounded-2xl bg-red-900/40 border border-red-700/40 flex items-center justify-center mx-auto mb-4"><AlertCircle size={24} className="text-red-400" /></div>
-        <h2 className="text-white text-lg font-bold mb-2">{L.notFound}</h2>
-        <p className="text-gray-400 text-sm">{L.notFoundMsg}</p>
-        <p className="text-gray-500 text-xs mt-3">{L.contact}</p>
-      </div>
-    </div>
-  );
-  if (!data) return <div style={BG} className="flex items-center justify-center"><Loader2 className="animate-spin text-gray-400" /></div>;
-  if (done) return (
-    <div style={BG} className="flex flex-col items-center justify-center px-6 py-10">{back}
-      <div className="text-center max-w-sm">
-        <div className="w-16 h-16 rounded-2xl bg-green-900/40 border border-green-700/40 flex items-center justify-center mx-auto mb-4"><CheckCircle2 size={28} className="text-green-400" /></div>
-        <h2 className="text-white text-xl font-bold mb-2">{L.doneTitle}</h2>
-        <p className="text-gray-400 text-sm">{L.doneMsg}</p>
-      </div>
-    </div>
-  );
+  const backBtn = embedded && onBack ? (
+    <button onClick={onBack} className="inline-flex items-center gap-1 text-sm text-slate-300 hover:text-slate-100"><ChevronLeft size={16} />{L.back}</button>
+  ) : null;
 
+  if (error) return (
+    <div className={dark ? 'arena-dark' : 'tr-light'} style={{ ...shell, flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+      {!dark && <style>{LIGHT_CSS}</style>}
+      {backBtn}
+      <div className="text-center max-w-sm mt-3">
+        <div className="w-14 h-14 rounded-2xl bg-red-500/15 border border-red-500/40 flex items-center justify-center mx-auto mb-4"><AlertCircle size={24} className="text-red-400" /></div>
+        <h2 className="text-lg font-bold mb-2">{L.notFound}</h2>
+        <p className="text-slate-400 text-sm">{L.notFoundMsg}</p>
+        <p className="text-slate-500 text-xs mt-3">{L.contact}</p>
+      </div>
+    </div>
+  );
+  if (!data) return <div style={{ ...shell, alignItems: 'center', justifyContent: 'center' }}><Loader2 className="animate-spin text-slate-400" /></div>;
+
+  // Categories in the order the questions come, each with its own card.
+  const areaLabel = a => data.platform?.area_labels?.[a]?.[lang === 'es' ? 1 : 0]
+    || (data.platform?.area === a && data.platform?.area_label?.[lang === 'es' ? 1 : 0]) || qAreaName(a, lang);
+  const cats = [...new Set(qs.map(q => q.area || 'functional'))];
+  const ofCat = a => qs.filter(q => (q.area || 'functional') === a);
+  const doneOf = a => ofCat(a).filter(q => answers[q.id]?.trim()).length;
   const daysLeft = data.expires_at ? Math.ceil((new Date(data.expires_at) - Date.now()) / 86400000) : null;
-  const brand = data.platform?.name || 'Arena Solution Platform';
-  return (
-    <div style={BG}>
-      {back}
-      {!embedded && <header style={{ borderBottom: '1px solid rgba(79,110,247,.2)', background: 'rgba(11,15,26,.97)', position: 'sticky', top: 0, zIndex: 20 }} className="px-4 py-3 flex items-center gap-3">
-        <NovaLandingMark size={30} />
-        <span className="font-bold text-sm text-[#4F6EF7] truncate">{brand}</span>
-        <div className="flex-1 text-right min-w-0">
-          <p className="text-gray-400 text-xs">{L.title}</p>
-          <p className="text-white text-sm font-semibold truncate">{data.case_title}</p>
+  const brand = data.platform?.name || 'Arena Solutions Platform';
+  const infoRows = [
+    [L.case, `${data.case_ref ? data.case_ref + ' — ' : ''}${data.case_title ?? ''}`], [L.project, data.project],
+    [L.area, data.platform?.area ? areaLabel(data.platform.area) : null], [L.sapArea, data.area_sap],
+    [L.priority, L.priorities[data.priority] ?? data.priority], [L.consultants, (data.consultants ?? []).join(', ') || null],
+    [L.from, data.creator_name], [L.sentOn, (data.sent_at || data.created_at) ? new Date(data.sent_at || data.created_at).toLocaleDateString(loc) : null],
+    [L.validUntil, data.expires_at ? `${new Date(data.expires_at).toLocaleDateString(loc)}${daysLeft !== null ? ` (${Math.max(daysLeft, 0)} d)` : ''}` : null],
+    [L.progress, L.answered(nAnswered, qs.length)],
+  ].filter(([, v]) => v);
+
+  const qCard = q => (
+    <div key={q.id} className={`${tile} mb-2`}>
+      <div className="flex flex-wrap items-center gap-2 mb-1">
+        <span className="font-mono text-xs text-slate-400">{q.id}</span>
+        <span className={`text-[11px] px-2 py-0.5 rounded-full border font-semibold ${KIND_CLS[q.kind] ?? KIND_CLS.ambiguity}`}>{L[q.kind] ?? q.kind}</span>
+        {answers[q.id]?.trim() && <CheckCircle2 size={14} className="text-green-400 ml-auto" />}
+      </div>
+      <p className="text-sm text-slate-100 whitespace-pre-wrap">{q.text}</p>
+      {q.sources && <p className="text-xs text-slate-500 mt-1">{L.sources}: {q.sources}</p>}
+      {q.assumption && (
+        <div className="mt-1.5 flex flex-wrap items-start gap-2 text-xs">
+          <p className="flex-1 min-w-0 text-slate-400"><Lightbulb size={12} className="inline mr-1 -mt-0.5 text-amber-400" />{L.assumption}: <span className="text-slate-300">{q.assumption}</span></p>
+          {!done && !answers[q.id]?.trim() && (
+            <button type="button" onClick={() => setAnswers(a => ({ ...a, [q.id]: L.assumptionOk(q.assumption) }))}
+              className="rounded-lg border border-white/15 px-2 py-0.5 text-[11px] font-semibold text-slate-300 hover:bg-white/5">{L.useAssumption}</button>
+          )}
         </div>
-      </header>}
-      <main className="max-w-3xl mx-auto px-4 py-6 space-y-4">
+      )}
+      <textarea rows={3} value={answers[q.id] ?? ''} disabled={done} onChange={e => setAnswers(a => ({ ...a, [q.id]: e.target.value }))} placeholder={L.answerPh} className={`${field} mt-2 disabled:opacity-70`} />
+    </div>
+  );
+  const slides = [
+    { id: 'start', label: L.start, Icon: HelpCircle, content: (
+      <div>
+        <p className="text-sm text-slate-300">{L.intro}</p>
+        <div className="grid grid-cols-3 gap-2 mt-3">
+          {[[L.progress, `${nAnswered}/${qs.length}`], [L.nCats, cats.length], [lang === 'es' ? 'Días de vigencia' : 'Days left', daysLeft !== null ? Math.max(daysLeft, 0) : '—']].map(([l, v]) => (
+            <div key={l} className="rounded-xl border border-white/10 p-2 text-center"><p className="text-lg font-bold">{v}</p><p className="text-[11px] text-slate-400">{l}</p></div>
+          ))}
+        </div>
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mt-4 mb-2">{L.byCat}</p>
         <div className="space-y-2">
-          <h1 className="text-xl font-bold flex items-center gap-2"><HelpCircle size={20} className="text-[#4F6EF7]" />{L.title}</h1>
-          <p className="text-gray-400 text-sm">{L.intro}</p>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
-            {data.platform?.area && <span className="font-semibold text-[#9db0ff]">{lang === 'es' ? 'Área' : 'Area'}: {data.platform.area_label?.[lang === 'es' ? 1 : 0] || qAreaName(data.platform.area, lang)}</span>}
-            {data.project && <span>{L.project}: {data.project}</span>}
-            {data.creator_name && <span>{L.from}: {data.creator_name}</span>}
-            {daysLeft !== null && <span className="flex items-center gap-1"><Clock size={11} />{L.expires(Math.max(daysLeft, 0))}</span>}
-            <span>{L.answered(nAnswered, qs.length)}</span>
-          </div>
+          {cats.map(a => {
+            const Ic = AREA_ICON[a] ?? HelpCircle; const n = ofCat(a).length, d = doneOf(a);
+            return (
+              <button key={a} type="button" onClick={() => setSlide(`cat:${a}`)} className={`${tile} w-full text-left flex items-center gap-3 hover:bg-white/5`}>
+                <span className="w-8 h-8 rounded-lg flex items-center justify-center bg-[#4F6EF7]/15 text-blue-300 flex-shrink-0"><Ic size={15} /></span>
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm font-semibold text-slate-100 truncate">{areaLabel(a)}</span>
+                  <span className="block mt-1 h-1.5 rounded-full bg-slate-500/20 overflow-hidden"><span className="block h-full bg-[#4F6EF7]" style={{ width: `${n ? (d / n) * 100 : 0}%` }} /></span>
+                </span>
+                <span className={`text-xs font-semibold ${d === n ? 'text-green-300' : 'text-slate-400'}`}>{d}/{n}</span>
+                <ChevronRight size={14} className="text-slate-500" />
+              </button>
+            );
+          })}
         </div>
-        {qs.map(q => (
-          <div key={q.id} className="rounded-2xl p-4 space-y-2" style={{ background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.08)' }}>
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-xs text-gray-400">{q.id}</span>
-              <span className={`text-[11px] px-2 py-0.5 rounded-full border ${KIND_CLS[q.kind] ?? KIND_CLS.ambiguity}`}>{L[q.kind] ?? q.kind}</span>
+        <p className="text-[11px] text-slate-500 mt-3">{L.hint}</p>
+      </div>
+    ) },
+    ...cats.map(a => ({ id: `cat:${a}`, label: `${areaLabel(a)} · ${doneOf(a)}/${ofCat(a).length}`, Icon: AREA_ICON[a] ?? HelpCircle, content: <div>{ofCat(a).map(qCard)}</div> })),
+  ];
+  const cardH = Math.max(320, mainH - 56);
+
+  return (
+    <div className={dark ? 'arena-dark' : 'tr-light'} style={shell}>
+      {!dark && <style>{LIGHT_CSS}</style>}
+      {/* Side bar: logo and name of the platform, case information */}
+      {!embedded && (
+        <aside className="tr-dark arena-dark hidden sm:flex flex-col w-56 lg:w-64 flex-shrink-0 border-r border-white/10 text-white" style={SIDEBAR_BG}>
+          <div className="py-5 px-4 border-b border-blue-900 flex flex-col items-center gap-2 flex-shrink-0">
+            <NovaLogo size={80} />
+            <div className="text-center">
+              <div className="font-bold text-sm">
+                {(() => { const parts = String(brand).split(' ');
+                  return parts.length > 1 ? <><span style={{ color: '#4F6EF7' }}>{parts[0]}</span> <span className="text-white">{parts.slice(1).join(' ')}<Tm /></span></> : <span style={{ color: '#4F6EF7' }}>{parts[0]}<Tm /></span>; })()}
+              </div>
+              <div className="text-xs text-blue-300">{L.page}</div>
             </div>
-            <p className="text-sm text-gray-100 whitespace-pre-wrap">{q.text}</p>
-            {q.sources && <p className="text-xs text-gray-500">{L.sources}: {q.sources}</p>}
-            {q.assumption && <p className="text-xs text-gray-400">{L.assumption}: <span className="text-gray-300">{q.assumption}</span></p>}
-            <textarea rows={3} value={answers[q.id] ?? ''} onChange={e => setAnswers(a => ({ ...a, [q.id]: e.target.value }))} placeholder={L.answerPh}
-              className="w-full rounded-xl px-3 py-2 text-sm text-white placeholder-gray-500 outline-none focus:ring-2 focus:ring-[#4F6EF7]"
-              style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.12)' }} />
           </div>
-        ))}
-        <div className="rounded-2xl p-4 space-y-3" style={{ background: 'rgba(79,110,247,.08)', border: '1px solid rgba(79,110,247,.25)' }}>
-          <div className="grid sm:grid-cols-2 gap-3">
-            <input value={name} onChange={e => setName(e.target.value)} placeholder={L.name} className="rounded-xl px-3 py-2 text-sm text-white placeholder-gray-500 outline-none" style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.12)' }} />
-            <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder={L.email} className="rounded-xl px-3 py-2 text-sm text-white placeholder-gray-500 outline-none" style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.12)' }} />
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">{L.caseInfo}</p>
+            <div className="space-y-2.5 text-sm">
+              {infoRows.map(([l, v]) => (
+                <div key={l}><span className="text-slate-500 block text-[10px] uppercase tracking-wide">{l}</span><span className="block break-words text-slate-100">{v}</span></div>
+              ))}
+            </div>
+            {cats.length > 1 && (
+              <>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mt-4 mb-2">{L.byCat}</p>
+                <div className="space-y-1">
+                  {cats.map(a => (
+                    <button key={a} type="button" onClick={() => setSlide(`cat:${a}`)} className={`w-full flex items-center gap-2 rounded-lg px-2 py-1 text-left text-xs hover:bg-white/5 ${slide === `cat:${a}` ? 'bg-white/10' : ''}`}>
+                      <span className="flex-1 min-w-0 truncate text-slate-200">{areaLabel(a)}</span>
+                      <span className={doneOf(a) === ofCat(a).length ? 'text-green-300' : 'text-slate-400'}>{doneOf(a)}/{ofCat(a).length}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
-          {msg && <p className={`text-xs ${msg.err ? 'text-red-400' : 'text-green-400'}`}>{msg.text}</p>}
-          <div className="flex flex-wrap justify-end gap-2">
-            <button onClick={() => save(false)} disabled={!!busy} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold text-gray-200 disabled:opacity-50" style={{ border: '1px solid rgba(255,255,255,.2)' }}>
-              {busy === 'save' ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}{L.save}
-            </button>
-            <button onClick={() => save(true)} disabled={!!busy} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold text-white bg-[#4F6EF7] hover:bg-[#3d5bea] disabled:opacity-50">
-              {busy === 'send' ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}{busy === 'send' ? L.sending : L.send}
-            </button>
+        </aside>
+      )}
+
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Fixed header */}
+        <header className="flex-shrink-0 border-b border-white/10 bg-[#0B0F1A]/95">
+          <div className={`px-4 ${embedded ? '' : 'sm:px-[72px]'} pt-3 pb-2`}>
+            {backBtn && <div className="mb-1">{backBtn}</div>}
+            <div className="flex items-center gap-3">
+              {!embedded && <div className="sm:hidden" style={{ position: 'relative', zIndex: 0, isolation: 'isolate' }}><NovaLandingMark size={36} /></div>}
+              <div className="min-w-0 flex-1">
+                <h1 className="text-base sm:text-lg font-bold leading-tight truncate">{L.title}{data.case_ref ? ` — ${data.case_ref}` : ''}</h1>
+                <p className="text-xs text-slate-400 truncate">{data.case_title}{data.project ? ` · ${L.project} ${data.project}` : ''}{data.creator_name ? ` · ${L.from} ${data.creator_name}` : ''}</p>
+              </div>
+              <span className={`hidden sm:inline rounded-full px-2.5 py-0.5 text-xs font-bold whitespace-nowrap ${done ? 'bg-green-500/15 text-green-300' : 'bg-[#4F6EF7]/15 text-blue-300'}`}>
+                {done ? L.doneTitle : L.answered(nAnswered, qs.length)}</span>
+              <button type="button" onClick={() => setShowInfo(v => !v)} className={`${embedded ? '' : 'sm:hidden'} text-xs text-blue-300 flex items-center gap-1`}>
+                {showInfo ? <ChevronDown size={13} /> : <ChevronRight size={13} />}{L.detail}</button>
+            </div>
+            {/* Case information on phones (on wider screens it is in the side bar) */}
+            <div className={`${showInfo ? 'grid' : 'hidden'} ${embedded ? '' : 'sm:hidden'} grid-cols-2 gap-x-4 gap-y-1.5 mt-2 text-xs`}>
+              {infoRows.map(([l, v]) => (
+                <div key={l} className="min-w-0"><span className="text-slate-500 block text-[10px] uppercase tracking-wide">{l}</span><span className="text-slate-100 block break-words">{v}</span></div>
+              ))}
+            </div>
           </div>
-        </div>
-      </main>
+        </header>
+
+        <main ref={mainRef} className="flex-1 min-w-0 min-h-0 overflow-y-auto sm:overflow-hidden pt-3">
+          {done && (
+            <div className="mx-4 sm:mx-[72px] mb-3 rounded-xl border border-green-500/40 bg-green-500/10 p-3 flex items-start gap-2">
+              <CheckCircle2 size={18} className="text-green-400 flex-shrink-0 mt-0.5" />
+              <div><p className="text-sm font-semibold text-green-300">{L.doneTitle}</p><p className="text-xs text-slate-300">{L.doneMsg}</p></div>
+            </div>
+          )}
+          <div className="px-2 sm:px-3">
+            <CardCarousel slides={slides} active={slide ?? 'start'} onActiveChange={setSlide} height={done ? Math.max(320, cardH - 70) : cardH} />
+          </div>
+        </main>
+
+        {/* Fixed footer: who answers, save and send */}
+        {!done && (
+          <footer className="flex-shrink-0 border-t border-white/10 bg-[#0B0F1A]/95">
+            <div className={`px-3 ${embedded ? '' : 'sm:px-[72px]'} py-2 grid grid-cols-2 sm:flex sm:items-center gap-2`}>
+              <input value={name} onChange={e => setName(e.target.value)} placeholder={L.name} className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
+              <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder={L.email} className="flex-1 min-w-0 rounded-xl border border-white/10 bg-slate-900 p-2 text-sm" />
+              <button type="button" onClick={() => save(false)} disabled={!!busy} className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-50 whitespace-nowrap">
+                {busy === 'save' ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}{L.save}</button>
+              <button type="button" onClick={() => save(true)} disabled={!!busy} className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white hover:bg-[#3d5bea] disabled:opacity-50 whitespace-nowrap">
+                {busy === 'send' ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}{busy === 'send' ? L.sending : L.send}</button>
+            </div>
+            {msg && <p className={`px-4 ${embedded ? '' : 'sm:px-[72px]'} pb-2 -mt-1 text-xs ${msg.err ? 'text-red-300' : 'text-green-300'}`}>{msg.text}</p>}
+          </footer>
+        )}
+      </div>
     </div>
   );
 }

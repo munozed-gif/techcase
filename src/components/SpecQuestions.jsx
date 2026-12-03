@@ -107,7 +107,7 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
         open={open} onToggle={() => setOpen(o => !o)}
         actions={[
           canEdit && onVerifySap && openQuestions(list).length > 0 && { Icon: Database, title: L('Check the open questions in the connected SAP system (what the system answers is not sent to the customer)', 'Verificar las preguntas abiertas en el sistema SAP conectado (lo que responde el sistema no se envía al cliente)'), onClick: onVerifySap, loading: sapCheck === 'running' },
-          canEdit && askable.length > 0 && { Icon: Send, title: L('One link with all the unanswered questions (copies the link)', 'Un enlace con todas las preguntas sin responder (copia el enlace)'), onClick: () => onSendLink(null) },
+          canEdit && askable.length > 0 && { Icon: Send, title: L('Send all the unanswered questions (recipients, copy link, e-mail)', 'Enviar todas las preguntas sin responder (destinatarios, copiar enlace, correo)'), onClick: () => onSendLink(null) },
           canEdit && { Icon: RefreshCw, title: list.length ? L('Look for questions again', 'Buscar preguntas de nuevo') : L('Find questions', 'Buscar preguntas'), onClick: onExtract, loading, primary: true },
         ]} />
       {error && <p className="text-xs text-red-500">{error}</p>}
@@ -133,7 +133,7 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
                   {x.n === 0 && <Check size={11} />}{qAreaName(x.area, lang)} · {x.total - x.n}/{x.total}
                 </button>
                 {canEdit && x.n > 0 && (
-                  <button onClick={() => onSendLink(x.area)} title={L(`Create a link with the ${x.n} unanswered ${qAreaName(x.area, lang)} questions (copies it)`, `Crear un enlace con las ${x.n} preguntas sin responder de ${qAreaName(x.area, lang)} (lo copia)`)}
+                  <button onClick={() => onSendLink(x.area)} title={L(`Send the ${x.n} unanswered ${qAreaName(x.area, lang)} questions`, `Enviar las ${x.n} preguntas sin responder de ${qAreaName(x.area, lang)}`)}
                     className="px-1.5 py-1 border-l border-current/20 hover:bg-white/60 inline-flex items-center gap-1"><Send size={11} />{L(`Link (${x.n} pending)`, `Enlace (${x.n} pend.)`)}</button>
                 )}
               </span>
@@ -184,6 +184,7 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
                 <span className="text-gray-600 flex-1">{L('Sent', 'Enviado')} {new Date(l.created_at).toLocaleDateString()} · {(l.questions ?? []).length} {L('questions', 'preguntas')} · {n} {L('answered', 'respondidas')}{l.customer_name ? ` · ${l.customer_name}` : ''}</span>
                 {l.status === 'pending' && (
                   <>
+                    {canEdit && <button onClick={() => onSendLink(null, l)} className="inline-flex items-center gap-1 underline text-blue-700 dark:text-blue-300"><Send size={11} />{(l.recipients ?? []).length ? L(`Send again (${l.recipients.length} sent)`, `Reenviar (${l.recipients.length} enviados)`) : L('Send by e-mail', 'Enviar por correo')}</button>}
                     <button onClick={() => onCopyLink(l)} className="inline-flex items-center gap-1 underline text-gray-600">{copiedId === l.id ? <><Check size={11} />{L('Copied', 'Copiado')}</> : <><Copy size={11} />{L('Copy link', 'Copiar enlace')}</>}</button>
                     {canEdit && <button onClick={() => onRevokeLink(l)} className="inline-flex items-center gap-1 underline text-gray-500"><Ban size={11} />{L('Revoke', 'Revocar')}</button>}
                   </>

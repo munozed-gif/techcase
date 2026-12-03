@@ -892,7 +892,7 @@ export default function App() {
 
   // /questions/:token — customer answers the case's open questions, no login needed
   if (_questionsMatch) {
-    return devA(withLegal(<CustomerQuestionsView token={_questionsMatch[1]} />));
+    return withLegal(<CustomerQuestionsView token={_questionsMatch[1]} />);   // own light / dark, like the tech report
   }
   // /proposal/:token — customer proposal (accept / ask for changes / reject), no login needed
   if (_proposalMatch) {
