@@ -265,6 +265,8 @@ function AnalysisPolicySettings({ ssCtx }) {
           {Num({ sec: 'doc_limits', k: 'images_per_call', label: 'Imágenes por llamada', hint: 'Imágenes que se envían a la IA en una llamada: imágenes adjuntas y capturas dentro de documentos Word (datos de prueba, pantallas SAP). 0 = no enviar imágenes.', unit: 'imágenes', step: 1 })}
           {Num({ sec: 'doc_limits', k: 'images_per_word_doc', label: 'Capturas por documento Word', hint: 'Máximo de capturas que se toman de un documento Word (hasta 20).', unit: 'imágenes', step: 1 })}
           {Num({ sec: 'doc_limits', k: 'image_max_px', label: 'Tamaño de las imágenes', hint: 'Lado mayor de cada imagen enviada a la IA; las más grandes se reducen (1568 es el tamaño útil del modelo).', unit: 'px', step: 100 })}
+          {Num({ sec: 'doc_limits', k: 'project_doc_images', label: 'Imágenes por documento del proyecto', hint: 'Imágenes que se toman de cada documento del proyecto o estándar ABAP (PDF y Word; logos y repetidas se omiten). 0 = ninguna.', unit: 'imágenes', step: 1 })}
+          {Num({ sec: 'doc_limits', k: 'media_kb_per_call', label: 'PDFs e imágenes por llamada', hint: 'Tamaño total de PDFs e imágenes en una llamada a la IA (entre 500 y 4000 KB; el límite del servidor es 4,5 MB). Lo que no cabe se nombra como no incluido.', unit: 'KB', step: 100 })}
           {Num({ sec: 'doc_limits', k: 'combined_extra_chars', label: 'Margen para proyecto y estándares', hint: 'Se suma al total del caso cuando también se envían los documentos del proyecto y los estándares ABAP (resumen de la solicitud).', unit: 'caract.', step: 1000 })}
         </div>
       </div>

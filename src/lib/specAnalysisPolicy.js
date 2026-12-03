@@ -38,6 +38,8 @@ export const SPEC_ANALYSIS_DEFAULTS = {
     images_per_call: 16,              // images sent to the AI in one call (attached images + screenshots inside Word documents)
     images_per_word_doc: 10,          // screenshots taken from one Word document
     image_max_px: 1568,               // longest side of an image sent to the AI (larger ones are scaled down)
+    project_doc_images: 8,            // images taken from one project document / ABAP standard
+    media_kb_per_call: 3000,          // base64 of PDFs + images in one AI call, in KB (the server body limit is 4.5 MB)
   },
   max_tokens: {
     summary: 3000, sap_coverage: 4000, validation: 4000, live_check_objects: 8000, live_check_data: 4000, live_check_existing: 6000,

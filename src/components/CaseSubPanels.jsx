@@ -20,7 +20,7 @@ import { specAnalysisPolicy, modificationRegex, docSummaryModel, truncatedNote }
 import { detectDocLang } from "../lib/docLang.js";
 import { SignoffPanel } from "./SpecSignoff.jsx";
 import { SpecDecisionCard } from "./SpecDecisionCard.jsx";
-import { moduleHintsText, UI_LAYER_RULE, DEFAULT_MODULE_HINTS } from "../lib/moduleHints.js";
+import { moduleHintsText, uiLayerRule, DEFAULT_MODULE_HINTS } from "../lib/moduleHints.js";
 import { loadSpecDecision, decisionContextBlock, decisionInvestigationPrompt, parseDecisionInvestigation, decisionHashPart, DECISION_INVESTIGATION_KEY } from "../lib/specDecision.js";
 import {
   AlertTriangle, Archive, ArrowDown, ArrowUp, Award, BarChart2, Check, CheckCircle2, ChevronDown, Clock, Code2,
@@ -1333,8 +1333,8 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   // Specs and questions for the customer are written in the customer's language; analysis stays in the user's.
   // Detected language of the documents, else Settings → AI → default document language, else the interface.
   const specLang = () => docLanguageFor(docLangRef.current, ssCtx.settings, lang);
-  const PROJECT_DOC_MAX_IMAGES = 8;                         // images per project document / ABAP standard
-  const AI_REQUEST_MEDIA_BYTES = 3_000_000;                 // base64 of PDFs + images in one AI call (server body limit 4.5 MB)
+  const PROJECT_DOC_MAX_IMAGES = Math.max(0, pol.doc_limits.project_doc_images ?? 8);   // images per project document / ABAP standard — Settings → Spec quality
+  const AI_REQUEST_MEDIA_BYTES = Math.min(4000, Math.max(500, pol.doc_limits.media_kb_per_call ?? 3000)) * 1000;   // base64 of PDFs + images in one AI call (server body limit 4.5 MB) — Settings → Spec quality
   const MAX_DOC_IMAGES = Math.max(0, pol.doc_limits.images_per_call ?? 16);   // images per AI call (embedded + attached) — Settings → Spec quality             // notes.signoff: { by, name, at, specHash }
   const genGateOverrideRef = useRef(false);
   // Latest AI notes of the spec (kept across quick consecutive saves).
@@ -1695,7 +1695,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
       const implPol = ssCtx.settings?.sap_impl_policy ?? {};
       const previousObjects = (ssCtx.settings?.sap_blueprint?.[caseData.id]?.objects ?? []).filter(o => o?.name && o.status !== 'skipped' && !o.mergedInto);
       const moduleHints = moduleHintsText(ssCtx.settings, [caseData.title, caseData.description, caseData.area_sap, specDecision.chosen.title, specDecision.chosen.description, ...previousObjects.map(o => `${o.name} ${o.description ?? ''}`)]);
-      const prompt = decisionInvestigationPrompt(specDecision, caseData, { instructions, previousObjects, moduleHints, maxCalls: Math.max(10, Number(implPol.tech_test_max_tool_calls) || 40) });
+      const prompt = decisionInvestigationPrompt(specDecision, caseData, { instructions, previousObjects, moduleHints, uiRule: uiLayerRule(ssCtx.settings), maxCalls: Math.max(10, Number(implPol.tech_test_max_tool_calls) || 40) });
       const resp = await callClaude({ feature: 'spec_wizard', model: implPol.tech_test_model || genModel,
         system: 'You are an SAP technical consultant who investigates a live system with read-only tools to design the solution the customer chose. You never change anything. Answer only with JSON.',
         messages: [{ role: 'user', content: prompt }], max_tokens: 8000, mcp_servers: mcp });
@@ -7398,7 +7398,7 @@ Then CONFIRM the recommended BAdI (the one you would implement) before recommend
   C. System release: SELECT COMPONENT, RELEASE, EXTRELEASE FROM CVERS WHERE COMPONENT IN ('SAP_BASIS','S4CORE','SAP_ABA') — and state the S/4HANA version it means.
 Add after the BAdI table a short "${lang === 'es' ? 'Confirmación de la BAdI recomendada' : 'Recommended BAdI confirmation'}" list: A / B / C, each ✓ confirmed, ✗ refuted or ? not verifiable, with the evidence in one line.` : ''}
 Use ONLY read tools (search, structure, DDIC, source, table contents, SELECT queries). Never create, change, activate, delete, lock or release anything.
-${UI_LAYER_RULE}${moduleHintsText(ssCtx.settings, [caseData.title, caseData.description, caseData.area_sap])}${specDecision ? `
+${uiLayerRule(ssCtx.settings)}${moduleHintsText(ssCtx.settings, [caseData.title, caseData.description, caseData.area_sap])}${specDecision ? `
 THE CUSTOMER ALREADY CHOSE THE APPROACH after the technical tests: ${specDecision.chosen.title}. Verify the objects and the extension point of THAT approach${specDecision.investigation?.extension_point ? ` (investigated: ${specDecision.investigation.extension_point})` : ''}; do not recommend a different approach, and report the BAdIs only as context.` : ''}
 
 Then produce a section titled:

@@ -82,8 +82,15 @@ const PEND_RULES = [
   ["Configuración", /layout|perfil|customizing|cockpit|filtro|configura/i], ["Código", /abap|c[oó]digo|clase|avisos|sintaxis|m[eé]todo/i],
   ["Pruebas funcionales", /prueba|repetir|verificar en pantalla|CT-\d/i],
 ];
-function pendingCategory(text) {
+// cats: the categories saved with the report (Settings → Technical tests report), else the defaults above.
+function pendingCategory(text, cats) {
   const m = String(text).match(/^\s*\[([^\]]+)\]\s*(.*)$/s);
+  if (cats?.length) {
+    if (m) return [cats.find(c => c.name.toLowerCase() === m[1].trim().toLowerCase())?.name ?? m[1].trim(), m[2]];
+    const t = String(text).toLowerCase();
+    const hit = cats.find(c => (c.words ?? []).some(w => w && t.includes(w.toLowerCase())));
+    return [hit?.name ?? cats[cats.length - 1].name, String(text)];
+  }
   if (m) return [Object.keys(PEND_CAT).find(k => k.toLowerCase() === m[1].trim().toLowerCase()) ?? m[1].trim(), m[2]];
   return [(PEND_RULES.find(([, re]) => re.test(text)) ?? ["Otros"])[0], String(text)];
 }
@@ -187,12 +194,12 @@ export default function TechReportView({ token }) {
   const results = r.test_results;
   const showResultsForm = !isDraft && !alts.length && !r.expired && (!results || tEdit) && !tDone;
   async function upload(e) {
-    const files = [...(e.target.files ?? [])].slice(0, 10 - tFiles.length);
+    const files = [...(e.target.files ?? [])].slice(0, Math.max(0, maxFiles - tFiles.length));
     e.target.value = "";
     if (!files.length) return;
     setUpBusy(true); setErr(null);
     for (const f of files) {
-      if (f.size > 10 * 1024 * 1024) { setErr(`${f.name}: el archivo supera 10 MB.`); continue; }
+      if (f.size > maxMb * 1024 * 1024) { setErr(`${f.name}: el archivo supera ${maxMb} MB.`); continue; }
       const path = `${token}/${Date.now()}_${f.name.replace(/[^\w.\-]+/g, "_").slice(-80)}`;
       const { error } = await supabase.storage.from("tech-report-files").upload(path, f, { contentType: f.type || undefined });
       if (error) { setErr(`${f.name}: ${error.message}`); continue; }
@@ -227,9 +234,13 @@ export default function TechReportView({ token }) {
   const footerMode = alts.length ? (!decided && !isDraft && !r.expired ? "decide" : null) : (showResultsForm || isDraft ? "results" : null);
   const emailOk = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim());
   const resultsBlocked = busy || upBusy || !tResult || missingAns || !name.trim() || !emailOk || (tResult !== "ok" && !tInc.trim() && !checklist.some((t, i) => ansOf(t, i).result === "fail"));
+  const catOrder = (c.pending_categories?.length ? c.pending_categories.map(x => x.name) : Object.keys(PEND_CAT));
+  // Icon and colour of a category: the saved colour, the default icon of a known name, else a circle.
+  const catLook = cat => { const sv = (c.pending_categories ?? []).find(x => x.name === cat); const d = PEND_CAT[cat]; return [d?.[0] ?? Circle, sv?.color ?? d?.[1] ?? "#cbd5e1"]; };
+  const maxFiles = Math.max(0, c.limits?.files ?? 10), maxMb = Math.min(10, Math.max(1, c.limits?.mb ?? 10));
   const pendingGroups = Object.entries((c.pending ?? []).filter(p => String(p).trim()).reduce((acc, p) => {
-    const [cat, t] = pendingCategory(p); (acc[cat] = acc[cat] ?? []).push(t); return acc;
-  }, {})).sort((a, b) => Object.keys(PEND_CAT).indexOf(a[0]) - Object.keys(PEND_CAT).indexOf(b[0]));
+    const [cat, t] = pendingCategory(p, c.pending_categories); (acc[cat] = acc[cat] ?? []).push(t); return acc;
+  }, {})).sort((a, b) => catOrder.indexOf(a[0]) - catOrder.indexOf(b[0]));
   const slides = [
     { id: "summary", label: "Resumen", Icon: Target, content: (<div>
           <div className="flex flex-wrap gap-2 mb-2">
@@ -382,11 +393,11 @@ export default function TechReportView({ token }) {
                     <p className="text-sm font-semibold text-slate-100 mb-2 flex items-center gap-1.5"><Paperclip size={14} />Archivos adjuntos</p>
                     <label className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 px-3 py-1.5 text-xs text-slate-200 cursor-pointer hover:bg-white/5">
                       {upBusy ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}Adjuntar notas o pantallas
-                      <input type="file" multiple className="hidden" disabled={isDraft || upBusy || tFiles.length >= 10} onChange={upload}
+                      <input type="file" multiple className="hidden" disabled={isDraft || upBusy || tFiles.length >= maxFiles} onChange={upload}
                         accept="image/*,.pdf,.txt,.csv,.doc,.docx,.xls,.xlsx,.pptx" />
                     </label>
                     {isDraft && <span className="ml-2 text-[11px] text-amber-300">Disponible en el informe enviado.</span>}
-                    <span className="block mt-1 text-[11px] text-slate-500">Notas de las pruebas o pantallas: hasta 10 archivos de 10 MB (imágenes, PDF, Word, Excel, texto).</span>
+                    <span className="block mt-1 text-[11px] text-slate-500">Notas de las pruebas o pantallas: hasta {maxFiles} archivos de {maxMb} MB (imágenes, PDF, Word, Excel, texto).</span>
                     {tFiles.length > 0 && (
                       <ul className="mt-1 text-xs text-slate-300 space-y-0.5">
                         {tFiles.map((f, i) => <li key={f.path} className="flex items-center gap-1"><Paperclip size={11} />{f.name}<button type="button" onClick={() => setTFiles(p => p.filter((_, k) => k !== i))} className="text-slate-500 hover:text-red-300 ml-1"><X size={11} /></button></li>)}
@@ -397,7 +408,7 @@ export default function TechReportView({ token }) {
     sec.pending && c.pending?.filter(p => String(p).trim()).length > 0 && { id: "pending", label: "Pendientes", Icon: AlertTriangle, content: (<div>
             <div className="space-y-2">
               {pendingGroups.map(([cat, items]) => {
-                const [Ic, color] = PEND_CAT[cat] ?? PEND_CAT.Otros;
+                const [Ic, color] = catLook(cat);
                 return (
                   <div key={cat} className={tile} style={{ borderColor: color + "55" }}>
                     <p className="flex items-center gap-2 text-sm font-semibold mb-1.5" style={{ color }}>
