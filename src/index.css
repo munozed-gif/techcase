@@ -499,3 +499,8 @@ html:not(.arena-dark) main .placeholder-gray-400::placeholder { color: #9CA3AF; 
 /* Question references (Q-07) inside rendered reviews: link to the question */
 a.qref { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; color: #6d28d9; text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }
 .arena-dark a.qref { color: #c4b5fd; }
+
+/* Public pages (links sent outside the platform) on a device in light mode: the dark design shown inverted with
+   the hues kept (components/DeviceAppearance.jsx). Images, videos and [data-keep-colors] keep their colours. */
+html.dev-light { filter: invert(1) hue-rotate(180deg); background: #0B0F1A; }
+html.dev-light :is(img, video, picture, canvas, iframe, [data-keep-colors]):not([data-keep-colors] *) { filter: invert(1) hue-rotate(180deg); }
