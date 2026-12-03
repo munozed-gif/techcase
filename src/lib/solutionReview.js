@@ -1,0 +1,129 @@
+// SAP review of the generated solution (Spec tab → "Review in SAP"): the AI reads, read-only, the code the
+// solution reuses and the system around it, and reports what the spec gets wrong before the customer sees it:
+// behaviour / blocking messages of the reused code, objects that do not exist, test prerequisites, impact of
+// what the solution changes and the Clean Core level A/B/C/D of every component (the most restrictive decides).
+// Stored in case_specifications.notes.solutionReview = { at, env, key, specHash, summary, clean_core, findings }.
+import { CLEAN_CORE_LEVELS } from "./specAnalysisPolicy.js";
+
+export const SEVERITIES = ['critical', 'medium', 'minor'];
+export const AREAS = {
+  behaviour:    ['Behaviour of reused code', 'Comportamiento del código reutilizado'],
+  blocking:     ['Blocking messages / exceptions', 'Mensajes o excepciones que bloquean'],
+  existence:    ['Existence of objects', 'Existencia de objetos'],
+  prerequisite: ['Configuration / data prerequisites', 'Prerrequisitos de configuración / datos'],
+  test:         ['Test scenarios', 'Escenarios de prueba'],
+  impact:       ['Impact on other objects', 'Impacto en otros objetos'],
+  clean_core:   ['Clean Core', 'Clean Core'],
+  naming:       ['Naming', 'Nomenclatura'],
+};
+const LEVEL_RANK = { A: 1, B: 2, C: 3, D: 4 };
+
+// ── Classic API list (SAP Cloudification Repository) ────────────────
+// The JSON is large: it is read once per page load and only the names the spec mentions are kept in the prompt.
+let classicCache = { url: null, map: null, promise: null };
+function collectEntries(node, out, depth = 0) {
+  if (!node || depth > 4) return;
+  if (Array.isArray(node)) { for (const x of node) collectEntries(x, out, depth + 1); return; }
+  if (typeof node !== 'object') return;
+  // objectKey is the object itself (a function module: its name; tadirObjName is then its function group).
+  const name = node.objectKey ?? node.tadirObjName ?? node.objectName ?? node.name;
+  const state = node.state ?? node.releaseState ?? node.classification;
+  if (typeof name === 'string' && typeof state === 'string') {
+    const succ = node.successors?.[0];
+    out.set(name.toUpperCase(), { state, type: node.objectType ?? node.tadirObject ?? '', successor: succ?.objectKey ?? succ?.tadirObjName ?? '' });
+    return;
+  }
+  for (const v of Object.values(node)) if (v && typeof v === 'object') collectEntries(v, out, depth + 1);
+}
+export async function loadClassicApis(url) {
+  if (!url) return null;
+  if (classicCache.url === url && classicCache.map) return classicCache.map;
+  if (classicCache.url === url && classicCache.promise) return classicCache.promise;
+  classicCache = { url, map: null, promise: null };
+  classicCache.promise = fetch(url).then(r => (r.ok ? r.json() : null)).then(j => {
+    if (!j) return null;
+    const m = new Map(); collectEntries(j, m);
+    classicCache.map = m.size ? m : null;
+    return classicCache.map;
+  }).catch(() => null);
+  return classicCache.promise;
+}
+
+/** SAP object names the spec mentions (standard / add-on, not Z / Y): candidates for the classic API lookup. */
+export function sapObjectNames(md) {
+  const found = new Set();
+  const re = /(?:\/[A-Z0-9]{2,10}\/)?[A-Z][A-Z0-9_]{3,40}/g;
+  for (const m of String(md ?? '').matchAll(re)) {
+    const n = m[0];
+    if (/^[ZY]/.test(n) || /^(REQ|SAP|ABAP|JSON|HTML|NULL|TRUE|FALSE|SELECT|FROM|WHERE|INTO|TABLE|NOTE|UAT|CMOD|SMOD|BADI|CDS|RAP|API|APIS|OK)$/.test(n)) continue;
+    if (!/_|\d|^\//.test(n) && n.length < 5) continue;
+    found.add(n);
+    if (found.size > 400) break;
+  }
+  return [...found];
+}
+export function classicLookup(map, names) {
+  if (!map) return [];
+  return names.map(n => [n, map.get(n)]).filter(([, v]) => v).map(([n, v]) => `- ${n}${v.type ? ` (${v.type})` : ''}: ${v.state}${v.successor ? ` → successor ${v.successor}` : ''}`);
+}
+
+// ── Prompt ─────────────────────────────────────────────────────────
+export function solutionReviewPrompt({ caseTitle, specKey, md, rules, classic, classicUsed, requirements, assumptions, lang }) {
+  const levels = Object.entries(CLEAN_CORE_LEVELS).map(([k, [en]]) => `${k} = ${en}`).join('\n');
+  return `You have READ-ONLY access to the customer's SAP system through the SAP tools. Below is Spec ${specKey.toUpperCase()}, the solution about to be sent to the customer. Review the SOLUTION against the real system, like a senior SAP architect doing the technical validation before the customer sees it. Do not review the writing; review whether what it says will work in this system.
+
+Do these checks, with the tools, for every object the solution creates, changes, calls or relies on:
+1. EXISTENCE — each object the spec treats as existing (tables, structures, customer includes, function modules, classes, methods, enhancements, CMOD projects, indexes, transactions) really exists: TADIR, DD02L (tables / structures / includes), TFDIR, SEOCLASS / SEOCOMPO, MODSAP / MODACT, DD12L. Never infer existence from DD03L rows. A customer include (CI_*) offered by an enhancement does not exist until created: if the spec says "add X to CI_…", say whether CI_… must be created.
+2. BEHAVIOUR — read the source (getObjectSource) of every standard or add-on method / function module the solution calls, and of the private / protected methods it calls in turn. State its entry conditions (what it checks first and when it returns or stops), what it reads and writes, and every MESSAGE type E / A / X and RAISE / RAISE EXCEPTION it can reach. Compare with what the spec says it does (e.g. "leaves the fields empty", "does not produce errors") and with the test scenarios. A blocking message in a case the spec calls normal is CRITICAL.
+3. PREREQUISITES AND TESTS — for each test scenario, the configuration and data it needs (customizing rows such as order types / categories of an add-on, number ranges, users, master data): count the rows with a read-only query (runQuery / tableContents) and report the empty ones. A scenario that cannot run in this system is a finding.
+4. IMPACT — for each include, structure, append or table the solution changes: where it is used (DD03L with FIELDNAME = '.INCLUDE' and PRECFIELD = the include, WBCROSSI / D010INC, the tables and programs affected). Report other tables that receive the new fields.
+5. CLEAN CORE — classify EACH component with one level:
+${levels}
+Use the release state (ARS_W_API_STATE or the object's API state) and the CLASSIC API LIST below. A component calling an internal SAP function module / class that is neither released nor in the classic list is C even when it is called from a CMOD exit. The solution's level is the most restrictive component. Say for each component the basis (query result) and whether it is certain.
+6. NAMING — the names of the new objects follow the project rules below (e.g. the CMOD project name).
+
+${rules}${classic.length ? `CLASSIC API LIST — SAP Cloudification Repository entries for the SAP names the spec mentions (state "classicAPI" = usable at level B; others are not classic APIs):\n${classic.join('\n')}\nSAP names of the spec that are not in this list are not classic APIs. Add-on objects (/XXX/ namespaces) are not in SAP's list: classify them from the add-on's own release information, and as C when they are internal.\n\n` : classicUsed ? 'CLASSIC API LIST: none of the SAP names in the spec is in the Cloudification Repository list (not classic APIs).\n\n' : ''}${assumptions?.length ? `ACCEPTED ASSUMPTIONS (decisions already taken; check they work in the system, do not question the decision):\n${assumptions.join('\n')}\n\n` : ''}${requirements?.length ? `REQUIREMENTS (context):\n${requirements.join('\n')}\n\n` : ''}Verify, never guess: base every finding on what a tool returned and quote it in "evidence" (tool, object or query → result). If a check cannot be done, say so in the summary; do not invent a finding. Never create, change, activate, lock or release anything.
+
+CASE: ${caseTitle}
+
+SPEC ${specKey.toUpperCase()}:
+${md}
+
+Respond with ONLY a JSON object, no markdown fences, in ${lang === 'es' ? 'Spanish' : 'English'}:
+{ "summary": "3–6 sentences: is the solution viable in this system, the main risks",
+  "clean_core": { "level": "A" | "B" | "C" | "D", "components": [ { "name": "object", "level": "A" | "B" | "C" | "D", "basis": "why, with the query result", "certain": true | false } ] },
+  "findings": [ { "id": "F-01", "severity": "critical" | "medium" | "minor", "area": "behaviour" | "blocking" | "existence" | "prerequisite" | "test" | "impact" | "clean_core" | "naming",
+    "object": "object concerned", "spec_says": "what the spec states (short quote)", "system_shows": "what the system shows", "evidence": "tool + object or query → result", "fix": "what the spec must say or do instead" } ] }`;
+}
+
+/** Parses the AI answer (a JSON object, possibly with text or fences around it). */
+export function parseSolutionReview(raw) {
+  const s = String(raw ?? '');
+  const a = s.indexOf('{'), b = s.lastIndexOf('}');
+  if (a < 0 || b <= a) return null;
+  let j;
+  try { j = JSON.parse(s.slice(a, b + 1)); } catch { return null; }
+  if (!j || typeof j !== 'object') return null;
+  const lv = x => (LEVEL_RANK[String(x ?? '').trim().toUpperCase()] ? String(x).trim().toUpperCase() : null);
+  const components = (Array.isArray(j.clean_core?.components) ? j.clean_core.components : [])
+    .filter(c => c?.name).map(c => ({ name: String(c.name), level: lv(c.level), basis: String(c.basis ?? ''), certain: c.certain !== false }));
+  // The solution level is the most restrictive component (the AI's own figure only when it gave no components).
+  const worst = components.reduce((w, c) => (c.level && (!w || LEVEL_RANK[c.level] > LEVEL_RANK[w]) ? c.level : w), null);
+  const findings = (Array.isArray(j.findings) ? j.findings : []).filter(f => f && (f.system_shows || f.spec_says)).map((f, i) => ({
+    id: String(f.id ?? `F-${String(i + 1).padStart(2, '0')}`),
+    severity: SEVERITIES.includes(f.severity) ? f.severity : 'medium',
+    area: AREAS[f.area] ? f.area : 'behaviour',
+    object: String(f.object ?? ''), spec_says: String(f.spec_says ?? ''), system_shows: String(f.system_shows ?? ''),
+    evidence: String(f.evidence ?? ''), fix: String(f.fix ?? ''),
+  }));
+  findings.sort((x, y) => SEVERITIES.indexOf(x.severity) - SEVERITIES.indexOf(y.severity));
+  return { summary: String(j.summary ?? ''), clean_core: { level: worst ?? lv(j.clean_core?.level), components }, findings };
+}
+
+/** Block of the review findings for the "Fix gaps" / generation prompts. */
+export function solutionReviewPromptBlock(review) {
+  if (!review?.findings?.length && !review?.clean_core?.level) return '';
+  const f = (review.findings ?? []).filter(x => !x.dismissed);
+  return `\nSAP REVIEW OF THE SOLUTION (read-only checks in the customer system — correct the spec where it contradicts them):${review.clean_core?.level ? `\n- Clean Core level of the solution: ${review.clean_core.level} (${(review.clean_core.components ?? []).map(c => `${c.name}: ${c.level ?? '?'}`).join(', ')}). State this level and its basis in the spec.` : ''}
+${f.map(x => `- ${x.id} [${x.severity}/${x.area}] ${x.object ? `${x.object}: ` : ''}spec says "${x.spec_says}" — system shows: ${x.system_shows}${x.evidence ? ` (evidence: ${x.evidence})` : ''}${x.fix ? ` → ${x.fix}` : ''}`).join('\n')}`;
+}

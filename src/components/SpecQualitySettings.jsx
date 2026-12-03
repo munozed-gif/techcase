@@ -289,6 +289,7 @@ function AnalysisPolicySettings({ ssCtx }) {
           {Check({ sec: 'auto_steps', k: 'coverage_after_fix_gaps', label: 'Cobertura después de Corregir brechas', hint: 'Verifica la spec corregida.' })}
           {Check({ sec: 'auto_steps', k: 'review_after_fix_gaps', label: 'Revisión de la generación después de Corregir brechas', hint: 'Revisión de la spec corregida.' })}
           {Check({ sec: 'auto_steps', k: 'coverage_after_generation', label: 'Cobertura después de generar las specs', hint: 'También al reintentar las specs que fallaron.' })}
+          {Check({ sec: 'auto_steps', k: 'solution_review_after_generation', label: 'Revisión de la solución en SAP después de generar las specs', hint: 'Lee en el sistema SAP conectado (solo lectura) el código que la solución reutiliza, comprueba existencia, prerrequisitos de las pruebas, impacto y nivel Clean Core A/B/C/D por componente. Usa más tokens y tiempo; también se ejecuta a mano desde la spec.' })}
           {Check({ sec: 'auto_steps', k: 'review_after_generation', label: 'Revisión de la generación después de generar las specs', hint: 'También al reintentar las specs que fallaron.' })}
         </div>
       </div>
@@ -324,6 +325,7 @@ function AnalysisPolicySettings({ ssCtx }) {
           {Num({ sec: 'max_tokens', k: 'question_verify', label: 'Verificación de preguntas en SAP', hint: 'Respuesta de la IA al revisar las preguntas abiertas en el sistema SAP (lista JSON).', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'review', label: 'Revisión del compilado', hint: 'Estado, preguntas pendientes y próximos pasos.', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'coverage', label: 'Cobertura de requerimientos', hint: 'Verificación de la spec contra el checklist (lista JSON).', unit: 'tokens', step: 500 })}
+          {Num({ sec: 'max_tokens', k: 'solution_review', label: 'Revisión de la solución en SAP', hint: 'Comportamiento del código reutilizado, prerrequisitos, impacto y Clean Core (JSON).', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'generation_review', label: 'Revisión de la generación', hint: 'Revisión de las specs generadas.', unit: 'tokens', step: 500 })}
           {Num({ sec: 'apply_answers', k: 'max_tokens', label: 'Aplicar respuestas: tokens por parte', hint: 'Respuesta máxima de cada parte del checklist revisada.', unit: 'tokens', step: 500 })}
           {Num({ sec: 'apply_answers', k: 'batch_size', label: 'Aplicar respuestas: requerimientos por parte', hint: 'El checklist se revisa en partes de este tamaño.', unit: 'req.' })}
@@ -377,6 +379,21 @@ function AnalysisPolicySettings({ ssCtx }) {
           </label>
           <p className="text-xs text-gray-500">Las reglas de cada proyecto se editan al final de esta página, en «Reglas de verificación SAP por proyecto».</p>
         </div>
+        <div className="space-y-1.5 border-t border-gray-100 pt-2">
+          <p className="text-xs font-semibold text-gray-700">Clean Core</p>
+          <p className="text-xs text-gray-500">Nivel por componente: A = solo APIs liberadas; B = también APIs y tecnologías de extensión clásicas (CMOD, BAdIs clásicos, includes CI_); C = acceso a objetos internos de SAP; D = modificaciones, ampliaciones implícitas o escritura en tablas SAP. El nivel de la solución es el más restrictivo.</p>
+          <label className="block text-xs text-gray-700"><span className="font-semibold">Lista de APIs clásicas (Cloudification Repository)</span>
+            <span className="block text-gray-500">JSON de SAP con la clasificación de objetos; se usa para reconocer las APIs clásicas (nivel B). Vacío = no se consulta.</span>
+            <input value={draft.live_check.classic_api_url ?? ''} onChange={e => set('live_check', 'classic_api_url', e.target.value)} className={`${txt} mt-1 font-mono`} />
+          </label>
+        </div>
+      </div>
+
+      <div className={box}>
+        {head('Documentos para el cliente', 'Lo que se quita de las Specs C y D al guardarlas como documento o descargarlas (la spec interna no cambia).')}
+        {Check({ sec: 'customer_export', k: 'strip_preamble', label: 'Quitar las notas internas', hint: 'Texto del generador antes del primer título que habla de las instrucciones o la plantilla («Nota previa…») y el resumen interno de validación (puntaje, riesgo, observaciones).' })}
+        {Check({ sec: 'customer_export', k: 'hide_arena', label: 'Ocultar las horas Arena', hint: 'Columnas «Horas Arena» y la frase del ahorro calculado por la plataforma.' })}
+        {Check({ sec: 'customer_export', k: 'gate_estimate_on_clean_core', label: 'Sin estimación si el nivel Clean Core es C o D', hint: 'La sección de estimación se reemplaza por una nota (se entrega tras la aprobación del negocio) y se quitan las columnas de horas. El nivel sale de la revisión de la solución en SAP o, si no la hay, del texto de la spec.' })}
       </div>
 
       <div className={box}>

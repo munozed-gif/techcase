@@ -18,6 +18,9 @@ import { QuestionsPanel, linkQRefsHtml, onQRefClick } from "./SpecQuestions.jsx"
 import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
 import { askableQuestions, areaOf, qAreaName, DEFAULT_Q_AREAS } from "../lib/questions.js";
 import { specAnalysisPolicy, modificationRegex, docSummaryModel, truncatedNote, sapVerifyRulesText } from "../lib/specAnalysisPolicy.js";
+import { loadClassicApis, sapObjectNames, classicLookup, solutionReviewPrompt, parseSolutionReview, solutionReviewPromptBlock } from "../lib/solutionReview.js";
+import { customerSafeSpec } from "../lib/customerSpec.js";
+import SolutionReviewPanel from "./SolutionReviewPanel.jsx";
 import { detectDocLang } from "../lib/docLang.js";
 import { SignoffPanel } from "./SpecSignoff.jsx";
 import { SpecDecisionCard } from "./SpecDecisionCard.jsx";
@@ -2220,6 +2223,60 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
       return reqs;
     }
   }
+  // ── SAP review of the generated solution ─────────────────────
+  // Read-only checks of the SOLUTION in the connected system (behaviour of the reused code, existence,
+  // test prerequisites, impact, Clean Core A/B/C/D per component). Findings feed "Fix gaps" and the sign-off.
+  const [solReview, setSolReviewState] = useState(null);  // notes.solutionReview
+  const solReviewRef = useRef(null);   // the latest one, for steps that run in the same sequence (customer export)
+  const setSolReview = r => { solReviewRef.current = r; setSolReviewState(r); };
+  const [solReviewRun, setSolReviewRun] = useState(null); // null | { step }
+  async function reviewSolutionInSap(key = gateSpecKey(), text) {
+    const md = text ?? specText(key);
+    if (!key || !md) return null;
+    const wantLive = (effectiveBaseCheck || caseLiveCheck === true) && caseLiveCheck !== false;
+    const done = async r => { setSolReview(r); setSolReviewRun(null); try { await saveAiNotesPatch({ solutionReview: r }); } catch (_) {} return r; };
+    const base = { at: new Date().toISOString(), key, specHash: textHash(md) };
+    if (!wantLive) return done({ ...base, skipped: L('the live SAP check is off for this case', 'la verificación SAP en vivo está desactivada para este caso') });
+    setSolReviewRun({ step: L('Connecting to SAP…', 'Conectando a SAP…') });
+    try {
+      let connOk = sapConnTest?.ok === true;
+      if (!connOk) {
+        if (!sapConnCfg) return done({ ...base, skipped: L('no SAP environment is set up for this case or project', 'no hay un ambiente SAP configurado para este caso o proyecto') });
+        const r = await testSapConnection();
+        connOk = r?.ok === true;
+        if (!connOk) return done({ ...base, skipped: L('the SAP connection failed: ', 'la conexión SAP falló: ') + (r?.message ?? '') });
+      }
+      const mcp = await buildMcpConfig(undefined, { connOk });
+      if (!mcp?.length) return done({ ...base, skipped: L("the environment's SAP access could not be prepared", 'no se pudo preparar el acceso SAP del ambiente') });
+      setSolReviewRun({ step: L('Classic API list…', 'Lista de APIs clásicas…') });
+      const classicMap = await loadClassicApis(pol.live_check.classic_api_url);
+      const classic = classicLookup(classicMap, sapObjectNames(md)).slice(0, 150);
+      const assumptions = questions.filter(q => q.status === 'acknowledged' && q.assumption).map(q => `- ${q.id}: ${String(q.assumption).slice(0, 300)}`);
+      const reqs = inScope(requirements ?? []).map(r => `- ${r.id}: ${String(r.text ?? '').slice(0, 200)}`);
+      const prompt = solutionReviewPrompt({ caseTitle: caseData.title, specKey: key, md: md.slice(0, Math.max(pol.review_spec_chars, 60000)),
+        rules: sapVerifyRulesText(pol, ssCtx.settings, caseData.project_id), classic, classicUsed: !!classicMap,
+        requirements: reqs, assumptions, lang: specLang() === 'es' ? 'es' : 'en' });
+      setSolReviewRun({ step: L('Reviewing in SAP…', 'Revisando en SAP…') });
+      const raw = await callClaude({ feature: 'spec_solution_sap', model: analysisModel,
+        system: 'You are a senior SAP technical architect with live, read-only access to the customer system. You validate a proposed solution against the real system before it is sent to the customer. Respond ONLY with a valid JSON object.',
+        messages: [{ role: 'user', content: sanitizeForJson(prompt) }], max_tokens: pol.max_tokens.solution_review, mcp_servers: mcp });
+      const parsed = parseSolutionReview(raw);
+      if (!parsed) throw new Error(L('The SAP review could not be read — run it again (or raise its token limit in Settings → Spec quality).', 'No se pudo leer la revisión en SAP — ejecútela de nuevo (o suba su límite de tokens en Configuración → Calidad de spec).'));
+      return done({ ...base, at: new Date().toISOString(), env: sapConnCfg?.name ?? null, classicList: !!classicMap, ...parsed });
+    } catch (e) {
+      return done({ ...base, error: e.message });
+    }
+  }
+  const solReviewCurrent = (key = solReview?.key) => !!solReview?.at && !solReview.error && !solReview.skipped && !!key && solReview.key === key && solReview.specHash === textHash(specText(key) ?? '');
+  async function dismissSolFinding(id) {
+    if (!solReview) return;
+    const next = { ...solReview, findings: (solReview.findings ?? []).map(f => (f.id === id ? { ...f, dismissed: { by: auth.user?.id ?? null, at: new Date().toISOString() } } : f)) };
+    setSolReview(next);
+    try { await saveAiNotesPatch({ solutionReview: next }); } catch (_) {}
+  }
+  // Customer copy of Specs C / D (lib/customerSpec.js): no generator notes, no Arena hours, no estimate while
+  // the Clean Core level needs a business approval (C / D).
+  const customerCopy = md => customerSafeSpec(md, { lang: specLang() || lang, cleanCoreLevel: (solReviewRef.current ?? solReview)?.clean_core?.level ?? null, policy: pol.customer_export });
   // Corrections from the SAP check still waiting for the consultant (shown like the answer proposals).
   const sapReqProposals = (requirements ?? [])
     .filter(r => !r.outOfScope && r.verified?.verdict === 'corrected' && r.verified.proposedText && !r.verified.decided)
@@ -2476,6 +2533,7 @@ COVERAGE of Spec ${key.toUpperCase()}: ${cv.checked ? `${cv.stats.pct}% (${cv.st
 ${cv.stats.assumed ? `LEFT OUT BY ACCEPTED ASSUMPTIONS (not gaps: they wait on the customer's answer — do not list them as gaps):\n${cv.stats.rows.filter(r => r.status === 'assumed').map(r => `- ${r.id} (${(r.via ?? []).join(', ')}): ${r.note ?? ''}`).join('\n')}\n` : ''}GAPS:
 ${gaps.map(r => `- ${r.id} (${r.status}): ${r.text}\n  NOTE: ${r.note ?? ''}${cv.stats.accepted?.[r.id] ? ' [gap accepted]' : ''}`).join('\n') || '- none'}
 ${cv.violations?.length ? `PROJECT RULES NOT MET:\n${cv.violations.map(v => `- ${v.text}: ${v.detail ?? ''}`).join('\n')}` : ''}
+${solReview?.key === key && !solReview.error && !solReview.skipped ? `${solutionReviewPromptBlock(solReview)}${solReview.specHash === textHash(md) ? '' : '\n(reviewed on an older version of the spec)'}\nList the critical findings of the SAP review under "Quality and consistency" and in the next steps.` : 'SAP REVIEW OF THE SOLUTION: not run on this spec — recommend running it before the sign-off.'}
 
 PENDING QUESTIONS (${pending.length} of ${live.length}):
 ${pending.map(q => `- ${q.id} [${q.area ?? ''}] ${q.text}${q.assumption ? ` — assumption used: ${q.assumption}` : ''}`).join('\n') || '- none'}
@@ -2669,7 +2727,7 @@ Respond with ONLY a JSON array, no markdown fences:
       const rules = stats.openRules.map(v => `- ${v.text} — ${v.detail}`);
       const docBlocks = await buildAllDocBlocks();
       const prompt = `Below is the current specification. A coverage review found these gaps. Return the COMPLETE corrected specification (same sections, same format, same language) that closes every gap: specify each missing or partial requirement from the attached customer documents, add the objects the project rules require (marked "(regla del proyecto)") to the technical objects table, and keep everything else that is correct. Keep the Complexity column and do not write hours. Update the "Trazabilidad de requerimientos" section. If a requirement truly cannot be resolved from the documents, list it under Assumptions / Next Steps as an open question with its id.
-${gaps.length ? `\nREQUIREMENT GAPS:\n${gaps.join('\n')}` : ''}${rules.length ? `\nPROJECT RULE VIOLATIONS:\n${rules.join('\n')}` : ''}${requirementsPromptBlock(requirements)}${questionsPromptBlock(questions)}${specDecision ? `\n${decisionContextBlock(specDecision)}\nA requirement or answer that contradicts the customer decision is not closed by going back to a rejected approach: keep the chosen alternative and list the conflict as an open point.` : ''}${rulesPromptBlock(activeRules(ssCtx.settings, caseData.project_id))}
+${gaps.length ? `\nREQUIREMENT GAPS:\n${gaps.join('\n')}` : ''}${rules.length ? `\nPROJECT RULE VIOLATIONS:\n${rules.join('\n')}` : ''}${solReview?.key === key ? solutionReviewPromptBlock(solReview) : ''}${requirementsPromptBlock(requirements)}${questionsPromptBlock(questions)}${specDecision ? `\n${decisionContextBlock(specDecision)}\nA requirement or answer that contradicts the customer decision is not closed by going back to a rejected approach: keep the chosen alternative and list the conflict as an open point.` : ''}${rulesPromptBlock(activeRules(ssCtx.settings, caseData.project_id))}
 
 CURRENT SPECIFICATION:
 ${md}`;
@@ -2725,6 +2783,16 @@ ${md}`;
       { key: 'answers_in_spec', ok: late.length === 0,
         label: L('The spec includes every answer received', 'La spec incluye todas las respuestas recibidas'),
         detail: late.length ? L(`Answers after the last generation: ${late.map(q => q.id).join(', ')} — regenerate`, `Respuestas posteriores a la última generación: ${late.map(q => q.id).join(', ')} — regenere`) : '' },
+      (() => {
+        const cur = solReviewCurrent(key);
+        const crit = cur ? (solReview.findings ?? []).filter(f => !f.dismissed && f.severity === 'critical') : [];
+        return { key: 'solution_review', ok: cur && crit.length === 0,
+          label: L('Solution reviewed in SAP on the current spec, no critical findings', 'Solución revisada en SAP sobre la spec actual, sin hallazgos críticos'),
+          detail: !solReview?.at ? L('Not reviewed', 'Sin revisar') : solReview.skipped || solReview.error ? (solReview.skipped || solReview.error)
+            : !cur ? L('Reviewed on an older version of the spec', 'Revisada sobre una versión anterior de la spec')
+            : crit.length ? L(`${crit.length} critical: ${crit.map(f => f.id).join(', ')}`, `${crit.length} críticos: ${crit.map(f => f.id).join(', ')}`)
+            : `Clean Core ${solReview.clean_core?.level ?? '?'}` };
+      })(),
     ].map(c => ({ ...c, mode: pol.signoff.conditions[c.key] ?? 'required' }));   // 'warn': shown, does not block
   }
   const signoffValid = () => !!signoff?.at && signoff.specHash === specsHash();
@@ -3643,8 +3711,9 @@ ${mdToHtml(markdownContent)}
 
   async function handleDownloadSpec() {
     if (!selectedSpec) return;
-    const content = selectedSpec === 'b' ? aiSpecB : selectedSpec === 'c' ? aiSpecC : selectedSpec === 'd' ? aiSpecD : aiSpecA;
-    if (!content) return;
+    const rawContent = selectedSpec === 'b' ? aiSpecB : selectedSpec === 'c' ? aiSpecC : selectedSpec === 'd' ? aiSpecD : aiSpecA;
+    if (!rawContent) return;
+    const content = selectedSpec === 'c' || selectedSpec === 'd' ? customerCopy(rawContent) : rawContent;
     setDownloadingPdf(true);
     try {
       const _dL2 = lang === 'es' ? 'es-MX' : lang === 'fr' ? 'fr-FR' : lang === 'pt' ? 'pt-BR' : lang === 'de' ? 'de-DE' : 'en-US';
@@ -3694,6 +3763,8 @@ ${mdToHtml(markdownContent)}
       const _dL4 = lang === 'es' ? 'es-MX' : lang === 'fr' ? 'fr-FR' : lang === 'pt' ? 'pt-BR' : lang === 'de' ? 'de-DE' : 'en-US';
       const dateLong = new Date().toLocaleDateString(_dL4, { year: 'numeric', month: 'long', day: 'numeric' });
       const valSection = buildValidationMarkdown(sap, proposal);
+      // The internal validation (score, risk, concerns) is for the team: not in the customer documents.
+      const custVal = pol.customer_export.strip_preamble ? '' : valSection;
       const baseMeta = [
         { label: t("spec.label_case_id"),  value: '#' + ((caseData.id ?? '').slice(0, 8) || '—') },
         { label: t("label.sap_area"),      value: caseData.area_sap ?? '—' },
@@ -3703,8 +3774,8 @@ ${mdToHtml(markdownContent)}
       const specs = [
         { key: 'a', content: valSection + specA, prefix: 'SpecA_CustomABAP',       note: 'ABAP (auto-generated)',                  title: 'ABAP' },
         { key: 'b', content: valSection + specB, prefix: 'SpecB_StandardSAP',      note: 'SAP (auto-generated)',                   title: 'SAP' },
-        { key: 'c', content: valSection + specC, prefix: 'SpecC_PropuestaCliente', note: 'Customer (auto-generated)',              title: 'Customer' },
-        ...(specD ? [{ key: 'd', content: valSection + specD, prefix: 'SpecD_EspecCliente', note: 'Client Spec (auto-generated)', title: 'Client Spec' }] : []),
+        { key: 'c', content: custVal + customerCopy(specC), prefix: 'SpecC_PropuestaCliente', note: 'Customer (auto-generated)',              title: 'Customer' },
+        ...(specD ? [{ key: 'd', content: custVal + customerCopy(specD), prefix: 'SpecD_EspecCliente', note: 'Client Spec (auto-generated)', title: 'Client Spec' }] : []),
       ];
       const newUrls = { a: null, b: null, c: null, d: null };
       for (const s of specs) {
@@ -3790,6 +3861,7 @@ ${mdToHtml(markdownContent)}
           setQuestions(Array.isArray(nd.questions) ? nd.questions : []);
           setGlobalReview(nd.globalReview?.md ? nd.globalReview : null);
           setGenReview(nd.generationReview?.md ? nd.generationReview : null);
+          setSolReview(nd.solutionReview?.at ? nd.solutionReview : null);
           setSignoff(nd.signoff ?? null);
           if (nd.docLang) docLangRef.current = nd.docLang;
           if (Array.isArray(nd.docOrder)) { docOrderRef.current = nd.docOrder; setDocOrderState(nd.docOrder); }
@@ -5329,6 +5401,7 @@ OUTPUT: Return ONLY the complete HTML document starting with <!DOCTYPE html>. No
         setGenLog(updatedLog);
         // In sequence: coverage of the new spec first, then the rest (prototype), then the review.
         if (pol.auto_steps.coverage_after_generation && (specC || specA) && inScope(requirements).length) { genCoverageP = handleCheckCoverage(specC ? 'c' : 'a', specC || specA); try { await genCoverageP; } catch (_) {} }
+        if (pol.auto_steps.solution_review_after_generation && (specC || specA)) { try { await reviewSolutionInSap(specC ? 'c' : 'a', specC || specA); } catch (_) {} }
         logEvent('spec.generated', { entityType: 'case', entityId: caseData.id, entityName: caseData.title, metadata: { model: genModel } });
       } catch (e) {
         // Never lose a generated spec silently — the text is still on screen, so say it wasn't stored.
@@ -5679,6 +5752,7 @@ OUTPUT: Return ONLY the complete HTML document starting with <!DOCTYPE html>. No
     const gk = newSpecs.c ? 'c' : (newSpecs.a && !aiSpecC) ? 'a' : null;
     if (gk && inScope(requirements).length) {
       if (pol.auto_steps.coverage_after_generation) { try { await handleCheckCoverage(gk, newSpecs[gk]); } catch (_) {} }
+      if (pol.auto_steps.solution_review_after_generation && (gk === 'a' || gk === 'c')) { try { await reviewSolutionInSap(gk, newSpecs[gk]); } catch (_) {} }
       if (pol.auto_steps.review_after_generation) await handleGenerationReview({ key: gk, text: newSpecs[gk] }).catch(() => {});
     }
     setGeneratingSpecs(false);
@@ -7609,6 +7683,7 @@ CLEAN CORE — release state. For every existing STANDARD object the solution wo
   SELECT OBJECT_TYPE, OBJECT_KEY, COMPATIBILITY_CONTRACT, RELEASE_STATE FROM ARS_W_API_STATE WHERE OBJECT_KEY = '<NAME>'
 (or tableContents on ARS_W_API_STATE). Contract C1 = use in ABAP Cloud / key-user extensibility, C0 = extend, C2 = remote API.
 FIRST make sure the source works: query it once for objects that are released in every S/4HANA system (e.g. OBJECT_KEY = 'CL_ABAP_CONTEXT_INFO' or 'XCO_CP' or 'I_PRODUCT', or SELECT a few rows with RELEASE_STATE = 'RELEASED'). Only if that control returns rows does "no row" for an object mean "Not released". If the control returns nothing, or the table cannot be read, the release state is "not verifiable" for every object — say so in one line under the table and never write "Not released" in that case. Never guess a release state.
+CLEAN CORE — level. Classify each component of the solution: A = only released APIs / extension points; B = also classic APIs (SAP Cloudification Repository classic list) and classic extension technologies (CMOD / SMOD exits, classic BAdIs, CI_ includes, appends); C = access to internal SAP objects that are neither released nor classic APIs (an internal function module or class called from an exit is C); D = modifications, implicit enhancements or writes to SAP tables. The solution's level is the most restrictive component; give the evidence of each and mark as preliminary what could not be verified. Release state alone does not decide the level.
 
 EXISTING EXTENSIONS — previous work. Look for extensions already made in this area (they may be the starting point of the requirement):
 - custom fields and extension objects: searchObject for YY1_* and ZZ1_* (data elements, append structures, CDS extensions) and keep only the ones related to the objects of this requirement;
@@ -8516,6 +8591,9 @@ ${sapObjResult}`;
                                 onCheck={() => handleCheckCoverage(k)} onFix={() => handleFixGaps(k)}
                                 onAccept={(gk, reason) => setGapAccepted(k, gk, reason)} onUnaccept={gk => setGapAccepted(k, gk, null)} />
                               {reqError && <p className="mb-3 text-xs text-red-500">{reqError}</p>}
+                              <SolutionReviewPanel review={solReview?.key === k ? solReview : null} running={solReviewRun} current={solReviewCurrent(k)}
+                                specLabel={`Spec ${k.toUpperCase()}`} canRun={canEditReqs()} L={L}
+                                onRun={() => reviewSolutionInSap(k)} onDismiss={canEditReqs() ? dismissSolFinding : null} />
                               {truncMsg('coverage') && <p className="mb-3 text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1">{truncMsg('coverage')}</p>}
                             </>
                           );
@@ -8548,7 +8626,12 @@ ${sapObjResult}`;
                               }
                               if (covChanged) setReqCoverage(covNext);
                               if (grNext) setGenReview(grNext);
-                              try { await saveAiNotesPatch({ specA: newT.a, specC: newT.c, specD: newT.d, hoursOverrides: next, ...(covChanged ? { reqCoverage: covNext } : {}), ...(grNext ? { generationReview: grNext } : {}) }); } catch (_) {}
+                              let srNext = null;
+                              if (solReview?.specHash && solReview.key && oldT[solReview.key] && solReview.specHash === textHash(oldT[solReview.key]) && newT[solReview.key] !== oldT[solReview.key]) {
+                                srNext = { ...solReview, specHash: textHash(newT[solReview.key]) };
+                                setSolReview(srNext);
+                              }
+                              try { await saveAiNotesPatch({ specA: newT.a, specC: newT.c, specD: newT.d, hoursOverrides: next, ...(covChanged ? { reqCoverage: covNext } : {}), ...(grNext ? { generationReview: grNext } : {}), ...(srNext ? { solutionReview: srNext } : {}) }); } catch (_) {}
                               // The documents attached to the case follow the recalculated specs.
                               await saveAllSpecsAsDocuments(newT.a, aiSpecB, newT.c, newT.d, sapCheck, proposalCheck, { keepPrototype: true }).catch(() => {});
                             }} />

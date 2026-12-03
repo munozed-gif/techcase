@@ -13,7 +13,21 @@ export const SIGNOFF_CONDITIONS = {
   questions:        ['Customer questions answered or acknowledged', 'Preguntas al cliente respondidas o aceptadas como supuesto'],
   analysis_in_spec: ['The spec was generated after the last analysis', 'La spec se generó después del último análisis'],
   answers_in_spec:  ['The spec includes every answer received', 'La spec incluye todas las respuestas recibidas'],
+  solution_review:  ['Solution reviewed in SAP on the current spec, no critical findings', 'Solución revisada en SAP sobre la spec actual, sin hallazgos críticos'],
 };
+// Conditions that only warn unless the configuration makes them required.
+const SIGNOFF_WARN_BY_DEFAULT = new Set(['solution_review']);
+
+// Clean Core levels of a solution (most restrictive component decides). Used in the analysis, the SAP review of the
+// solution and the customer export (estimate gated for C / D).
+export const CLEAN_CORE_LEVELS = {
+  A: ['Only released (public) APIs and extension points (C1 / released BAdIs, released CDS, RAP)', 'Solo APIs y puntos de extensión liberados (C1 / BAdIs liberados, CDS liberadas, RAP)'],
+  B: ['Also classic APIs and classic extension technologies (CMOD / SMOD exits, classic BAdIs, CI_ includes / appends, classic APIs of the Cloudification Repository)', 'También APIs clásicas y tecnologías de extensión clásicas (exits CMOD / SMOD, BAdIs clásicos, includes CI_ / appends, APIs clásicas del Cloudification Repository)'],
+  C: ['Access to internal SAP objects (not released, not classic APIs): internal function modules / classes / tables read or called directly', 'Acceso a objetos internos de SAP (ni liberados ni APIs clásicas): módulos de función, clases o tablas internas leídas o llamadas directamente'],
+  D: ['Modifications, implicit enhancements or writes to SAP tables', 'Modificaciones, ampliaciones implícitas o escrituras en tablas SAP'],
+};
+// Classic API list of SAP's Cloudification Repository (objects usable at level B).
+export const CLASSIC_API_URL = 'https://raw.githubusercontent.com/SAP/abap-atc-cr-cv-s4hc/main/src/objectClassifications_SAP.json';
 
 // Model of the project-document summaries when doc_summary.model is empty.
 export const DOC_SUMMARY_DEFAULT_MODEL = 'claude-haiku-5-5';
@@ -31,6 +45,11 @@ export const SAP_VERIFY_BASE_RULES = `ABAP facts to get right:
 - Do not confuse existing standard code with NEW logic the documents describe for the customer's own Z includes / classes. If the delivered code does something else (other status values, other messages), that is a point for the customer to decide, not a correction of the requirement: verdict "not_verifiable" (requirements) or "customer" (questions), with the finding in "answer".
 - The TOP include of a customer-exit function group (ZX<grp>TOP, included by LX<grp>TOP of function group X<grp>, e.g. ZXCATTOP of XCAT) is also imposed by SAP, like the ZX<grp>U<nn> includes of its function exits: read LX<grp>TOP to confirm, never treat its name as free.
 - Before saying a name (status, indicator, field) does not exist, search it as a FIELD of tables / structures (DD03L FIELDNAME) and as a class attribute, not only as a fixed value of a domain (DD07L).
+- Existence: an object exists only if TADIR (or DD02L for tables / structures, TFDIR for function modules, SEOCLASS for classes) returns it. Never infer that an include or structure exists (e.g. CI_CATSDB) from DD03L rows or from a .INCLUDE line: query TADIR / DD02L and say which. A customer include offered by an enhancement does not exist until it is created.
+- Behaviour of reused code: when the solution calls a standard or add-on method / function module (including the private methods it calls), read its source and state its entry conditions (what it checks first and returns on), the data it reads and writes, and every MESSAGE type E / A / X and RAISE it can reach. If it can stop the user (error message, exception) in a case the spec describes as "no error", say so.
+- Test feasibility: for each test scenario, check that the configuration and data it needs exist (customizing rows, order types, users, master data): count the rows with a read-only query and report the empty ones as a prerequisite.
+- Impact: for every include, structure, append or table the solution changes, find where it is used (DD03L PRECFIELD = the include for .INCLUDE lines, WBCROSSI / D010INC for programs, CROSS for function modules) and report the tables / programs affected.
+- Clean Core level per component: A = released APIs / extension points only (ARS_W_API_STATE or the object's release state C1); B = also classic APIs (SAP Cloudification Repository classic list) and classic extension technologies (CMOD / SMOD exits, classic BAdIs, CI_ includes, appends); C = access to internal SAP objects that are neither released nor classic APIs; D = modifications, implicit enhancements or writes to SAP tables. The solution's level is the most restrictive of its components; give the evidence of each.
 - Add-ons with their own namespace (/XXX/) keep their own customizing tables (order types, statuses, categories…). Before saying a value does not exist, search the add-on's tables (DD02L TABNAME LIKE '/XXX/C%' or the add-on's package), not only the SAP standard ones (e.g. T003O, TJ30).
 `;
 export const DEFAULT_SAP_VERIFY_RULES = SAP_VERIFY_BASE_RULES;   // previous name
@@ -39,12 +58,13 @@ export const SPEC_ANALYSIS_DEFAULTS = {
   signoff: {
     coverage_min_pct: 100,            // 100 = no open gaps
     partial_counts_as_gap: true,
-    conditions: Object.fromEntries(Object.keys(SIGNOFF_CONDITIONS).map(k => [k, 'required'])),   // 'required' | 'warn'
+    conditions: Object.fromEntries(Object.keys(SIGNOFF_CONDITIONS).map(k => [k, SIGNOFF_WARN_BY_DEFAULT.has(k) ? 'warn' : 'required'])),   // 'required' | 'warn'
   },
   auto_steps: {
     review_after_questions: true, verify_requirements_in_sap: true, verify_questions_in_sap: true, coverage_after_answers: true,
     coverage_after_fix_gaps: true, review_after_fix_gaps: true,
     coverage_after_generation: true, review_after_generation: true,
+    solution_review_after_generation: false,   // SAP review of the generated solution (behaviour, prerequisites, impact, Clean Core)
   },
   doc_limits: {
     per_file_chars: 120000,           // per customer document
@@ -60,7 +80,7 @@ export const SPEC_ANALYSIS_DEFAULTS = {
   },
   max_tokens: {
     summary: 3000, sap_coverage: 4000, validation: 4000, live_check_objects: 8000, live_check_data: 4000, live_check_existing: 6000,
-    requirements: 24000, questions: 8000, question_verify: 8000, requirement_verify: 12000, review: 8000, coverage: 8000, generation_review: 8000,
+    requirements: 24000, questions: 8000, question_verify: 8000, requirement_verify: 12000, review: 8000, coverage: 8000, generation_review: 8000, solution_review: 16000,
   },
   apply_answers: { batch_size: 15, max_tokens: 16000 },
   review_spec_chars: 30000,
@@ -75,7 +95,10 @@ export const SPEC_ANALYSIS_DEFAULTS = {
     verify_batch: 8,   // requirements per AI call in the SAP check of the checklist
     verify_base_rules: true,   // send SAP_VERIFY_BASE_RULES in the SAP checks of requirements / questions
     verify_rules: '',          // additional rules for every project (vertical / customer specific)
+    classic_api_url: CLASSIC_API_URL,   // classic API list (Cloudification Repository) for Clean Core level B; '' = not used
   },
+  // What the customer copy of Specs C / D leaves out (lib/customerSpec.js).
+  customer_export: { strip_preamble: true, hide_arena: true, gate_estimate_on_clean_core: true },
   doc_summary: { enabled: true, model: '', max_tokens: 200, input_chars: 3000 },   // model '' = DOC_SUMMARY_DEFAULT_MODEL; 'analysis' = analysis_model
   video: { ...VIDEO_DEFAULTS },   // max_frames 40, batch_frames 12, batch_mb 3, max_mb 200, max_tokens 4000, summary_max_tokens 1500
 };
@@ -101,7 +124,7 @@ export function specAnalysisPolicy(settings) {
     signoff: {
       coverage_min_pct: Math.min(100, num(s.signoff?.coverage_min_pct, D.signoff.coverage_min_pct, 0)),
       partial_counts_as_gap: bool(s.signoff?.partial_counts_as_gap, D.signoff.partial_counts_as_gap),
-      conditions: Object.fromEntries(Object.keys(SIGNOFF_CONDITIONS).map(k => [k, conds[k] === 'warn' ? 'warn' : 'required'])),
+      conditions: Object.fromEntries(Object.keys(SIGNOFF_CONDITIONS).map(k => [k, conds[k] === 'warn' || conds[k] === 'required' ? conds[k] : D.signoff.conditions[k]])),
     },
     auto_steps: bools(s.auto_steps, D.auto_steps),
     doc_limits: nums(s.doc_limits, D.doc_limits, 0),
@@ -120,7 +143,9 @@ export function specAnalysisPolicy(settings) {
       verify_base_rules: s.live_check?.verify_base_rules === false ? false : D.live_check.verify_base_rules,
       // An older version stored the base rules themselves here: those are now built in, keep only what was added.
       verify_rules: typeof s.live_check?.verify_rules === 'string' ? s.live_check.verify_rules.replace(SAP_VERIFY_BASE_RULES, '').trim() : D.live_check.verify_rules,
+      classic_api_url: typeof s.live_check?.classic_api_url === 'string' ? s.live_check.classic_api_url.trim() : D.live_check.classic_api_url,
     },
+    customer_export: bools(s.customer_export, D.customer_export),
     doc_summary: {
       enabled: bool(s.doc_summary?.enabled, D.doc_summary.enabled),
       model: typeof s.doc_summary?.model === 'string' ? s.doc_summary.model : D.doc_summary.model,
