@@ -88,18 +88,19 @@ export function RequirementsChecklist({ requirements, onChange, onExtract, loadi
         open={open} onToggle={() => setOpen(o => !o)}
         actions={[
           canEdit && list.length > 0 && answeredCount > 0 && onApplyAnswers && { Icon: MessageSquareReply, title: L(`Apply the ${answeredCount} customer answers to the checklist (proposes what is now out of scope or changed)`, `Aplicar las ${answeredCount} respuestas del cliente al checklist (propone qué queda fuera de alcance o cambia)`), onClick: onApplyAnswers, loading: applying },
-          canEdit && list.length > 0 && onVerifySap && { Icon: Database, title: L('Check the requirements in the connected SAP system (read only)', 'Verificar los requerimientos en el sistema SAP conectado (solo lectura)'), onClick: onVerifySap, loading: sapCheck === 'running' },
+          canEdit && list.length > 0 && onVerifySap && { Icon: Database, title: L('Check the requirements in the connected SAP system (read only)', 'Verificar los requerimientos en el sistema SAP conectado (solo lectura)'), onClick: onVerifySap, loading: sapCheck === 'running' || !!sapCheck?.running },
           canEdit && { Icon: RefreshCw, title: list.length ? L('Extract again', 'Extraer de nuevo') : L('Extract requirements', 'Extraer requerimientos'), onClick: onExtract, loading, primary: true },
         ]} />
       {error && <p className="text-xs text-red-500">{error}</p>}
       {warning && <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1">{warning}</p>}
-      {sapCheck === 'running' && <p className="text-xs text-violet-700 flex items-center gap-1.5"><Database size={12} className="animate-pulse" />{L('Checking the requirements in the SAP system…', 'Verificando los requerimientos en el sistema SAP…')}</p>}
-      {sapCheck && sapCheck !== 'running' && (
+      {(sapCheck === 'running' || sapCheck?.running) && <p className="text-xs text-violet-700 flex items-center gap-1.5"><Database size={12} className="animate-pulse" />{L('Checking the requirements in the SAP system…', 'Verificando los requerimientos en el sistema SAP…')}{sapCheck?.total ? ` (${sapCheck.done}/${sapCheck.total})` : ''}</p>}
+      {sapCheck && sapCheck !== 'running' && !sapCheck.running && (
         <p className={`text-[11px] flex items-center gap-1.5 ${sapCheck.error ? 'text-red-500' : sapCheck.skipped ? 'text-amber-700' : 'text-gray-600'}`}><Database size={11} />
           {sapCheck.error ? L(`SAP check failed: ${sapCheck.error}`, `La verificación SAP falló: ${sapCheck.error}`)
             : sapCheck.skipped ? L(`SAP check skipped: ${sapCheck.skipped}`, `Verificación SAP omitida: ${sapCheck.skipped}`)
             : L(`Checked in SAP${sapCheck.env ? ` (${sapCheck.env})` : ''}: ${sapCheck.confirmed ?? 0} confirmed, ${sapCheck.corrected ?? 0} with corrections, ${sapCheck.not_verifiable ?? 0} not verifiable in the system`,
-                `Verificado en SAP${sapCheck.env ? ` (${sapCheck.env})` : ''}: ${sapCheck.confirmed ?? 0} confirmados, ${sapCheck.corrected ?? 0} con correcciones, ${sapCheck.not_verifiable ?? 0} no verificables en el sistema`)}</p>
+                `Verificado en SAP${sapCheck.env ? ` (${sapCheck.env})` : ''}: ${sapCheck.confirmed ?? 0} confirmados, ${sapCheck.corrected ?? 0} con correcciones, ${sapCheck.not_verifiable ?? 0} no verificables en el sistema`)}
+          {sapCheck.unchecked > 0 && <span className="text-amber-700">{L(` — ${sapCheck.unchecked} not checked (part of the answer was lost): run it again`, ` — ${sapCheck.unchecked} sin verificar (se perdió parte de la respuesta): ejecútela de nuevo`)}</span>}</p>
       )}
       {canEdit && sapProposals?.length > 0 && <AnswersProposals key={'sap:' + sapProposals.map(p => p.id).join()} proposals={sapProposals} requirements={list}
         onConfirm={onConfirmSapProposals} onDiscard={onDiscardSapProposals} L={L} discardLabel={L('Keep the current texts', 'Mantener los textos actuales')}

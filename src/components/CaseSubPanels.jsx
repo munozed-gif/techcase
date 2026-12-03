@@ -2132,7 +2132,7 @@ Respond with ONLY a JSON array, no markdown fences:
       const mcp = await buildMcpConfig(undefined, { connOk });
       if (!mcp?.length) return skip(L("the environment's SAP access could not be prepared", 'no se pudo preparar el acceso SAP del ambiente'));
       const env = sapConnCfg?.name ?? null;
-      const prompt = `You have READ-ONLY access to the customer's SAP system through the SAP tools. Below is the requirements checklist of this case, extracted from the customer documents. Before questions are prepared for the customer and before the specification is written, check in the system every TECHNICAL FACT the requirements state, so the checklist matches the real system.
+      const promptFor = (part, known) => `You have READ-ONLY access to the customer's SAP system through the SAP tools. Below is the requirements checklist of this case, extracted from the customer documents. Before questions are prepared for the customer and before the specification is written, check in the system every TECHNICAL FACT the requirements state, so the checklist matches the real system.
 
 Technical facts to check: objects that must exist or not (classes, methods, function modules, enhancements, BAdIs, tables, structures, fields, includes, programs, transactions, screens), method / parameter / field names and types, which include or function module an exit uses (e.g. EXIT_SAPLCATS_006 → its INCLUDE ZXCAT..), components of an SMOD enhancement (MODSAP) and the CMOD projects using them (MODACT / MODATTR), domain values and their meaning (DD07L / DD07T), what existing code does with them (e.g. which status value a method treats as approved, who calls it), existing indexes of a table and whether an index name is free (DD12L), release / version (CVERS).
 
@@ -2145,23 +2145,34 @@ ${sapVerifyRules(pol)}Verify, never guess: use the tools (searchObject, objectSt
 
 CASE: ${caseData.title}
 ${caseData.description ? `Description: ${String(caseData.description).slice(0, 1500)}\n` : ''}${requestSummary ? `Request summary (from the documents; names the objects of the guide):\n${String(requestSummary).slice(0, 6000)}\n` : ''}
-REQUIREMENTS:
-${list.map(r => `- ${r.id} [${r.kind ?? ''}] ${r.text}`).join('\n')}
+${list.length > part.length ? `OTHER REQUIREMENTS of the checklist (context only — e.g. an enhancement they use that a CMOD project must assign; do not return verdicts for them):\n${list.filter(r => !part.includes(r)).map(r => `- ${r.id}: ${String(r.text).slice(0, 220)}`).join('\n')}\n\n` : ''}${known.length ? `ALREADY VERIFIED in this check (earlier parts — reuse these facts, do not query them again):\n${known.join('\n')}\n\n` : ''}REQUIREMENTS TO CHECK NOW (${part.length} of ${list.length}):
+${part.map(r => `- ${r.id} [${r.kind ?? ''}] ${r.text}`).join('\n')}
 
 Respond with ONLY a JSON array, one item per requirement, no markdown fences:
 [{ "id": "REQ-01", "verdict": "confirmed" | "corrected" | "not_verifiable", "answer": "what was confirmed / the difference found (empty for not_verifiable)", "evidence": "tool + object or query → result", "text": "the corrected requirement (only for corrected)" }]${jsonLangNote(specLang())}`;
-      const raw = await callClaude({ feature: 'spec_requirements_sap', model: analysisModel,
-        system: 'You are an SAP technical consultant with live, read-only access to the customer system. You check the requirements checklist of a case against the system. Respond ONLY with a valid JSON array.',
-        messages: [{ role: 'user', content: prompt }], max_tokens: pol.max_tokens.requirement_verify, mcp_servers: mcp });
-      const parsed = parseJsonArray(raw, 'requirements');
-      if (!parsed) throw new Error(L('The SAP check of the requirements could not be read — run it again.', 'No se pudo leer la verificación SAP de los requerimientos — ejecútela de nuevo.'));
+      // In parts: one answer for a long checklist is cut off by the output limit (only the first part got verified).
+      const bs = Math.max(1, pol.live_check.verify_batch || 8);
+      const parsed = [];
+      const known = [];
+      for (let i = 0; i < list.length; i += bs) {
+        const part = list.slice(i, i + bs);
+        setRVerify({ running: true, done: i, total: list.length });
+        const raw = await callClaude({ feature: 'spec_requirements_sap', model: analysisModel,
+          system: 'You are an SAP technical consultant with live, read-only access to the customer system. You check the requirements checklist of a case against the system. Respond ONLY with a valid JSON array.',
+          messages: [{ role: 'user', content: promptFor(part, known) }], max_tokens: pol.max_tokens.requirement_verify, mcp_servers: mcp }).catch(() => null);
+        const got = raw == null ? null : parseJsonArray(raw, 'requirements');
+        if (!got) continue;
+        parsed.push(...got);
+        for (const v of got) if (v?.id && (v.verdict === 'confirmed' || v.verdict === 'corrected') && String(v.answer ?? '').trim()) known.push(`- ${v.id}: ${String(v.answer).trim().slice(0, 400)}`);
+      }
+      if (!parsed.length) throw new Error(L('The SAP check of the requirements could not be read — run it again.', 'No se pudo leer la verificación SAP de los requerimientos — ejecútela de nuevo.'));
       const at = new Date().toISOString();
       const byId = new Map(parsed.filter(x => x?.id).map(x => [String(x.id), x]));
       const ids = new Set(list.map(r => r.id));
-      const count = { confirmed: 0, corrected: 0, not_verifiable: 0 };
+      const count = { confirmed: 0, corrected: 0, not_verifiable: 0, unchecked: 0 };
       const next = (reqs ?? []).map(r => {
         const v = ids.has(r.id) ? byId.get(r.id) : null;
-        if (!v) return r;
+        if (!v) { if (ids.has(r.id)) count.unchecked++; return r; }
         const answer = String(v.answer ?? '').trim(), evidence = String(v.evidence ?? '').trim(), text = String(v.text ?? '').trim();
         if (v.verdict === 'confirmed' && evidence) { count.confirmed++; return { ...r, verified: { at, env, verdict: 'confirmed', answer, evidence } }; }
         if (v.verdict === 'corrected' && evidence && text && text !== r.text.trim()) {

@@ -65,6 +65,7 @@ export const SPEC_ANALYSIS_DEFAULTS = {
     source_chars: 3000,
     badi_search: true,   // search the released BAdIs / enhancement spots of the requirement's area
     existing_dev: true,  // find the case's existing development (case transports, package, texts) to reuse or modify
+    verify_batch: 8,   // requirements per AI call in the SAP check of the checklist
     verify_rules: DEFAULT_SAP_VERIFY_RULES,   // rules of the SAP checks of requirements / questions
   },
   doc_summary: { enabled: true, model: '', max_tokens: 200, input_chars: 3000 },   // model '' = DOC_SUMMARY_DEFAULT_MODEL; 'analysis' = analysis_model
@@ -107,6 +108,7 @@ export function specAnalysisPolicy(settings) {
       source_chars: num(s.live_check?.source_chars, D.live_check.source_chars, 0),
       badi_search: s.live_check?.badi_search === false ? false : D.live_check.badi_search,
       existing_dev: s.live_check?.existing_dev === false ? false : D.live_check.existing_dev,
+      verify_batch: num(s.live_check?.verify_batch, D.live_check.verify_batch, 1),
       verify_rules: typeof s.live_check?.verify_rules === 'string' ? s.live_check.verify_rules : D.live_check.verify_rules,
     },
     doc_summary: {
