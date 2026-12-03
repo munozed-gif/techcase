@@ -256,6 +256,9 @@ const SAP_IMPL_POLICY_DEFAULTS = {
   ui_layer_rule:              '',         // '' = the platform default (moduleHints.js UI_LAYER_RULE): rule added to every SAP investigation
   locked_object_transport:    'use',      // 'use' | 'stop' — object already locked in another transport request: write it there (warning) or stop
   coverage_accept:            'all',      // 'all' | 'leads' | 'off' — who may accept the gaps of a coverage check with a reason
+  test_plan_max_scenarios:    60,         // Activities → test plan by scenarios (src/lib/functionalTestPlan.js)
+  test_plan_max_tokens:       24000,
+  test_plan_spec_chars:       30000,
   tech_report_checklist_min:  3,          // points of the functional tests checklist the AI proposes
   tech_report_checklist_max:  12,
   tech_report_files_max:      10,         // attachments per functional test result
@@ -12696,6 +12699,9 @@ function SapMcpPolicyPanel({ auth }) {
       { key: 'ui_layer_rule', kind: 'textarea', label: 'UI layer and Clean Core rule', desc: 'Added to every investigation in SAP (alternatives, chosen alternative, technical tests report): where to look when the requirement only shows data on a screen, verify how the standard creates a class before proposing a subclass, released CDS views even inside a Clean Core exception. Empty = the platform default.' },
       { key: 'tech_report_to_functional', kind: 'select', label: 'Report without decisions', desc: 'Sending a technical tests report with no alternatives and verdict ready (or ready with warnings) moves the case to Functional Test (when its lifecycle has that stage). The customer then records the results of the functional tests on the report page: the checklist, incidents, comments and attachments.',
         opts: [['on', 'Move the case to Functional Test'], ['off', 'Do not change the case status']] },
+      { key: 'test_plan_max_scenarios', kind: 'number', min: 1, label: 'Test plan by scenarios: maximum scenarios', desc: 'Activities → Generate test plan (functional / UAT): the AI designs as many scenarios as the scope needs (main flow, variants, validations, negative, boundary, regression), up to this number. Sources: approved spec and its requirements, technical tests report (checklist and customer results), last technical test run, runtime confirmations.' },
+      { key: 'test_plan_max_tokens', kind: 'number', min: 4000, label: 'Test plan by scenarios: tokens', desc: 'Maximum output of the plan; a cut answer is asked again once with twice this (at most 64000).' },
+      { key: 'test_plan_spec_chars', kind: 'number', min: 2000, label: 'Test plan by scenarios: characters of the spec', desc: 'Characters of the approved specification sent to the plan.' },
       { key: 'tech_report_checklist_min', kind: 'number', min: 1, label: 'Functional tests checklist: minimum points', desc: 'Points the AI proposes for the customer to test (the consultant can edit them in the draft).' },
       { key: 'tech_report_checklist_max', kind: 'number', min: 1, label: 'Functional tests checklist: maximum points', desc: 'Upper limit of those points.' },
       { key: 'tech_report_files_max', kind: 'number', min: 0, label: 'Attachments of the test results', desc: 'Files (notes of the tests, screenshots) the person who tested can attach on the report page. 0 = no attachments.' },
