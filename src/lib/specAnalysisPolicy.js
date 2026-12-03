@@ -18,6 +18,16 @@ export const SIGNOFF_CONDITIONS = {
 // Model of the project-document summaries when doc_summary.model is empty.
 export const DOC_SUMMARY_DEFAULT_MODEL = 'claude-haiku-5-5';
 
+// Rules given to the AI in the read-only SAP checks of the requirements and the questions
+// (mistakes seen in real runs). Editable in Settings → Spec quality; empty = no extra rules.
+export const DEFAULT_SAP_VERIFY_RULES = `ABAP facts to get right:
+- A method missing from SEOCOMPO of a class is NOT proof that the class lacks it: SEOCOMPO lists only the class's own components. Before saying a method does not exist, check the superclasses (SEOMETAREL RELTYPE 2, follow the chain), the interfaces it implements (SEOMETAREL RELTYPE 1 → SEOCOMPO of each interface, called as intf~method) and its aliases (SEOALIASES). Search by CMPNAME across ALL classes AND interfaces (no name filter such as /XXX/CL_*). If it is still not found, say exactly where you looked.
+- Classic exception numbers (sy-subrc) are assigned by the CALLER in its EXCEPTIONS clause (e.g. order_not_relevant = 3), not by the declaration order of the method or function module. Never "correct" a sy-subrc value from SEOSUBCODF / FUPARAREF order; only check that the exception exists.
+- Function exits: the include of EXIT_<PROG>_<NNN> is NOT derived from <NNN>. TFDIR gives the include number of the function module (LX<GRP>U<nn>); read the function module source (getObjectSource) to see the INCLUDE Z… it really calls. Report the real include and flag any requirement that names another.
+- Check EVERY SMOD enhancement, function exit, class and method named in the requirements, one by one (e.g. if CATS0002, CATS0005 and CATS0006 are named, all three: MODSAP components, the include of each function exit, and whether a CMOD project uses it in MODACT). When a requirement creates a CMOD project, check that it assigns every enhancement the other requirements use and say which are missing.
+- When a method of a delivered class already implements a rule the requirements describe (e.g. an approval status check), read its source and report which values / logic it uses, so the requirement can rely on it.
+`;
+
 export const SPEC_ANALYSIS_DEFAULTS = {
   signoff: {
     coverage_min_pct: 100,            // 100 = no open gaps
@@ -55,6 +65,7 @@ export const SPEC_ANALYSIS_DEFAULTS = {
     source_chars: 3000,
     badi_search: true,   // search the released BAdIs / enhancement spots of the requirement's area
     existing_dev: true,  // find the case's existing development (case transports, package, texts) to reuse or modify
+    verify_rules: DEFAULT_SAP_VERIFY_RULES,   // rules of the SAP checks of requirements / questions
   },
   doc_summary: { enabled: true, model: '', max_tokens: 200, input_chars: 3000 },   // model '' = DOC_SUMMARY_DEFAULT_MODEL; 'analysis' = analysis_model
   video: { ...VIDEO_DEFAULTS },   // max_frames 40, batch_frames 12, batch_mb 3, max_mb 200, max_tokens 4000, summary_max_tokens 1500
@@ -96,6 +107,7 @@ export function specAnalysisPolicy(settings) {
       source_chars: num(s.live_check?.source_chars, D.live_check.source_chars, 0),
       badi_search: s.live_check?.badi_search === false ? false : D.live_check.badi_search,
       existing_dev: s.live_check?.existing_dev === false ? false : D.live_check.existing_dev,
+      verify_rules: typeof s.live_check?.verify_rules === 'string' ? s.live_check.verify_rules : D.live_check.verify_rules,
     },
     doc_summary: {
       enabled: bool(s.doc_summary?.enabled, D.doc_summary.enabled),
