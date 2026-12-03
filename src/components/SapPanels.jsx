@@ -9735,10 +9735,10 @@ function TechTestsPanel({ caseData, auth, environments, enrichEnv, defaultEnvId,
   }
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
-  const [open, setOpen] = useState(() => new Set(stored.runs?.[0]?.id ? [stored.runs[0].id] : []));
+  const [open, setOpen] = useState(() => new Set());   // runs folded when the step opens (a new run opens itself)
   const [openStep, setOpenStep] = useState(() => new Set());
   const [histOpen, setHistOpen] = useState(false);   // run history folded by default
-  const [ttOpen, setTtOpen] = useState(true);       // card 'Technical tests'
+  const [ttOpen, setTtOpen] = useState(false);      // card 'Technical tests' — every card starts folded (status line only)
   useEffect(() => { setRuns(settings[TECH_TEST_KEY]?.[caseId]?.runs ?? []); }, [settings[TECH_TEST_KEY]?.[caseId]?.runs?.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const env = environments.find(e => e.id === envId) ?? null;
   const objects = (settings.sap_blueprint?.[caseId]?.objects ?? []).filter(o => o.status !== 'skipped' && !o.mergedInto);
@@ -10171,7 +10171,7 @@ Answer ONLY with JSON (texts in Spanish):
   // Functional test plan by scenarios (src/lib/functionalTestPlan.js): generated first, its scenarios are the report's checklist.
   const testPlan = storedTestPlan(settings, caseId);
   const [planNote, setPlanNote] = useState(null);
-  const [openSecs, setOpenSecs] = useState(() => new Set(['plan', 'rep']));   // foldable parts of the report section   // { text, error? } — result of the last plan generation, shown in its block
+  const [openSecs, setOpenSecs] = useState(() => new Set());   // foldable parts of the report section   // { text, error? } — result of the last plan generation, shown in its block
   const planRef = p => p ? { title: p.title, url: p.doc?.url ?? null, count: (p.plan?.scenarios ?? []).length, at: p.at } : null;
   async function genTestPlan() {
     setBusy('plan'); setErr(null); setMsg(null); setPlanNote(null);
