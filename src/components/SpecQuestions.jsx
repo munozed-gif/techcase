@@ -61,8 +61,15 @@ const STATUS_CLS = {
   acknowledged: 'bg-blue-50 text-blue-700 border-blue-200', discarded: 'bg-gray-50 text-gray-500 border-gray-200',
 };
 
-export function QuestionsPanel({ questions, onChange, onExtract, loading, error, warning, areas, canEdit, state, L, lang, who, links, onSendLink, onCopyLink, onRevokeLink, copiedId, onVerifySap, sapCheck }) {
+export function QuestionsPanel({ questions, onChange, onExtract, loading, error, warning, areas, canEdit, state, L, lang, who, links, onSendLink, onCopyLink, onRevokeLink, copiedId, onVerifySap, sapCheck, sendCard }) {
   const [open, setOpen] = usePersistedOpen('genctx2_questions_open', false);
+  // The send card opens inside this panel: expand it and bring the card into view.
+  const sendRef = useRef(null);
+  useEffect(() => {
+    if (!sendCard) return;
+    setOpen(true);
+    setTimeout(() => sendRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 80);
+  }, [sendCard?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   // Areas from Settings → Spec quality (spec_analysis_policy.question_areas); defaults when not given.
   const qAreaName = (a, lg) => qAreaNameBase(a, lg, areas);
   const areaOf = q => areaOfBase(q, areas);
@@ -110,6 +117,7 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
           canEdit && askable.length > 0 && { Icon: Send, title: L('Send all the unanswered questions (recipients, copy link, e-mail)', 'Enviar todas las preguntas sin responder (destinatarios, copiar enlace, correo)'), onClick: () => onSendLink(null) },
           canEdit && { Icon: RefreshCw, title: list.length ? L('Look for questions again', 'Buscar preguntas de nuevo') : L('Find questions', 'Buscar preguntas'), onClick: onExtract, loading, primary: true },
         ]} />
+      {open && sendCard && <div ref={sendRef} className="scroll-mt-4">{sendCard}</div>}
       {error && <p className="text-xs text-red-500">{error}</p>}
       {sapCheck === 'running' && <p className="text-xs text-blue-700 dark:text-blue-300">{L('Checking the open questions in SAP…', 'Verificando las preguntas abiertas en SAP…')}</p>}
       {sapCheck && sapCheck !== 'running' && (

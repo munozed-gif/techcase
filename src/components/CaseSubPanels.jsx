@@ -7867,6 +7867,8 @@ ${sapObjResult}`;
                       loading={qLoading} error={qError} warning={truncMsg('questions')} areas={pol.question_areas} canEdit={canEditReqs()} state={analysisState('questions')} L={L} lang={lang}
                       who={{ id: auth.user?.id ?? null, name: auth.profile?.full_name ?? null }} links={qLinks}
                       onSendLink={sendQuestionsLink} onCopyLink={copyQuestionsLink} onRevokeLink={revokeQuestionsLink} copiedId={qCopied}
+                    sendCard={qSend && <QuestionsSendCard key={`${qSend.area ?? 'all'}:${qSend.link?.id ?? 'new'}`} target={qSend} caseData={caseData} L={L} lang={lang} areas={pol.question_areas} settings={ssCtx.settings}
+                      senderName={auth.profile?.full_name ?? ''} ensureLink={createQuestionsLink} onClose={() => setQSend(null)} onDone={() => loadQuestionLinks()} />}
                       onVerifySap={() => verifyQuestionsInSap()} sapCheck={qVerify ?? notesRef.current?.questionsSapCheck ?? null} />
                   {/* Global review and next steps (runs after the questions) */}
                   <div id="global-review" className="bg-white border border-gray-200 rounded-xl p-4 space-y-3 scroll-mt-4">
@@ -8036,6 +8038,8 @@ ${sapObjResult}`;
                     loading={qLoading} error={qError} warning={truncMsg('questions')} areas={pol.question_areas} canEdit={canEditReqs()} state={analysisState('questions')} L={L} lang={lang}
                     who={{ id: auth.user?.id ?? null, name: auth.profile?.full_name ?? null }} links={qLinks}
                     onSendLink={sendQuestionsLink} onCopyLink={copyQuestionsLink} onRevokeLink={revokeQuestionsLink} copiedId={qCopied}
+                    sendCard={qSend && <QuestionsSendCard key={`${qSend.area ?? 'all'}:${qSend.link?.id ?? 'new'}`} target={qSend} caseData={caseData} L={L} lang={lang} areas={pol.question_areas} settings={ssCtx.settings}
+                      senderName={auth.profile?.full_name ?? ''} ensureLink={createQuestionsLink} onClose={() => setQSend(null)} onDone={() => loadQuestionLinks()} />}
                       onVerifySap={() => verifyQuestionsInSap()} sapCheck={qVerify ?? notesRef.current?.questionsSapCheck ?? null} />
               </div>
             )}
@@ -8711,10 +8715,6 @@ ${sapObjResult}`;
             onConfirm={(profileKey, resolvedProfile) => { setShowGenModal(false); handleGenerateSpecs({ ...(pendingGenOpts ?? {}), genProfile: resolvedProfile }); }}
             onClose={() => setShowGenModal(false)}
           />
-        )}
-        {qSend && (
-          <QuestionsSendCard target={qSend} caseData={caseData} L={L} lang={lang} areas={pol.question_areas} settings={ssCtx.settings}
-            senderName={auth.profile?.full_name ?? ''} ensureLink={createQuestionsLink} onClose={() => setQSend(null)} onDone={() => loadQuestionLinks()} />
         )}
       </div>
     );

@@ -1,4 +1,4 @@
-// Card to send the questions for the customer (like the technical tests report): who receives them (the
+// Card (inside the Questions for the customer panel) to send the questions for the customer (like the technical tests report): who receives them (the
 // customer-side people of the case, checked by default, plus names / e-mails typed by hand), copy the link
 // and send it by e-mail. The link is created on the first copy / send; the page opens in the language of the
 // user who copies or sends it.
@@ -119,8 +119,7 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
 
   const inp = "min-w-0 rounded-lg border border-gray-200 dark:border-white/15 bg-white dark:bg-gray-900 px-2 py-1.5 text-xs";
   return (
-    <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4" onClick={onClose}>
-      <div onClick={e => e.stopPropagation()} className="w-full sm:max-w-lg max-h-[92dvh] overflow-y-auto bg-white dark:bg-gray-900 border border-gray-200 dark:border-white/10 rounded-t-2xl sm:rounded-2xl shadow-xl p-4 space-y-3">
+    <div className="rounded-xl border border-blue-200 dark:border-blue-500/30 bg-blue-50/40 dark:bg-blue-500/[0.06] p-3 space-y-3">
         <div className="flex items-start gap-2">
           <span className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-300 flex items-center justify-center flex-shrink-0"><HelpCircle size={16} /></span>
           <div className="flex-1 min-w-0">
@@ -177,7 +176,6 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
             {busy === 'send' ? <Loader2 size={13} className="animate-spin" /> : <Mail size={13} />}{L(`Send by e-mail${recipients.length ? ` (${recipients.length})` : ''}`, `Enviar por correo${recipients.length ? ` (${recipients.length})` : ''}`)}
           </button>
         </div>
-      </div>
     </div>
   );
 }
