@@ -2096,12 +2096,107 @@ Respond with ONLY a JSON array, no markdown fences:
       result = next;
     } catch (e) { setReqError(e.message); }
     setReqLoading(null);
+    // The technical facts of the checklist are checked in the connected SAP system before the questions.
+    if (result && pol.auto_steps.verify_requirements_in_sap) result = (await verifyRequirementsInSap(result)) ?? result;
     return result;
   }
   // ── Questions for the customer (src/lib/questions.js) ───────
   async function saveQuestions(next) {
     setQuestions(next);
     try { await saveAiNotesPatch({ questions: next }); } catch (_) {}
+  }
+  // ── Requirements checked in the connected SAP system ───────
+  // The requirements are extracted from the documents only; this step gives the in-scope checklist
+  // to the AI with the case's live SAP tools (read only). A requirement the system confirms is marked
+  // with the evidence; one the system contradicts (another include, signature, value, name…) gets a
+  // proposed corrected text the consultant applies or keeps; the rest stays as it is (for the
+  // questions step). Same live check settings as the questions check.
+  const [rVerify, setRVerify] = useState(null);   // null | 'running' | { at, confirmed, corrected, skipped?, error? }
+  async function verifyRequirementsInSap(reqs = requirements) {
+    const list = inScope(reqs ?? []).filter(r => r.text?.trim());
+    if (!list.length) return reqs;
+    const wantLive = (effectiveBaseCheck || caseLiveCheck === true) && caseLiveCheck !== false;
+    const skip = reason => { setRVerify({ at: new Date().toISOString(), skipped: reason }); return reqs; };
+    if (!wantLive) return skip(L('the live SAP check is off for this case', 'la verificación SAP en vivo está desactivada para este caso'));
+    setRVerify('running');
+    try {
+      let connOk = sapConnTest?.ok === true;
+      if (!connOk) {
+        if (!sapConnCfg) return skip(L('no SAP environment is set up for this case or project', 'no hay un ambiente SAP configurado para este caso o proyecto'));
+        const r = await testSapConnection();
+        connOk = r?.ok === true;
+        if (!connOk) return skip(L('the SAP connection failed: ', 'la conexión SAP falló: ') + (r?.message ?? ''));
+      }
+      const mcp = await buildMcpConfig(undefined, { connOk });
+      if (!mcp?.length) return skip(L("the environment's SAP access could not be prepared", 'no se pudo preparar el acceso SAP del ambiente'));
+      const env = sapConnCfg?.name ?? null;
+      const prompt = `You have READ-ONLY access to the customer's SAP system through the SAP tools. Below is the requirements checklist of this case, extracted from the customer documents. Before questions are prepared for the customer and before the specification is written, check in the system every TECHNICAL FACT the requirements state, so the checklist matches the real system.
+
+Technical facts to check: objects that must exist or not (classes, methods, function modules, enhancements, BAdIs, tables, structures, fields, includes, programs, transactions, screens), method / parameter / field names and types, which include or function module an exit uses (e.g. EXIT_SAPLCATS_006 → its INCLUDE ZXCAT..), components of an SMOD enhancement (MODSAP) and the CMOD projects using them (MODACT / MODATTR), domain values and their meaning (DD07L / DD07T), what existing code does with them (e.g. which status value a method treats as approved, who calls it), existing indexes of a table and whether an index name is free (DD12L), release / version (CVERS).
+
+For EACH requirement decide one verdict:
+- "confirmed": every technical fact it states matches the system. Say what was confirmed.
+- "corrected": the system contradicts something it states (another include, signature, value, name, an object that does not exist / already exists…). Explain the difference and give the requirement rewritten so it matches the system, same subject and intent, one or two sentences. Do not correct business rules or decisions of the customer — only system facts.
+- "not_verifiable": it states no system fact, or the facts cannot be checked (business rules, scope, volumes, roles, naming codes of their project, objects still to be created). Leave it.
+Know SAP customer exits (SMOD / CMOD): MODSAP lists the components an enhancement OFFERS (function exits E, screen exits S, menu exits C, customer includes T such as CI_*). Customer includes and the subscreens of screen exits (function group SAPLX*) do not exist until the customer creates them from CMOD — their absence is expected and creating them is not a modification. A Z object the case will create does not exist yet: that is not a contradiction.
+Verify, never guess: use the tools (searchObject, objectStructure, ddicElement, getObjectSource, runQuery / tableContents with SELECT on DD02L, DD03L, DD07L, DD12L, MODSAP, MODACT, TFDIR, CVERS, SEOCOMPO, SEOSUBCODF, …). Base "confirmed" and "corrected" only on what a tool returned and quote it in "evidence" (tool, object or query, and the result). If a check fails, use "not_verifiable". Never create, change, activate, lock or release anything.
+
+CASE: ${caseData.title}
+${caseData.description ? `Description: ${String(caseData.description).slice(0, 1500)}\n` : ''}
+REQUIREMENTS:
+${list.map(r => `- ${r.id} [${r.kind ?? ''}] ${r.text}`).join('\n')}
+
+Respond with ONLY a JSON array, one item per requirement, no markdown fences:
+[{ "id": "REQ-01", "verdict": "confirmed" | "corrected" | "not_verifiable", "answer": "what was confirmed / the difference found (empty for not_verifiable)", "evidence": "tool + object or query → result", "text": "the corrected requirement (only for corrected)" }]${jsonLangNote(specLang())}`;
+      const raw = await callClaude({ feature: 'spec_requirements_sap', model: analysisModel,
+        system: 'You are an SAP technical consultant with live, read-only access to the customer system. You check the requirements checklist of a case against the system. Respond ONLY with a valid JSON array.',
+        messages: [{ role: 'user', content: prompt }], max_tokens: pol.max_tokens.requirement_verify, mcp_servers: mcp });
+      const parsed = parseJsonArray(raw, 'requirements');
+      if (!parsed) throw new Error(L('The SAP check of the requirements could not be read — run it again.', 'No se pudo leer la verificación SAP de los requerimientos — ejecútela de nuevo.'));
+      const at = new Date().toISOString();
+      const byId = new Map(parsed.filter(x => x?.id).map(x => [String(x.id), x]));
+      const ids = new Set(list.map(r => r.id));
+      const count = { confirmed: 0, corrected: 0, not_verifiable: 0 };
+      const next = (reqs ?? []).map(r => {
+        const v = ids.has(r.id) ? byId.get(r.id) : null;
+        if (!v) return r;
+        const answer = String(v.answer ?? '').trim(), evidence = String(v.evidence ?? '').trim(), text = String(v.text ?? '').trim();
+        if (v.verdict === 'confirmed' && evidence) { count.confirmed++; return { ...r, verified: { at, env, verdict: 'confirmed', answer, evidence } }; }
+        if (v.verdict === 'corrected' && evidence && text && text !== r.text.trim()) {
+          count.corrected++;
+          return { ...r, verified: { at, env, verdict: 'corrected', answer, evidence, proposedText: text } };
+        }
+        count.not_verifiable++;
+        const { verified: _old, ...rest } = r;
+        return { ...rest, verified: { at, env, verdict: 'not_verifiable', answer, evidence } };
+      });
+      setRequirements(next);
+      await saveAiNotesPatch({ requirements: next, requirementsSapCheck: { at, env, ...count } });
+      setRVerify({ at, env, ...count });
+      return next;
+    } catch (e) {
+      setRVerify({ at: new Date().toISOString(), error: e.message });
+      return reqs;
+    }
+  }
+  // Corrections from the SAP check still waiting for the consultant (shown like the answer proposals).
+  const sapReqProposals = (requirements ?? [])
+    .filter(r => !r.outOfScope && r.verified?.verdict === 'corrected' && r.verified.proposedText && !r.verified.decided)
+    .map(r => ({ id: r.id, action: 'update', text: r.verified.proposedText, reason: r.verified.answer, evidence: r.verified.evidence, questions: [] }));
+  async function decideSapProposals(selected) {
+    const at = new Date().toISOString();
+    const by = auth.user?.id ?? null;
+    const pending = new Set(sapReqProposals.map(p => p.id));
+    const apply = new Set((selected ?? []).map(p => p.id));
+    const next = requirements.map(r => {
+      if (!pending.has(r.id)) return r;
+      if (!apply.has(r.id)) return { ...r, verified: { ...r.verified, decided: 'kept', by, decidedAt: at } };
+      return { ...r, text: r.verified.proposedText, originalText: r.originalText ?? r.text, viaSap: true,
+        reason: r.verified.answer, by, at, verified: { ...r.verified, decided: 'applied', by, decidedAt: at } };
+    });
+    await saveRequirements(next);
+    const key = gateSpecKey();
+    if (apply.size && pol.auto_steps.coverage_after_answers && key && specText(key)) await handleCheckCoverage(key, undefined, next);
   }
   // ── Questions checked in the connected SAP system ──────────
   // The questions step has no system access; this step gives the open questions to the AI with the
@@ -2193,7 +2288,7 @@ SAP customer exits (SMOD / CMOD): the components an enhancement lists (MODSAP: f
 The documents have a READING ORDER (see the note above them): a difference that a later document resolves is an update, not a contradiction — never turn it into a question.` : ''}
 
 Case: ${caseData.title}
-Description: ${caseData.description ?? ''}${analysisCustomerContent ? `\nCustomer Proposal / Notes:\n${analysisCustomerContent}` : ''}${summaryIn ? `\nRequest Summary (pre-analysis):\n${summaryIn}` : ''}${(reqs ?? []).length ? `\nRequirements checklist:\n${reqs.filter(r => !r.outOfScope).map(r => `- ${r.id}: ${r.text}`).join('\n')}` : ''}${answeredBlock()}
+Description: ${caseData.description ?? ''}${analysisCustomerContent ? `\nCustomer Proposal / Notes:\n${analysisCustomerContent}` : ''}${summaryIn ? `\nRequest Summary (pre-analysis):\n${summaryIn}` : ''}${(reqs ?? []).length ? `\nRequirements checklist${reqs.some(r => r.verified) ? ' (with what was already checked in the connected SAP system — do not ask the customer about a fact the system confirmed; a system correction still pending is a fact of the system, not a question)' : ''}:\n${reqs.filter(r => !r.outOfScope).map(r => `- ${r.id}: ${r.text}${r.verified?.verdict === 'confirmed' ? `\n  [SAP confirmed: ${r.verified.answer}]` : r.verified?.verdict === 'corrected' && !r.verified.decided ? `\n  [SAP contradicts: ${r.verified.answer} → system-correct text: ${r.verified.proposedText}]` : ''}`).join('\n')}` : ''}${answeredBlock()}
 
 Respond with ONLY a JSON array (empty if there is nothing to ask), no markdown fences:
 [{ "kind": "contradiction" | "ambiguity" | "missing", "area": ${pol.question_areas.map(a => `"${a.key}"`).join(' | ')}, "text": "the question for the customer, clear and self-contained", "sources": "document / section of each side", "affects": ["REQ-03"], "assumption": "what the spec assumes if not answered" }]
@@ -7711,7 +7806,9 @@ ${sapObjResult}`;
                     warning={truncMsg('requirements', 'apply_answers')} kinds={pol.requirement_kinds}
                     canEdit={canEditReqs()} state={analysisState('requirements')} L={L} lang={lang} who={auth.user?.id ?? null}
                     answeredCount={pendingAnswerCount} answersAppliedAt={answersAppliedAt} onApplyAnswers={handleApplyAnswers} applying={applyingAnswers}
-                    proposals={answerProposals} onConfirmProposals={confirmAnswerProposals} onDiscardProposals={() => setAnswerProposals(null)} />
+                    proposals={answerProposals} onConfirmProposals={confirmAnswerProposals} onDiscardProposals={() => setAnswerProposals(null)}
+                    onVerifySap={() => verifyRequirementsInSap()} sapCheck={rVerify ?? notesRef.current?.requirementsSapCheck ?? null}
+                    sapProposals={sapReqProposals} onConfirmSapProposals={decideSapProposals} onDiscardSapProposals={() => decideSapProposals([])} />
                   {/* Questions for the customer (also its own node) */}
                   <QuestionsPanel questions={questions} onChange={saveQuestions} onExtract={() => handleExtractQuestions()}
                       loading={qLoading} error={qError} warning={truncMsg('questions')} areas={pol.question_areas} canEdit={canEditReqs()} state={analysisState('questions')} L={L} lang={lang}

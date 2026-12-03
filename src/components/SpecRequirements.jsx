@@ -1,7 +1,7 @@
 // Requirement traceability UI: the editable requirements checklist (summary node) and the
 // coverage panel of a generated spec (spec node). Logic lives in src/lib/requirements.js.
 import { useState, useEffect } from "react";
-import { Plus, Trash2, RefreshCw, CheckCircle2, AlertTriangle, ListChecks, Wrench, Undo2, ChevronDown, MessageCircleQuestion, ArrowRightLeft, Info, MessageSquareReply } from "lucide-react";
+import { Plus, Trash2, RefreshCw, CheckCircle2, AlertTriangle, ListChecks, Wrench, Undo2, ChevronDown, MessageCircleQuestion, ArrowRightLeft, Info, MessageSquareReply, Database } from "lucide-react";
 import { reqKindKeys, reqKindName, inScope } from "../lib/requirements.js";
 import { QRefText, openQuestion } from "./SpecQuestions.jsx";
 
@@ -14,14 +14,14 @@ export function usePersistedOpen(key, def = true) {
 }
 
 // Review of the changes the customer's answers make to the checklist (out of scope / updated text).
-function AnswersProposals({ proposals, requirements, onConfirm, onDiscard, L }) {
+function AnswersProposals({ proposals, requirements, onConfirm, onDiscard, L, title = null, discardLabel = null }) {
   const [sel, setSel] = useState(() => Object.fromEntries(proposals.map(p => [p.id, true])));
   const byId = Object.fromEntries((requirements ?? []).map(r => [r.id, r]));
   const n = proposals.filter(p => sel[p.id]).length;
   return (
     <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-3 space-y-2">
-      <p className="text-xs font-semibold text-violet-800 flex items-center gap-1.5"><MessageSquareReply size={13} />
-        {L(`The customer's answers change ${proposals.length} requirements — review and apply`, `Las respuestas del cliente cambian ${proposals.length} requerimientos — revise y aplique`)}</p>
+      <p className="text-xs font-semibold text-violet-800 flex items-center gap-1.5">{title ? <Database size={13} /> : <MessageSquareReply size={13} />}
+        {title ?? L(`The customer's answers change ${proposals.length} requirements — review and apply`, `Las respuestas del cliente cambian ${proposals.length} requerimientos — revise y aplique`)}</p>
       <div className="space-y-1.5 max-h-[420px] overflow-y-auto">
         {proposals.map(p => {
           const r = byId[p.id];
@@ -39,6 +39,7 @@ function AnswersProposals({ proposals, requirements, onConfirm, onDiscard, L }) 
                 <div className={out ? 'line-through text-gray-500' : 'text-gray-500'}>{r?.text}</div>
                 {!out && p.text && <div className="text-gray-800"><span className="font-semibold">{L('New', 'Nuevo')}:</span> {p.text}</div>}
                 <div className="text-[11px] text-gray-600">{L('Why', 'Por qué')}: <QRefText text={p.reason} /></div>
+                {p.evidence && <div className="text-[11px] text-gray-500 font-mono whitespace-pre-wrap break-words">{L('Evidence', 'Evidencia')}: {p.evidence}</div>}
               </div>
             </label>
           );
@@ -47,14 +48,15 @@ function AnswersProposals({ proposals, requirements, onConfirm, onDiscard, L }) 
       <div className="flex flex-wrap gap-2">
         <button disabled={!n} onClick={() => onConfirm(proposals.filter(p => sel[p.id]))}
           className="px-3 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-semibold disabled:opacity-40">{L(`Apply ${n} selected`, `Aplicar ${n} seleccionados`)}</button>
-        <button onClick={onDiscard} className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-xs">{L('Discard', 'Descartar')}</button>
+        <button onClick={onDiscard} className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-xs">{discardLabel ?? L('Discard', 'Descartar')}</button>
       </div>
     </div>
   );
 }
 
 export function RequirementsChecklist({ requirements, onChange, onExtract, loading, error, warning, kinds, canEdit, state, L, lang, who,
-  answeredCount = 0, answersAppliedAt = null, onApplyAnswers, applying = false, proposals = null, onConfirmProposals, onDiscardProposals }) {
+  answeredCount = 0, answersAppliedAt = null, onApplyAnswers, applying = false, proposals = null, onConfirmProposals, onDiscardProposals,
+  onVerifySap = null, sapCheck = null, sapProposals = [], onConfirmSapProposals, onDiscardSapProposals }) {
   const [open, setOpen] = usePersistedOpen('genctx2_reqs_open', false);
   // Kinds from Settings → Spec quality (spec_analysis_policy.requirement_kinds); defaults when not given.
   const kindName = (k, lg) => reqKindName(k, lg, kinds);
@@ -86,10 +88,22 @@ export function RequirementsChecklist({ requirements, onChange, onExtract, loadi
         open={open} onToggle={() => setOpen(o => !o)}
         actions={[
           canEdit && list.length > 0 && answeredCount > 0 && onApplyAnswers && { Icon: MessageSquareReply, title: L(`Apply the ${answeredCount} customer answers to the checklist (proposes what is now out of scope or changed)`, `Aplicar las ${answeredCount} respuestas del cliente al checklist (propone qué queda fuera de alcance o cambia)`), onClick: onApplyAnswers, loading: applying },
+          canEdit && list.length > 0 && onVerifySap && { Icon: Database, title: L('Check the requirements in the connected SAP system (read only)', 'Verificar los requerimientos en el sistema SAP conectado (solo lectura)'), onClick: onVerifySap, loading: sapCheck === 'running' },
           canEdit && { Icon: RefreshCw, title: list.length ? L('Extract again', 'Extraer de nuevo') : L('Extract requirements', 'Extraer requerimientos'), onClick: onExtract, loading, primary: true },
         ]} />
       {error && <p className="text-xs text-red-500">{error}</p>}
       {warning && <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1">{warning}</p>}
+      {sapCheck === 'running' && <p className="text-xs text-violet-700 flex items-center gap-1.5"><Database size={12} className="animate-pulse" />{L('Checking the requirements in the SAP system…', 'Verificando los requerimientos en el sistema SAP…')}</p>}
+      {sapCheck && sapCheck !== 'running' && (
+        <p className={`text-[11px] flex items-center gap-1.5 ${sapCheck.error ? 'text-red-500' : sapCheck.skipped ? 'text-amber-700' : 'text-gray-600'}`}><Database size={11} />
+          {sapCheck.error ? L(`SAP check failed: ${sapCheck.error}`, `La verificación SAP falló: ${sapCheck.error}`)
+            : sapCheck.skipped ? L(`SAP check skipped: ${sapCheck.skipped}`, `Verificación SAP omitida: ${sapCheck.skipped}`)
+            : L(`Checked in SAP${sapCheck.env ? ` (${sapCheck.env})` : ''}: ${sapCheck.confirmed ?? 0} confirmed, ${sapCheck.corrected ?? 0} with corrections, ${sapCheck.not_verifiable ?? 0} not verifiable in the system`,
+                `Verificado en SAP${sapCheck.env ? ` (${sapCheck.env})` : ''}: ${sapCheck.confirmed ?? 0} confirmados, ${sapCheck.corrected ?? 0} con correcciones, ${sapCheck.not_verifiable ?? 0} no verificables en el sistema`)}</p>
+      )}
+      {canEdit && sapProposals?.length > 0 && <AnswersProposals key={'sap:' + sapProposals.map(p => p.id).join()} proposals={sapProposals} requirements={list}
+        onConfirm={onConfirmSapProposals} onDiscard={onDiscardSapProposals} L={L} discardLabel={L('Keep the current texts', 'Mantener los textos actuales')}
+        title={L(`The SAP system contradicts ${sapProposals.length} requirements — review and apply the corrections`, `El sistema SAP contradice ${sapProposals.length} requerimientos — revise y aplique las correcciones`)} />}
       {canEdit && list.length > 0 && onApplyAnswers && !proposals && (answeredCount > 0 || answersAppliedAt) && (
         <button onClick={onApplyAnswers} disabled={applying || answeredCount === 0}
           title={answeredCount === 0 ? L('No new or changed answers since they were last applied', 'No hay respuestas nuevas o cambiadas desde la última aplicación') : undefined}
@@ -129,7 +143,10 @@ export function RequirementsChecklist({ requirements, onChange, onExtract, loadi
                       {r.source && <span title={r.source} className="max-w-md">{L('Source', 'Fuente')}: <QRefText text={r.source} /></span>}
                       {r.manual && <span className="text-blue-600">{L('added by a consultant', 'agregado por un consultor')}</span>}
                       {r.outOfScope && <span className="text-gray-600">{L('Out of scope', 'Fuera de alcance')}: <QRefText text={r.reason} /></span>}
-                      {!r.outOfScope && r.originalText && <span className="text-blue-700" title={`${L('Original', 'Original')}: ${r.originalText}`}>{L('Updated by customer answer', 'Actualizado por respuesta del cliente')}{r.reason ? <>: <QRefText text={r.reason} /></> : null}</span>}
+                      {!r.outOfScope && r.originalText && !r.viaSap && <span className="text-blue-700" title={`${L('Original', 'Original')}: ${r.originalText}`}>{L('Updated by customer answer', 'Actualizado por respuesta del cliente')}{r.reason ? <>: <QRefText text={r.reason} /></> : null}</span>}
+                      {!r.outOfScope && r.viaSap && <span className="text-violet-700" title={`${L('Original', 'Original')}: ${r.originalText}\n${L('Evidence', 'Evidencia')}: ${r.verified?.evidence ?? ''}`}>{L('Corrected per the SAP system', 'Corregido según el sistema SAP')}{r.verified?.env ? ` (${r.verified.env})` : ''}</span>}
+                      {!r.outOfScope && r.verified?.verdict === 'confirmed' && <span className="text-emerald-700 inline-flex items-center gap-1" title={`${r.verified.answer}\n${L('Evidence', 'Evidencia')}: ${r.verified.evidence}`}><CheckCircle2 size={11} />{L('Confirmed in SAP', 'Confirmado en SAP')}{r.verified.env ? ` (${r.verified.env})` : ''}</span>}
+                      {!r.outOfScope && r.verified?.verdict === 'corrected' && r.verified.decided === 'kept' && <span className="text-amber-700 inline-flex items-center gap-1" title={`${r.verified.answer}\n${L('Evidence', 'Evidencia')}: ${r.verified.evidence}`}><AlertTriangle size={11} />{L('SAP shows a difference (text kept)', 'SAP muestra una diferencia (texto mantenido)')}</span>}
                     </div>
                     {reasonFor === r.id && (
                       <div className="flex gap-1.5">
