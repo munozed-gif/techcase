@@ -1,7 +1,7 @@
 // Questions for the customer (src/lib/questions.js): the list the analysis finds, edited by the
 // consultants, answered by the customer on /questions/:token or recorded by hand.
 import { useState, useEffect, useRef, useLayoutEffect } from "react";
-import { HelpCircle, RefreshCw, Plus, Send, Copy, Check, Ban, Undo2, ChevronDown } from "lucide-react";
+import { HelpCircle, RefreshCw, Plus, Send, Copy, Check, Ban, Undo2, ChevronDown, Database } from "lucide-react";
 import { usePersistedOpen, SectionHeader } from "./SpecRequirements.jsx";
 import { Q_KINDS, Q_KIND_LABEL, qAreaKeys, qAreaName as qAreaNameBase, areaOf as areaOfBase, askableQuestions, liveQuestions, openQuestions } from "../lib/questions.js";
 
@@ -61,7 +61,7 @@ const STATUS_CLS = {
   acknowledged: 'bg-blue-50 text-blue-700 border-blue-200', discarded: 'bg-gray-50 text-gray-500 border-gray-200',
 };
 
-export function QuestionsPanel({ questions, onChange, onExtract, loading, error, warning, areas, canEdit, state, L, lang, who, links, onSendLink, onCopyLink, onRevokeLink, copiedId }) {
+export function QuestionsPanel({ questions, onChange, onExtract, loading, error, warning, areas, canEdit, state, L, lang, who, links, onSendLink, onCopyLink, onRevokeLink, copiedId, onVerifySap, sapCheck }) {
   const [open, setOpen] = usePersistedOpen('genctx2_questions_open', false);
   // Areas from Settings → Spec quality (spec_analysis_policy.question_areas); defaults when not given.
   const qAreaName = (a, lg) => qAreaNameBase(a, lg, areas);
@@ -106,10 +106,21 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
         pill={loading ? L('Looking…', 'Buscando…') : state === 'fresh' ? L('Current', 'Al día') : state === 'outdated' ? L('Outdated', 'Desactualizado') : L('Not run', 'Sin ejecutar')} pillTone={loading ? 'running' : state === 'fresh' ? 'ok' : state === 'outdated' ? 'warn' : 'muted'}
         open={open} onToggle={() => setOpen(o => !o)}
         actions={[
+          canEdit && onVerifySap && openQuestions(list).length > 0 && { Icon: Database, title: L('Check the open questions in the connected SAP system (what the system answers is not sent to the customer)', 'Verificar las preguntas abiertas en el sistema SAP conectado (lo que responde el sistema no se envía al cliente)'), onClick: onVerifySap, loading: sapCheck === 'running' },
           canEdit && askable.length > 0 && { Icon: Send, title: L('One link with all the unanswered questions (copies the link)', 'Un enlace con todas las preguntas sin responder (copia el enlace)'), onClick: () => onSendLink(null) },
           canEdit && { Icon: RefreshCw, title: list.length ? L('Look for questions again', 'Buscar preguntas de nuevo') : L('Find questions', 'Buscar preguntas'), onClick: onExtract, loading, primary: true },
         ]} />
       {error && <p className="text-xs text-red-500">{error}</p>}
+      {sapCheck === 'running' && <p className="text-xs text-blue-700 dark:text-blue-300">{L('Checking the open questions in SAP…', 'Verificando las preguntas abiertas en SAP…')}</p>}
+      {sapCheck && sapCheck !== 'running' && (
+        <p className={`text-[11px] rounded-lg px-2 py-1 border ${sapCheck.error || sapCheck.skipped ? 'text-amber-700 bg-amber-50 border-amber-200 dark:text-amber-300 dark:bg-amber-900/20 dark:border-amber-800' : 'text-emerald-800 bg-emerald-50 border-emerald-200 dark:text-emerald-300 dark:bg-emerald-900/20 dark:border-emerald-800'}`}>
+          <Database size={11} className="inline mr-1 -mt-0.5" />
+          {sapCheck.error ? `${L('SAP check of the questions failed', 'La verificación SAP de las preguntas falló')}: ${sapCheck.error}`
+            : sapCheck.skipped ? `${L('Questions not checked in SAP', 'Preguntas no verificadas en SAP')}: ${sapCheck.skipped}`
+            : L(`Checked in SAP${sapCheck.env ? ` (${sapCheck.env})` : ''}: ${sapCheck.resolved} answered by the system, ${sapCheck.refuted} discarded (wrong premise), ${sapCheck.partial} reduced to what the customer must say.`,
+                `Verificadas en SAP${sapCheck.env ? ` (${sapCheck.env})` : ''}: ${sapCheck.resolved} respondidas por el sistema, ${sapCheck.refuted} descartadas (premisa errónea), ${sapCheck.partial} reducidas a lo que debe decir el cliente.`)}
+        </p>
+      )}
       {warning && <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1">{warning}</p>}
       {open && byArea.length > 0 && (
         <div className="space-y-1">
@@ -223,12 +234,21 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
                     {q.status === 'answered' && (
                       <div className="text-[11px] text-emerald-800 bg-emerald-50 rounded px-2 py-1">
                         <span className="font-semibold">{L('Answer', 'Respuesta')}:</span> <QRefText text={q.answer} />
-                        <span className="text-emerald-600"> — {q.via === 'customer' ? L('customer', 'cliente')
+                        <span className="text-emerald-600"> — {q.via === 'sap' ? L('checked in the SAP system', 'verificada en el sistema SAP')
+                          : q.via === 'customer' ? L('customer', 'cliente')
                           : q.via === 'assumption' ? `${L('assumption confirmed', 'supuesto confirmado')}${q.confirmedBy ? ` ${L('by', 'por')} ${q.confirmedBy}` : ''} · ${L('recorded by', 'registrado por')}`
                           : L('recorded by', 'registrada por')} {q.name ?? ''}{q.at ? `, ${new Date(q.at).toLocaleDateString()}` : ''}</span>
                       </div>
                     )}
                     {q.status === 'discarded' && q.reason && <div className="text-[11px] text-gray-500">{L('Discarded', 'Descartada')}: <QRefText text={q.reason} /></div>}
+                    {q.verified?.evidence && (
+                      <div className="text-[11px] text-slate-600 dark:text-white/60 bg-slate-50 dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 rounded px-2 py-1">
+                        <Database size={11} className="inline mr-1 -mt-0.5" />
+                        {q.verified.verdict === 'partial' ? <>{L('Answered by SAP', 'Respondido por SAP')}: <QRefText text={q.verified.answer} /> · </> : null}
+                        {L('Evidence', 'Evidencia')}{q.verified.env ? ` (${q.verified.env})` : ''}: <QRefText text={q.verified.evidence} />
+                        {q.originalText && <span className="block text-gray-400 mt-0.5">{L('Original question', 'Pregunta original')}: {q.originalText}</span>}
+                      </div>
+                    )}
                     {answerFor === q.id && (
                       <div className="space-y-1">
                         {confirmMode && <p className="text-[11px] text-violet-700">{L('The assumption becomes the answer: edit it if needed (e.g. the final technical name) and say who confirmed it.', 'El supuesto pasa a ser la respuesta: edítelo si hace falta (p. ej. el nombre técnico definitivo) e indique quién lo confirmó.')}</p>}

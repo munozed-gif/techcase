@@ -246,6 +246,7 @@ function AnalysisPolicySettings({ ssCtx }) {
       <div className={box}>
         {head('Pasos automáticos', 'Pasos que se ejecutan solos al terminar otro. Desactivados, se ejecutan a mano con su botón.')}
         <div className="grid sm:grid-cols-2 gap-2">
+          {Check({ sec: 'auto_steps', k: 'verify_questions_in_sap', label: 'Verificar las preguntas en SAP', hint: 'Al terminar de buscar preguntas, las abiertas se revisan en el sistema SAP conectado (solo lectura): lo que responde el sistema queda como respuesta con su evidencia, lo que refuta se descarta y no se envía al cliente.' })}
           {Check({ sec: 'auto_steps', k: 'review_after_questions', label: 'Revisión del compilado después de las preguntas', hint: 'Revisión y próximos pasos al terminar de buscar preguntas para el cliente.' })}
           {Check({ sec: 'auto_steps', k: 'coverage_after_answers', label: 'Cobertura después de aplicar respuestas', hint: 'Verifica de nuevo la cobertura al confirmar los cambios del checklist.' })}
           {Check({ sec: 'auto_steps', k: 'coverage_after_fix_gaps', label: 'Cobertura después de Corregir brechas', hint: 'Verifica la spec corregida.' })}
@@ -282,6 +283,7 @@ function AnalysisPolicySettings({ ssCtx }) {
           {Num({ sec: 'max_tokens', k: 'live_check_existing', label: 'Verificación en vivo: desarrollo existente', hint: 'Búsqueda de lo ya construido para el caso (órdenes, paquete, objetos).', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'requirements', label: 'Checklist de requerimientos', hint: 'Extracción de requerimientos (lista JSON).', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'questions', label: 'Preguntas para el cliente', hint: 'Contradicciones, ambigüedades y faltantes (lista JSON).', unit: 'tokens', step: 500 })}
+          {Num({ sec: 'max_tokens', k: 'question_verify', label: 'Verificación de preguntas en SAP', hint: 'Respuesta de la IA al revisar las preguntas abiertas en el sistema SAP (lista JSON).', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'review', label: 'Revisión del compilado', hint: 'Estado, preguntas pendientes y próximos pasos.', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'coverage', label: 'Cobertura de requerimientos', hint: 'Verificación de la spec contra el checklist (lista JSON).', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'generation_review', label: 'Revisión de la generación', hint: 'Revisión de las specs generadas.', unit: 'tokens', step: 500 })}
