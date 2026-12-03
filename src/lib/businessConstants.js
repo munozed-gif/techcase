@@ -244,7 +244,7 @@ const DEFAULT_GATE_TABS = {
   sla_set: 'detail', project_linked: 'detail', budget_defined: 'detail', client_rating: 'detail', proposal_approved: 'detail',
   milestones_defined: 'milestones', milestones_complete: 'milestones', time_logged: 'time', documents_attached: 'documents',
   invoice_sent: 'costs', activities_created: 'activities', activities_complete: 'activities',
-  tech_test_activity_exists: 'activities', func_test_activity_exists: 'activities', user_test_activity_exists: 'activities',
+  tech_test_activity_exists: 'activities', func_test_activity_exists: 'activities', user_test_activity_exists: 'activities', func_test_plan_generated: 'implementation',
   tech_test_phase_complete: 'activities', func_test_phase_complete: 'activities', user_test_phase_complete: 'activities',
   hh_assigned: 'hh_proposals', sap_objects_complete: 'implementation', qa_transport_completed: 'transport',
 };
@@ -254,6 +254,13 @@ const CASE_TAB_OPTIONS = [
   ['spec', 'Especificación'], ['implementation', 'Implementación SAP'], ['transport', 'Transportes'], ['costs', 'Costos'], ['audit_log', 'Auditoría'],
 ];
 const gateTabs = settings => ({ ...DEFAULT_GATE_TABS, ...(settings?.gate_condition_tabs ?? {}) });
+
+// Test stages in order: activities of the stage being entered and of the later ones are not "pending" for its gate.
+const TEST_PHASE_ORDER = ["technical_test", "technical_adjustment", "functional_test", "functional_adjustment", "user_test", "user_adjustment"];
+function laterTestPhase(phase, toStatus) {
+  const t = TEST_PHASE_ORDER.indexOf(toStatus), p = TEST_PHASE_ORDER.indexOf(phase);
+  return t >= 0 && p >= t;
+}
 
 const GATE_CONDITIONS = [
   {
@@ -337,7 +344,9 @@ const GATE_CONDITIONS = [
     key: "activities_complete",
     label: "All activities complete",
     description: "No activities are left in a pending or in-progress state",
-    check: (c, d) => (d.activities?.filter(a => !["completed", "cancelled"].includes(a.status)).length ?? 0) === 0,
+    // Activities of the stage being entered and of the later test stages are not counted (e.g. the functional test
+    // activities created from the test plan are still pending when the case enters Functional Test).
+    check: (c, d) => (d.activities?.filter(a => !["completed", "cancelled"].includes(a.status) && !laterTestPhase(a.phase, d.toStatus)).length ?? 0) === 0,
     fixHint: "Complete all pending activities in the Activity tab",
   },
   {
@@ -420,6 +429,13 @@ const GATE_CONDITIONS = [
     description: "At least one activity has been created in the User Test phase",
     check: (c, d) => (d.activities ?? []).some(a => a.phase === "user_test"),
     fixHint: "Add at least one activity in the User Test phase before entering user testing",
+  },
+  {
+    key: "func_test_plan_generated",
+    label: "Functional test plan by scenarios generated",
+    description: "The functional test plan by scenarios exists (SAP implementation → technical tests report, or Activities): its scenarios are the checklist the functional consultant answers in the report",
+    check: (c, d) => (d.testPlan?.plan?.scenarios ?? []).length > 0,
+    fixHint: "SAP implementation → Technical tests → report: 'Generate test plan by scenarios' (or Activities → Generate test plan)",
   },
   {
     key: "tech_test_phase_complete",

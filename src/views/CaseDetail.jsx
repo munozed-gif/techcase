@@ -528,7 +528,7 @@ function CaseDetail({ caseData: caseDataProp, auth, onStatusChange, onDelete, on
   // Gate runtime data bundle (same shape as GATE_CONDITIONS checks)
   // SAP objects of the case blueprint (what the SAP implementation actually builds).
   const sapBlueprintObjects = ((cdSettings['sap_blueprint'] ?? {})[caseData.id]?.objects) ?? [];
-  const gateData = { milestones, timeEntries, documents, invoices, activities, applications, spec: caseSpec, hhProposals, transportRequests: caseTransportReqs, sapObjects: sapBlueprintObjects };
+  const gateData = { milestones, timeEntries, documents, invoices, activities, applications, spec: caseSpec, hhProposals, transportRequests: caseTransportReqs, sapObjects: sapBlueprintObjects, testPlan: storedTestPlan(cdSettings, caseData.id) };
 
   // Returns { blockers: [...], warnings: [...] } for a given target status
   // Gates: global (Settings → Workflow) with customer and project overrides applied.
@@ -554,7 +554,7 @@ function CaseDetail({ caseData: caseDataProp, auth, onStatusChange, onDelete, on
     for (const cond of activeConditions) {
       const def = GATE_CONDITIONS.find(d => d.key === cond.key);
       if (!def) continue;
-      const passed = def.check(caseData, gateData);
+      const passed = def.check(caseData, { ...gateData, toStatus });
       if (!passed) {
         const item = { key: cond.key, label: def.label, fixHint: def.fixHint };
         if (cond.mode === "block") blockers.push(item);
@@ -2955,7 +2955,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
           if (!gate?.enabled) return [];
           return (gate.conditions ?? []).filter(c => c.enabled).map(c => {
             const def = GATE_CONDITIONS.find(d => d.key === c.key);
-            return { key: c.key, label: def?.label ?? c.key, mode: c.mode, passed: def ? def.check(caseData, gateData) : false };
+            return { key: c.key, label: def?.label ?? c.key, mode: c.mode, passed: def ? def.check(caseData, { ...gateData, toStatus: stageKey }) : false };
           });
         }
 

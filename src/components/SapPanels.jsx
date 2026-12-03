@@ -21,7 +21,7 @@ import { useT } from "../i18n/index.jsx";
 import { useAuth } from "../hooks/useAuth.jsx";
 import { useDbConnections, useProjectDbConnections } from "../hooks/useCoreHooks.js";
 import { usePlanConfig, useSystemSettings, usePermissions } from "../hooks/useSystemSettings.jsx";
-import { resolvePolicies, caseValidationScope, isProtectedSapEnv, sapNamingProblems } from "../lib/validationPolicies.js";
+import { resolvePolicies, caseValidationScope, isProtectedSapEnv, sapNamingProblems, resolveGate } from "../lib/validationPolicies.js";
 import { callClaude, logEvent, notify, notifyManagers, sendEmail, buildEmailHtml } from "../lib/utils.js";
 import { generateScenarioTestPlan, createScenarioActivities, checklistFromPlan, storedTestPlan } from "../lib/functionalTestPlan.js";
 import { buildMarkdownHtmlDoc } from "../lib/markdownDoc.js";
@@ -10209,6 +10209,12 @@ Answer ONLY with JSON:
 
   const setC = patch => setDraft(d => ({ ...d, content: { ...d.content, ...patch } }));
   // Sending a report with no decision moves the case to Functional Test (setting), when the verdict allows it and the lifecycle has the stage.
+  // Transition gate of Functional Test with "Functional test plan by scenarios generated" (Settings → Workflow): the report
+  // cannot be sent without the plan, because its scenarios are what the functional consultant runs from the report.
+  const planGate = (() => {
+    const g = resolveGate(settings, caseData.case_lifecycle?.preset ?? caseData.case_lifecycle?.key ?? 'standard', 'functional_test', caseValidationScope(caseData));
+    return g?.enabled ? (g.conditions ?? []).find(c => c.key === 'func_test_plan_generated' && c.enabled) ?? null : null;
+  })();
   const toFunctionalOk = c => pol.tech_report_to_functional !== 'off' && !(c?.alternatives ?? []).length
     && ['ready', 'ready_with_warnings'].includes(c?.verdict) && roadmapStages().some(st => st.key === 'functional_test');
   const setAlt = (i, patch) => setC({ alternatives: draft.content.alternatives.map((a, k) => k === i ? { ...a, ...patch } : (patch.recommended ? { ...a, recommended: false } : a)) });
@@ -10275,6 +10281,10 @@ Answer ONLY with JSON:
       const standby = pol.tech_report_standby !== 'off' && alts.length > 0;
       const comment = standby ? L('Technical tests report sent to the customer. Waiting for the customer\'s decision on the alternatives to activate or continue the case.', 'Informe de pruebas técnicas enviado al cliente. En espera de la decisión del cliente sobre las alternativas para activar o continuar el caso.')
         : L('Technical tests report sent to the customer.', 'Informe de pruebas técnicas enviado al cliente.');
+      if (!testPlan && planGate && !(draft.content.alternatives ?? []).length) {
+        if (planGate.mode === 'block') throw new Error(L('Generate the functional test plan by scenarios first: the Functional Test gate requires it and its scenarios are the checklist of the report.', 'Genera primero el plan de pruebas funcionales por escenarios: el gate de Prueba funcional lo exige y sus escenarios son la lista del informe.'));
+        if (!window.confirm(L('There is no functional test plan by scenarios (the Functional Test gate warns about it). Send anyway?', 'No hay plan de pruebas funcionales por escenarios (el gate de Prueba funcional lo advierte). ¿Enviar de todos modos?'))) { setBusy(null); return; }
+      }
       const toFunctional = toFunctionalOk(draft.content) ? 'functional_test' : null;
       const { data, error } = await supabase.rpc('tech_report_send_v2', { p_id: d.id, p_recipients: recipients, p_subject: title, p_html: html, p_app_url: window.location.origin, p_standby: standby,
         p_comment: toFunctional ? L('Technical tests report sent to the customer. The case moves to Functional Test; the results are recorded on the report page.', 'Informe de pruebas técnicas enviado al cliente. El caso pasa a Prueba funcional; los resultados se registran en la página del informe.') : comment,
