@@ -9716,6 +9716,7 @@ function TechTestsPanel({ caseData, auth, environments, enrichEnv, defaultEnvId,
   const [err, setErr] = useState(null);
   const [open, setOpen] = useState(() => new Set(stored.runs?.[0]?.id ? [stored.runs[0].id] : []));
   const [openStep, setOpenStep] = useState(() => new Set());
+  const [histOpen, setHistOpen] = useState(false);   // run history folded by default
   useEffect(() => { setRuns(settings[TECH_TEST_KEY]?.[caseId]?.runs ?? []); }, [settings[TECH_TEST_KEY]?.[caseId]?.runs?.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const env = environments.find(e => e.id === envId) ?? null;
   const objects = (settings.sap_blueprint?.[caseId]?.objects ?? []).filter(o => o.status !== 'skipped' && !o.mergedInto);
@@ -9953,12 +9954,12 @@ Answer ONLY with this JSON (texts in Spanish):
       {err && <p className="text-xs text-red-600">{err}</p>}
 
       <div>
-        <p className="text-xs font-semibold text-gray-600 dark:text-white/50 uppercase tracking-wide mb-2">
-          {L('History', 'Historial')} · {runs.length} {L(runs.length === 1 ? 'run' : 'runs', runs.length === 1 ? 'corrida' : 'corridas')}
+        <p onClick={() => setHistOpen(v => !v)} className="text-xs font-semibold text-gray-600 dark:text-white/50 uppercase tracking-wide mb-2 cursor-pointer select-none flex items-center gap-1">
+          {histOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}{L('History', 'Historial')} · {runs.length} {L(runs.length === 1 ? 'run' : 'runs', runs.length === 1 ? 'corrida' : 'corridas')}
           {runs.length > 0 && ` · ${['ready', 'ready_with_warnings', 'not_ready', 'error'].map(k => [k, runs.filter(r => r.verdict === k).length]).filter(([, n]) => n).map(([k, n]) => `${V[k][0]}: ${n}`).join(' · ')}`}
         </p>
         {!runs.length && <p className="text-xs text-gray-500 dark:text-white/40">{L('No technical tests yet.', 'Aún no hay pruebas técnicas.')}</p>}
-        <div className="space-y-2">
+        {histOpen && <div className="space-y-2">
           {runs.map((r, ri) => {
             const isOpen = open.has(r.id);
             const [vl, vc, vb] = V[r.verdict] ?? V.error;
@@ -10017,7 +10018,7 @@ Answer ONLY with this JSON (texts in Spanish):
               </div>
             );
           })}
-        </div>
+        </div>}
       </div>
       <TechReportSection caseData={caseData} auth={auth} settings={settings} ssCtx={ssCtx} runs={runs} objects={objects} genModel={genModel} packageReq={packageReq} transportReq={transportReq}
         aiWithSap={aiWithSap} moduleHints={moduleHintsFor(objects)} envName={env?.name ?? ''}
@@ -10140,7 +10141,8 @@ Answer ONLY with JSON (texts in Spanish):
 
   // Functional test plan by scenarios (src/lib/functionalTestPlan.js): generated first, its scenarios are the report's checklist.
   const testPlan = storedTestPlan(settings, caseId);
-  const [planNote, setPlanNote] = useState(null);   // { text, error? } — result of the last plan generation, shown in its block
+  const [planNote, setPlanNote] = useState(null);
+  const [openSecs, setOpenSecs] = useState(() => new Set(['plan', 'rep']));   // foldable parts of the report section   // { text, error? } — result of the last plan generation, shown in its block
   const planRef = p => p ? { title: p.title, url: p.doc?.url ?? null, count: (p.plan?.scenarios ?? []).length, at: p.at } : null;
   async function genTestPlan() {
     setBusy('plan'); setErr(null); setMsg(null); setPlanNote(null);
@@ -10315,29 +10317,24 @@ Answer ONLY with JSON:
     window.open(data.signedUrl, '_blank');
   }
 
+  // Three foldable parts (Settings-free): 1 investigation in SAP, 2 functional test plan, 3 the report itself.
+  const secOpen = k => openSecs.has(k);
+  const togSec = k => setOpenSecs(p => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const sectionHead = (k, title, note) => (
+    <button type="button" onClick={() => togSec(k)} className="w-full flex items-center gap-2 text-left">
+      {secOpen(k) ? <ChevronDown size={14} className="text-gray-500 flex-shrink-0" /> : <ChevronRight size={14} className="text-gray-500 flex-shrink-0" />}
+      <span className="text-sm font-semibold text-gray-800 dark:text-white/85">{title}</span>
+      {note && <span className="text-[11px] text-gray-500 dark:text-white/45 truncate">{note}</span>}
+    </button>
+  );
   return (
     <div className="mt-4 rounded-2xl border border-gray-200 dark:border-white/10 p-3 space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-sm font-semibold text-gray-800 dark:text-white/85 flex-1">{L('Technical tests report for the customer', 'Informe de pruebas técnicas para el cliente')}</p>
-        <button type="button" disabled={!last || !!busy} onClick={prepare} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-40 flex items-center gap-1">
-          {busy === 'ai' ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}{draft ? L('Prepare again', 'Volver a preparar') : L('Prepare report', 'Preparar informe')}</button>
-      </div>
+      <p className="text-sm font-semibold text-gray-800 dark:text-white/85">{L('Technical tests report for the customer', 'Informe de pruebas técnicas para el cliente')}</p>
       {!last && <p className="text-xs text-gray-500">{L('Run the technical tests first.', 'Primero ejecute las pruebas técnicas.')}</p>}
-      {last && (
-        <div className={`rounded-xl border p-2 ${testPlan ? 'border-gray-200 dark:border-white/10' : 'border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10'}`}>
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-xs text-gray-700 dark:text-white/70 flex-1">
-              {testPlan
-                ? <>{L('Functional test plan by scenarios', 'Plan de pruebas funcionales por escenarios')}: <span className="font-semibold">{(testPlan.plan?.scenarios ?? []).length} {L('scenarios', 'escenarios')}</span> · {new Date(testPlan.at).toLocaleString()}{testPlan.doc?.url && <> · <a href={`/doc?u=${encodeURIComponent(testPlan.doc.url)}`} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">{L('open', 'abrir')}</a></>} — {L('its scenarios are the checklist the functional consultant answers in the report.', 'sus escenarios son la lista que el funcional responde en el informe.')}</>
-                : L('Step 1: generate the functional test plan by scenarios before the report. Its scenarios become the report checklist, so the functional consultant runs the full plan from the report link and the results come back to the plan.', 'Paso 1: genera el plan de pruebas funcionales por escenarios antes del informe. Sus escenarios pasan a ser la lista del informe: el funcional ejecuta el plan completo desde el enlace y los resultados vuelven al plan.')}
-            </p>
-            <button type="button" disabled={!!busy} onClick={genTestPlan} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 disabled:opacity-40 flex items-center gap-1">
-              {busy === 'plan' ? <Loader2 size={12} className="animate-spin" /> : <ListChecks size={12} />}{busy === 'plan' ? L('Generating…', 'Generando…') : testPlan ? L('Generate the plan again', 'Generar el plan de nuevo') : L('Generate test plan by scenarios', 'Generar plan de pruebas por escenarios')}</button>
-          </div>
-          {busy === 'plan' && <p className="mt-2 text-xs text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" />{L('The AI is designing the scenarios from the spec, its requirements and the technical tests (1–3 minutes). Do not leave this screen.', 'La IA está diseñando los escenarios a partir de la spec, sus requerimientos y las pruebas técnicas (1 a 3 minutos). No salgas de esta pantalla.')}</p>}
-          {planNote && busy !== 'plan' && <p className={`mt-2 text-xs ${planNote.error ? 'text-red-600' : 'text-green-700 dark:text-green-400'}`}>{planNote.text}</p>}
-        </div>
-      )}
+
+      <div className="rounded-xl border border-gray-200 dark:border-white/10 p-2 space-y-2">
+        {sectionHead('inv', L('1. Investigate in SAP', '1. Investigar en SAP'), investigation ? L(`last ${new Date(investigation.at).toLocaleString()} · ${investigation.options.length} options`, `última ${new Date(investigation.at).toLocaleString()} · ${investigation.options.length} opciones`) : L('optional', 'opcional'))}
+        {secOpen('inv') && (<div className="space-y-2">
       {last && (
         <div className="rounded-xl border border-gray-200 dark:border-white/10 p-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -10368,7 +10365,37 @@ Answer ONLY with JSON:
           <textarea rows={3} value={context} onChange={e => setContext(e.target.value)} className={`${inp} mt-1`} placeholder={L('e.g. paste your analysis of the alternatives', 'p. ej. pegue su análisis de alternativas')} />
         </label>
       )}
+        </div>)}
+      </div>
 
+      <div className="rounded-xl border border-gray-200 dark:border-white/10 p-2 space-y-2">
+        {sectionHead('plan', L('2. Functional test plan', '2. Plan de pruebas funcionales'), testPlan ? L(`${(testPlan.plan?.scenarios ?? []).length} scenarios · ${new Date(testPlan.at).toLocaleString()}`, `${(testPlan.plan?.scenarios ?? []).length} escenarios · ${new Date(testPlan.at).toLocaleString()}`) : L('not generated yet', 'aún no generado'))}
+        {secOpen('plan') && (<div className="space-y-2">
+      {last && (
+        <div className={`rounded-xl border p-2 ${testPlan ? 'border-gray-200 dark:border-white/10' : 'border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10'}`}>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs text-gray-700 dark:text-white/70 flex-1">
+              {testPlan
+                ? <>{L('Functional test plan by scenarios', 'Plan de pruebas funcionales por escenarios')}: <span className="font-semibold">{(testPlan.plan?.scenarios ?? []).length} {L('scenarios', 'escenarios')}</span> · {new Date(testPlan.at).toLocaleString()}{testPlan.doc?.url && <> · <a href={`/doc?u=${encodeURIComponent(testPlan.doc.url)}`} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">{L('open', 'abrir')}</a></>} — {L('its scenarios are the checklist the functional consultant answers in the report.', 'sus escenarios son la lista que el funcional responde en el informe.')}</>
+                : L('Step 1: generate the functional test plan by scenarios before the report. Its scenarios become the report checklist, so the functional consultant runs the full plan from the report link and the results come back to the plan.', 'Paso 1: genera el plan de pruebas funcionales por escenarios antes del informe. Sus escenarios pasan a ser la lista del informe: el funcional ejecuta el plan completo desde el enlace y los resultados vuelven al plan.')}
+            </p>
+            <button type="button" disabled={!!busy} onClick={genTestPlan} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 disabled:opacity-40 flex items-center gap-1">
+              {busy === 'plan' ? <Loader2 size={12} className="animate-spin" /> : <ListChecks size={12} />}{busy === 'plan' ? L('Generating…', 'Generando…') : testPlan ? L('Generate the plan again', 'Generar el plan de nuevo') : L('Generate test plan by scenarios', 'Generar plan de pruebas por escenarios')}</button>
+          </div>
+          {busy === 'plan' && <p className="mt-2 text-xs text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" />{L('The AI is designing the scenarios from the spec, its requirements and the technical tests (1–3 minutes). Do not leave this screen.', 'La IA está diseñando los escenarios a partir de la spec, sus requerimientos y las pruebas técnicas (1 a 3 minutos). No salgas de esta pantalla.')}</p>}
+          {planNote && busy !== 'plan' && <p className={`mt-2 text-xs ${planNote.error ? 'text-red-600' : 'text-green-700 dark:text-green-400'}`}>{planNote.text}</p>}
+        </div>
+      )}
+        </div>)}
+      </div>
+
+      <div className="rounded-xl border border-gray-200 dark:border-white/10 p-2 space-y-2">
+        {sectionHead('rep', L('3. Technical tests report', '3. Informe de pruebas técnicas'), reports?.length ? L(`${reports.length} report(s)`, `${reports.length} informe(s)`) : '')}
+        {secOpen('rep') && (<div className="space-y-3">
+          <div className="flex justify-end">
+        <button type="button" disabled={!last || !!busy} onClick={prepare} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-40 flex items-center gap-1">
+          {busy === 'ai' ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}{draft ? L('Prepare again', 'Volver a preparar') : L('Prepare report', 'Preparar informe')}</button>
+          </div>
       {draft && open && (
         <div className="space-y-3 rounded-xl bg-gray-50 dark:bg-white/5 p-3">
           <div>
@@ -10519,6 +10546,8 @@ Answer ONLY with JSON:
           })}
         </div>
       )}
+        </div>)}
+      </div>
     </div>
   );
 }
