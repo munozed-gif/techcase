@@ -1333,7 +1333,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   // Specs and questions for the customer are written in the customer's language; analysis stays in the user's.
   // Detected language of the documents, else Settings → AI → default document language, else the interface.
   const specLang = () => docLanguageFor(docLangRef.current, ssCtx.settings, lang);
-  const MAX_DOC_IMAGES = 16;                                // images per AI call (embedded + attached)             // notes.signoff: { by, name, at, specHash }
+  const MAX_DOC_IMAGES = Math.max(0, pol.doc_limits.images_per_call ?? 16);   // images per AI call (embedded + attached) — Settings → Spec quality             // notes.signoff: { by, name, at, specHash }
   const genGateOverrideRef = useRef(false);
   // Latest AI notes of the spec (kept across quick consecutive saves).
   const notesRef = useRef(null);
@@ -1535,7 +1535,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   async function imageToBlock(url, mediaType) {
     const blob = await (await fetch(url)).blob();
     const bmp = await createImageBitmap(blob);
-    const scale = Math.min(1, 1568 / Math.max(bmp.width, bmp.height));
+    const scale = Math.min(1, Math.max(400, pol.doc_limits.image_max_px || 1568) / Math.max(bmp.width, bmp.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(bmp.width * scale); canvas.height = Math.round(bmp.height * scale);
     canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
@@ -1631,7 +1631,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
           const r = await fetch('/api/extract-text', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: doc.file_url, fileName: doc.file_name, maxChars: Math.min(DOC_CHARS_PER_FILE, budget), images: wantImages }),
+            body: JSON.stringify({ url: doc.file_url, fileName: doc.file_name, maxChars: Math.min(DOC_CHARS_PER_FILE, budget), images: wantImages, maxImages: Math.min(pol.doc_limits.images_per_word_doc ?? 10, MAX_DOC_IMAGES - imageCount) }),
           });
           const { text, warning, images } = await r.json();
           if (text) {

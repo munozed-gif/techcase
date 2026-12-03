@@ -35,6 +35,9 @@ export const SPEC_ANALYSIS_DEFAULTS = {
     project_doc_chars: 60000,         // per project document
     standards_chars: 40000,           // per ABAP standards document
     combined_extra_chars: 60000,      // room added to total_chars when project docs + ABAP standards join the case docs
+    images_per_call: 16,              // images sent to the AI in one call (attached images + screenshots inside Word documents)
+    images_per_word_doc: 10,          // screenshots taken from one Word document
+    image_max_px: 1568,               // longest side of an image sent to the AI (larger ones are scaled down)
   },
   max_tokens: {
     summary: 3000, sap_coverage: 4000, validation: 4000, live_check_objects: 8000, live_check_data: 4000, live_check_existing: 6000,

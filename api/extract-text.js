@@ -1,7 +1,8 @@
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).end();
 
-  const { url, fileName, maxChars, images: wantImages } = req.body ?? {};
+  const { url, fileName, maxChars, images: wantImages, maxImages } = req.body ?? {};
+  const MAX_IMAGES = Math.min(Math.max(parseInt(maxImages, 10) || 10, 0), 20);   // Settings → Spec quality → images per Word document
   // Default 15k chars; callers may ask for more (the spec generator asks for 120k), capped at 200k.
   const LIMIT = Math.min(Math.max(parseInt(maxChars, 10) || 15000, 1000), 200000);
   // Cut to LIMIT and say so in the text, so the AI never reads a cut document as complete.
@@ -75,7 +76,7 @@ export default async function handler(req, res) {
             if (!OK.test(type)) { skipped++; return { src: "" }; }
             const data = await image.read("base64");
             if (data.length < 2500) return { src: "" };                       // icons / bullets
-            if (images.length >= 10 || data.length > 1_400_000 || total + data.length > 3_200_000) { skipped++; return { src: "" }; }
+            if (images.length >= MAX_IMAGES || data.length > 1_400_000 || total + data.length > 3_200_000) { skipped++; return { src: "" }; }
             images.push({ media_type: type, data }); total += data.length;
           } catch { skipped++; }
           return { src: "" };
