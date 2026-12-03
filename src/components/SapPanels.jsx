@@ -8,6 +8,7 @@ import {
   Clock, Code2, Copy, Eye, FileCode2, FileText, FolderOpen, History, LayoutGrid, Loader2,
   Link2, Mail, MessageSquare, RefreshCw, RotateCcw, Circle, ListChecks,
   Laptop, Lock, Monitor, Play, Plus, Save, Settings, Sparkles, Terminal, ThumbsDown, ThumbsUp, Upload, User, X, XCircle, Zap,
+  FlaskConical, Search, ClipboardList,
 } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { specPackage, specTransportDescription, pickPlanSpec } from "../lib/devPlanBase.js";
@@ -9690,6 +9691,26 @@ const ADT_CODE_TYPES   = new Set(['table','structure','enhancement','badi']);
 // the case objects are in place and active, and the minimum is there to start the tests without a
 // transport to QA. Every run is kept (system_settings.sap_tech_tests[caseId].runs) with its steps.
 const TECH_TEST_KEY = 'sap_tech_tests';
+// Cards of the technical tests step (tests, investigation, functional test plan, report): same look; folded they
+// show only their status line (last run / date / one key figure).
+const TT_BTN_P = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40';
+const TT_BTN_S = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-300 dark:border-white/15 text-gray-700 dark:text-white/75 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-40';
+function TtCard({ icon: Icon, tone, title, status, open, onToggle, children }) {
+  return (
+    <div className="rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-white/[0.02] p-4">
+      <button type="button" onClick={onToggle} className="w-full flex items-center gap-3 text-left">
+        <span className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${tone}`}><Icon size={16} /></span>
+        <span className="flex-1 min-w-0">
+          <span className="block text-sm font-semibold text-gray-800 dark:text-white/90">{title}</span>
+          {!open && status && <span className="block text-xs text-gray-500 dark:text-white/45 truncate">{status}</span>}
+        </span>
+        {open ? <ChevronDown size={16} className="text-gray-400 flex-shrink-0" /> : <ChevronRight size={16} className="text-gray-400 flex-shrink-0" />}
+      </button>
+      {open && <div className="mt-4 space-y-3">{children}</div>}
+    </div>
+  );
+}
+
 function TechTestsPanel({ caseData, auth, environments, enrichEnv, defaultEnvId, settings, ssCtx, genModel, packageReq, transportReq }) {
   const { lang } = useT();
   const es = lang === 'es';
@@ -9922,13 +9943,8 @@ Answer ONLY with this JSON (texts in Spanish):
   return (
     <div className="space-y-4">
       {/* Card 1: the technical tests (environment, test data, run, runtime confirmations, run history) */}
-      <div className="rounded-2xl border border-gray-200 dark:border-white/10 p-3 space-y-4">
-      <button type="button" onClick={() => setTtOpen(v => !v)} className="w-full flex items-center gap-2 text-left">
-        {ttOpen ? <ChevronDown size={14} className="text-gray-500 flex-shrink-0" /> : <ChevronRight size={14} className="text-gray-500 flex-shrink-0" />}
-        <span className="text-sm font-semibold text-gray-800 dark:text-white/85">{L('Technical tests', 'Pruebas técnicas')}</span>
-        {lastRun && <span className={`text-[11px] truncate ${(V[lastRun.verdict] ?? V.error)[1]}`}>{L('last', 'última')}: {(V[lastRun.verdict] ?? V.error)[0]} · {new Date(lastRun.at).toLocaleString()}</span>}
-      </button>
-      {ttOpen && (<>
+      <TtCard icon={FlaskConical} tone="bg-blue-500/15 text-blue-600 dark:text-blue-400" title={L('Technical tests', 'Pruebas técnicas')} open={ttOpen} onToggle={() => setTtOpen(v => !v)}
+        status={lastRun ? <><span className={`font-semibold ${(V[lastRun.verdict] ?? V.error)[1]}`}>{(V[lastRun.verdict] ?? V.error)[0]}</span> · {L('last run', 'última corrida')} {new Date(lastRun.at).toLocaleString()} · {runs.length} {L(runs.length === 1 ? 'run' : 'runs', runs.length === 1 ? 'corrida' : 'corridas')}{lastRun.env ? ` · ${lastRun.env}` : ''}</> : L('No runs yet', 'Sin corridas aún')}>
       <div className="grid grid-cols-1 sm:grid-cols-[16rem_1fr] gap-3">
         <label className="text-xs font-semibold text-gray-600 dark:text-white/50">{L('SAP environment of the tests', 'Ambiente SAP de las pruebas')}
           <select value={envId} onChange={e => { setEnvId(e.target.value); }} className={`${inp} mt-1`}>
@@ -9942,7 +9958,7 @@ Answer ONLY with this JSON (texts in Spanish):
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={run} disabled={busy || !canRun || !env}
-          className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-semibold rounded-lg">
+          className={TT_BTN_P}>
           {busy ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}{busy ? L('Running the tests…', 'Ejecutando las pruebas…') : L('Run technical tests', 'Ejecutar pruebas técnicas')}</button>
           <details className="mt-2 text-xs w-full">
             <summary className="cursor-pointer text-violet-700 dark:text-violet-300">{L('Runtime confirmations', 'Confirmaciones en ejecución')} ({rtConfs.length})</summary>
@@ -9953,7 +9969,7 @@ Answer ONLY with this JSON (texts in Spanish):
                 <div className="flex gap-2">
                   <input value={rtDraft} onChange={e => setRtDraft(e.target.value)} placeholder={L('What was run and what it showed', 'Qué se ejecutó y qué mostró')}
                     className="flex-1 text-xs rounded-lg border border-gray-200 dark:border-white/15 bg-white dark:bg-gray-800 px-2 py-1" />
-                  <button type="button" onClick={addRuntimeConfirmation} disabled={!rtDraft.trim()} className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-violet-600 text-white disabled:opacity-50">{L('Record', 'Registrar')}</button>
+                  <button type="button" onClick={addRuntimeConfirmation} disabled={!rtDraft.trim()} className={TT_BTN_S}>{L('Record', 'Registrar')}</button>
                 </div>
               )}
             </div>
@@ -10030,8 +10046,7 @@ Answer ONLY with this JSON (texts in Spanish):
           })}
         </div>}
       </div>
-      </>)}
-      </div>
+      </TtCard>
       <TechReportSection caseData={caseData} auth={auth} settings={settings} ssCtx={ssCtx} runs={runs} objects={objects} genModel={genModel} packageReq={packageReq} transportReq={transportReq}
         aiWithSap={aiWithSap} moduleHints={moduleHintsFor(objects)} envName={env?.name ?? ''}
         storedInvestigation={settings[TECH_TEST_KEY]?.[caseId]?.investigation ?? null}
@@ -10340,19 +10355,14 @@ Answer ONLY with JSON:
     </button>
   );
   return (
-    <div className="mt-4 rounded-2xl border border-gray-200 dark:border-white/10 p-3 space-y-3">
-      <p className="text-sm font-semibold text-gray-800 dark:text-white/85">{L('Technical tests report for the customer', 'Informe de pruebas técnicas para el cliente')}</p>
-      {!last && <p className="text-xs text-gray-500">{L('Run the technical tests first.', 'Primero ejecute las pruebas técnicas.')}</p>}
-
-      <div className="rounded-xl border border-gray-200 dark:border-white/10 p-2 space-y-2">
-        {sectionHead('inv', L('1. Investigate in SAP', '1. Investigar en SAP'), investigation ? L(`last ${new Date(investigation.at).toLocaleString()} · ${investigation.options.length} options`, `última ${new Date(investigation.at).toLocaleString()} · ${investigation.options.length} opciones`) : L('optional', 'opcional'))}
-        {secOpen('inv') && (<div className="space-y-2">
+    <>
+      <TtCard icon={Search} tone="bg-violet-500/15 text-violet-600 dark:text-violet-400" title={L('Investigate in SAP', 'Investigar en SAP')} open={secOpen('inv')} onToggle={() => togSec('inv')} status={investigation ? L(`Last investigation ${new Date(investigation.at).toLocaleString()} · ${investigation.options.length} options checked in ${investigation.env ?? 'SAP'}`, `Última investigación ${new Date(investigation.at).toLocaleString()} · ${investigation.options.length} opciones verificadas en ${investigation.env ?? 'SAP'}`) : L('No investigation yet (optional: real alternatives in SAP before the report)', 'Sin investigación aún (opcional: alternativas reales en SAP antes del informe)')}>
       {last && (
-        <div className="rounded-xl border border-gray-200 dark:border-white/10 p-2">
+        <div>
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-xs text-gray-600 dark:text-white/60 flex-1">{L('Optional: investigate the real options in SAP (read-only) before writing the alternatives — extension points the standard calls, release state, standard fields, key-user logic — with evidence.', 'Opcional: investigar en SAP (solo lectura) las opciones reales antes de redactar las alternativas — puntos de extensión que el estándar llama, estado de liberación, campos estándar, lógica de key user — con evidencia.')}</p>
-            <button type="button" disabled={!!busy} onClick={investigate} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-violet-300 dark:border-violet-700 text-violet-700 dark:text-violet-300 disabled:opacity-40 flex items-center gap-1">
-              {busy === 'inv' ? <Loader2 size={12} className="animate-spin" /> : <Activity size={12} />}{investigation ? L('Investigate again', 'Volver a investigar') : L('Investigate alternatives in the system', 'Investigar alternativas en el sistema')}</button>
+            <button type="button" disabled={!!busy} onClick={investigate} className={TT_BTN_P}>
+              {busy === 'inv' ? <Loader2 size={12} className="animate-spin" /> : <Search size={12} />}{investigation ? L('Investigate again', 'Volver a investigar') : L('Investigate alternatives in the system', 'Investigar alternativas en el sistema')}</button>
           </div>
           {investigation && (
             <div className="mt-2 space-y-1 text-[11px]">
@@ -10377,35 +10387,30 @@ Answer ONLY with JSON:
           <textarea rows={3} value={context} onChange={e => setContext(e.target.value)} className={`${inp} mt-1`} placeholder={L('e.g. paste your analysis of the alternatives', 'p. ej. pegue su análisis de alternativas')} />
         </label>
       )}
-        </div>)}
-      </div>
+      </TtCard>
 
-      <div className="rounded-xl border border-gray-200 dark:border-white/10 p-2 space-y-2">
-        {sectionHead('plan', L('2. Functional test plan', '2. Plan de pruebas funcionales'), testPlan ? L(`${(testPlan.plan?.scenarios ?? []).length} scenarios · ${new Date(testPlan.at).toLocaleString()}`, `${(testPlan.plan?.scenarios ?? []).length} escenarios · ${new Date(testPlan.at).toLocaleString()}`) : L('not generated yet', 'aún no generado'))}
-        {secOpen('plan') && (<div className="space-y-2">
+      <TtCard icon={ClipboardList} tone="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" title={L('Functional test plan', 'Plan de pruebas funcionales')} open={secOpen('plan')} onToggle={() => togSec('plan')} status={testPlan ? L(`${(testPlan.plan?.scenarios ?? []).length} scenarios · generated ${new Date(testPlan.at).toLocaleString()} · ${Object.keys(testPlan.activity_ids ?? {}).length} test activities${testPlan.results_doc ? ' · execution log updated' : ''}`, `${(testPlan.plan?.scenarios ?? []).length} escenarios · generado ${new Date(testPlan.at).toLocaleString()} · ${Object.keys(testPlan.activity_ids ?? {}).length} actividades de prueba${testPlan.results_doc ? ' · registro de ejecución actualizado' : ''}`) : L('Not generated yet — required before the report and Functional Test', 'Aún no generado — necesario antes del informe y de Prueba funcional')}>
       {last && (
-        <div className={`rounded-xl border p-2 ${testPlan ? 'border-gray-200 dark:border-white/10' : 'border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10'}`}>
+        <div className={testPlan ? '' : 'rounded-xl border p-2 border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10'}>
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-xs text-gray-700 dark:text-white/70 flex-1">
               {testPlan
                 ? <>{L('Functional test plan by scenarios', 'Plan de pruebas funcionales por escenarios')}: <span className="font-semibold">{(testPlan.plan?.scenarios ?? []).length} {L('scenarios', 'escenarios')}</span> · {new Date(testPlan.at).toLocaleString()}{testPlan.doc?.url && <> · <a href={`/doc?u=${encodeURIComponent(testPlan.doc.url)}`} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">{L('open', 'abrir')}</a></>} — {L('its scenarios are the checklist the functional consultant answers in the report.', 'sus escenarios son la lista que el funcional responde en el informe.')}</>
                 : L('Step 1: generate the functional test plan by scenarios before the report. Its scenarios become the report checklist, so the functional consultant runs the full plan from the report link and the results come back to the plan.', 'Paso 1: genera el plan de pruebas funcionales por escenarios antes del informe. Sus escenarios pasan a ser la lista del informe: el funcional ejecuta el plan completo desde el enlace y los resultados vuelven al plan.')}
             </p>
-            <button type="button" disabled={!!busy} onClick={genTestPlan} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 disabled:opacity-40 flex items-center gap-1">
-              {busy === 'plan' ? <Loader2 size={12} className="animate-spin" /> : <ListChecks size={12} />}{busy === 'plan' ? L('Generating…', 'Generando…') : testPlan ? L('Generate the plan again', 'Generar el plan de nuevo') : L('Generate test plan by scenarios', 'Generar plan de pruebas por escenarios')}</button>
+            <button type="button" disabled={!!busy} onClick={genTestPlan} className={TT_BTN_P}>
+              {busy === 'plan' ? <Loader2 size={12} className="animate-spin" /> : <ClipboardList size={12} />}{busy === 'plan' ? L('Generating…', 'Generando…') : testPlan ? L('Generate the plan again', 'Generar el plan de nuevo') : L('Generate test plan by scenarios', 'Generar plan de pruebas por escenarios')}</button>
           </div>
           {busy === 'plan' && <p className="mt-2 text-xs text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" />{L('The AI is designing the scenarios from the spec, its requirements and the technical tests (1–3 minutes). Do not leave this screen.', 'La IA está diseñando los escenarios a partir de la spec, sus requerimientos y las pruebas técnicas (1 a 3 minutos). No salgas de esta pantalla.')}</p>}
           {planNote && busy !== 'plan' && <p className={`mt-2 text-xs ${planNote.error ? 'text-red-600' : 'text-green-700 dark:text-green-400'}`}>{planNote.text}</p>}
         </div>
       )}
-        </div>)}
-      </div>
+      </TtCard>
 
-      <div className="rounded-xl border border-gray-200 dark:border-white/10 p-2 space-y-2">
-        {sectionHead('rep', L('3. Technical tests report', '3. Informe de pruebas técnicas'), reports?.length ? L(`${reports.length} report(s)`, `${reports.length} informe(s)`) : '')}
-        {secOpen('rep') && (<div className="space-y-3">
+      <TtCard icon={FileText} tone="bg-amber-500/15 text-amber-600 dark:text-amber-400" title={L('Technical tests report', 'Informe de pruebas técnicas')} open={secOpen('rep')} onToggle={() => togSec('rep')} status={reports?.[0] ? <>{(reports[0].status === 'sent' && !(reports[0].content?.alternatives ?? []).length ? (reports[0].test_results ? L('Sent', 'Enviado') : L('Sent — waiting for the functional results', 'Enviado — esperando resultados funcionales')) : (ST[reports[0].status] ?? ST.draft)[0])} · {new Date(reports[0].sent_at ?? reports[0].created_at).toLocaleString()}{reports[0].test_results ? <> · <span className={(TR[reports[0].test_results.result] ?? TR.incidents)[1]}>{(TR[reports[0].test_results.result] ?? TR.incidents)[0]}</span></> : ''} · {reports.length} {L(reports.length === 1 ? 'report' : 'reports', reports.length === 1 ? 'informe' : 'informes')}</> : (last ? L('No report yet', 'Sin informes aún') : L('Run the technical tests first', 'Primero ejecute las pruebas técnicas'))}>
+          {!last && <p className="text-xs text-gray-500">{L('Run the technical tests first.', 'Primero ejecute las pruebas técnicas.')}</p>}
           <div className="flex justify-end">
-        <button type="button" disabled={!last || !!busy} onClick={prepare} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-40 flex items-center gap-1">
+        <button type="button" disabled={!last || !!busy} onClick={prepare} className={TT_BTN_P}>
           {busy === 'ai' ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}{draft ? L('Prepare again', 'Volver a preparar') : L('Prepare report', 'Preparar informe')}</button>
           </div>
       {draft && open && (
@@ -10473,7 +10478,7 @@ Answer ONLY with JSON:
           {!(draft.content.alternatives ?? []).length && testPlan && !(draft.content.test_checklist ?? []).some(x => String(x.id ?? '').startsWith('ESC')) && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 p-2">
               <p className="text-xs text-amber-800 dark:text-amber-200 flex-1">{L('This draft has its own short checklist; the test plan has the full scenarios.', 'Este borrador tiene su propia lista corta; el plan de pruebas tiene los escenarios completos.')}</p>
-              <button type="button" onClick={() => setC({ test_checklist: checklistFromPlan(testPlan), test_plan: planRef(testPlan) })} className="px-3 py-1 text-xs font-semibold rounded-lg bg-amber-600 text-white">{L(`Use the plan's scenarios (${(testPlan.plan?.scenarios ?? []).length})`, `Usar los escenarios del plan (${(testPlan.plan?.scenarios ?? []).length})`)}</button>
+              <button type="button" onClick={() => setC({ test_checklist: checklistFromPlan(testPlan), test_plan: planRef(testPlan) })} className={TT_BTN_S}>{L(`Use the plan's scenarios (${(testPlan.plan?.scenarios ?? []).length})`, `Usar los escenarios del plan (${(testPlan.plan?.scenarios ?? []).length})`)}</button>
             </div>
           )}
           {!(draft.content.alternatives ?? []).length && (
@@ -10509,11 +10514,11 @@ Answer ONLY with JSON:
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={!!busy} onClick={preview} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-300 dark:border-white/15 text-gray-700 dark:text-white/70 disabled:opacity-40">
+            <button type="button" disabled={!!busy} onClick={preview} className={TT_BTN_S}>
               {busy === 'save' ? <Loader2 size={12} className="animate-spin inline" /> : <Eye size={12} className="inline mr-1" />}{L('Preview (link)', 'Vista previa (enlace)')}</button>
-            <button type="button" disabled={!!busy} onClick={sendTest} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-300 dark:border-white/15 text-gray-700 dark:text-white/70 disabled:opacity-40 flex items-center gap-1">
+            <button type="button" disabled={!!busy} onClick={sendTest} className={TT_BTN_S}>
               {busy === 'test' ? <Loader2 size={12} className="animate-spin" /> : <Mail size={12} />}{L('Send a test to me', 'Enviar prueba a mí')}</button>
-            <button type="button" disabled={!!busy || needsManual || !recipients.length} onClick={send} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40 flex items-center gap-1">
+            <button type="button" disabled={!!busy || needsManual || !recipients.length} onClick={send} className={TT_BTN_P}>
               {busy === 'send' ? <Loader2 size={12} className="animate-spin" /> : <Mail size={12} />}{L('Send to the customer', 'Enviar al cliente')}</button>
             <span className="text-[11px] text-gray-500 self-center">{(draft.content.alternatives ?? []).length && pol.tech_report_standby !== 'off' ? L('With alternatives the case goes on standby until the decision.', 'Con alternativas, el caso queda en espera (standby) hasta la decisión.')
               : toFunctionalOk(draft.content) ? L('Without alternatives the case moves to Functional Test and the customer records the results on the report page.', 'Sin alternativas, el caso pasa a Prueba funcional y el cliente registra los resultados en la página del informe.') : ''}</span>
@@ -10558,9 +10563,8 @@ Answer ONLY with JSON:
           })}
         </div>
       )}
-        </div>)}
-      </div>
-    </div>
+      </TtCard>
+    </>
   );
 }
 
