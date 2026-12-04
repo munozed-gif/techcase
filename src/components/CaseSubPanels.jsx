@@ -1928,6 +1928,8 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     } finally { setRunningAll(false); }
   }
 
+  const runAllRef = useRef(null);
+  runAllRef.current = handleRunAllAnalysis;   // the latest closure (e.g. after the spec is reopened)
   // ── Queued analysis (analysis_jobs): opened by the analysis runner with ?case=<id>&autorun=<job> ──
   // Runs the same "Run all analysis" a consultant runs here and reports the result to the job.
   const autorunStartedRef = useRef(false);
@@ -1943,7 +1945,19 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     markAutorunStarted();
     (async () => {
       await reportAutorun(ar.job, 'running', 'start');
-      const out = await handleRunAllAnalysis();
+      // Job options (analysis_jobs.options): reopen_spec = reopen the approved spec as a new version first,
+      // exactly as the admin "Reopen spec (new version)" button does, so the analysis can be run again.
+      let out = null;
+      try {
+        const { data: jobRow } = await supabase.from('analysis_jobs').select('options').eq('id', ar.job).maybeSingle();
+        if (jobRow?.options?.reopen_spec && spec?.status === 'approved') {
+          await reportAutorun(ar.job, 'running', 'reopen_spec');
+          const ok = await handleReopenSpec({ silent: true });
+          if (!ok) out = { ok: false, step: 'reopen_spec', error: L('The approved spec could not be reopened (admin only).', 'No se pudo reabrir la spec aprobada (solo admin).') };
+          await sleep(3000);   // let the reopened spec load before the analysis
+        }
+      } catch (e) { out = { ok: false, step: 'reopen_spec', error: e?.message ?? String(e) }; }
+      if (!out) out = await runAllRef.current();
       await sleep(800);   // let the last step's state settle
       const n = notesRef.current ?? {};
       const meta = n.analysisMeta ?? {};
@@ -6332,10 +6346,11 @@ Respond with ONLY a valid JSON object, no markdown fences:
   // case ("SpecAprobada_v<n>_…", not touched by later spec saves); the spec goes back to draft so the
   // analysis and the specs can be run again; the case stage does not change.
   const [reopening, setReopening] = useState(false);
-  async function handleReopenSpec() {
-    if (!auth.isAdmin || spec?.status !== 'approved') return;
-    if (!window.confirm(L('Reopen the approved spec as a new version? The approved version is saved in Documents, the spec goes back to draft and must be approved again. The case stage does not change.',
-      '¿Reabrir la spec aprobada como nueva versión? La versión aprobada se guarda en Documentos, la spec vuelve a borrador y deberá aprobarse de nuevo. La etapa del caso no cambia.'))) return;
+  // silent: a queued analysis asked for it (no confirmation; errors are thrown to the job).
+  async function handleReopenSpec({ silent = false } = {}) {
+    if (!auth.isAdmin || spec?.status !== 'approved') return false;
+    if (!silent && !window.confirm(L('Reopen the approved spec as a new version? The approved version is saved in Documents, the spec goes back to draft and must be approved again. The case stage does not change.',
+      '¿Reabrir la spec aprobada como nueva versión? La versión aprobada se guarda en Documentos, la spec vuelve a borrador y deberá aprobarse de nuevo. La etapa del caso no cambia.'))) return false;
     setReopening(true);
     try {
       const n = notesRef.current ?? (() => { try { return JSON.parse(spec.notes ?? '{}') ?? {}; } catch { return {}; } })();
@@ -6360,8 +6375,9 @@ Respond with ONLY a valid JSON object, no markdown fences:
       logEvent('spec.reopened', { entityType: 'case', entityId: caseData.id, entityName: caseData.title, oldValue: { status: 'approved' }, newValue: { status: 'draft', version } });
       setApprovalStep('generated');
       await refetch();
-    } catch (e) { alert(e.message); }
+    } catch (e) { setReopening(false); if (silent) throw e; alert(e.message); return false; }
     setReopening(false);
+    return true;
   }
   const ReopenSpecButton = () => (auth.isAdmin && spec?.status === 'approved') ? (
     <button onClick={handleReopenSpec} disabled={reopening}
