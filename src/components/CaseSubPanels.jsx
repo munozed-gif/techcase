@@ -1907,9 +1907,12 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     setRunningAll(true);
     try {
       // Analyze is defined in the summary node's render: show it so the ref holds the current closure.
+      // A case opened for the first time may still be restoring its step: wait (up to 20 s) until Analyze is ready.
       setActiveNode(6);
       await new Promise(r => setTimeout(r, 60));
-      const summary = await analyzeRef.current?.();
+      for (let i = 0; i < 20 && !analyzeRef.current; i++) { setActiveNode(6); await new Promise(r => setTimeout(r, 1000)); }
+      if (!analyzeRef.current) return { ok: false, step: 'summary', error: L('The Analyze step did not load — open the case and try again.', 'El paso Analizar no cargó — abra el caso y vuelva a intentarlo.') };
+      const summary = await analyzeRef.current();
       if (!summary) return { ok: false, step: 'summary' };
       let sc = null;
       if (analysisStepOn('coverage')) { sc = await handleSapCheck({ summary }); if (!sc) return { ok: false, step: 'coverage' }; }
