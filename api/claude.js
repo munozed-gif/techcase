@@ -165,6 +165,9 @@ export default async function handler(req, res) {
   if (hasPdfDocument) betaFeatures.push('pdfs-2024-09-25');
 
   const SAFE_MODEL = 'claude-haiku-5-5';
+  // Older model names stored in settings keep running on the safe model (as before). The current models chosen in
+  // Settings (Sonnet 5.5, Opus 5.5, Fable 5.2) are used as configured; if the account cannot use one, the call falls
+  // back to the safe model below.
   const MODEL_ALIASES = {
     'claude-haiku-4-5':          SAFE_MODEL,
     'claude-haiku-4-5-20251001': SAFE_MODEL,
@@ -172,8 +175,6 @@ export default async function handler(req, res) {
     'claude-sonnet-4-5':         SAFE_MODEL,
     'claude-sonnet-4-6':         SAFE_MODEL,
     'claude-sonnet-5':           SAFE_MODEL,
-    'claude-sonnet-5-5':         SAFE_MODEL,
-    'claude-opus-5-5':           SAFE_MODEL,
     'claude-fable-5-1':          SAFE_MODEL,
   };
   const resolvedModel = MODEL_ALIASES[model] ?? (model?.startsWith('claude-') ? model : SAFE_MODEL);
@@ -210,8 +211,11 @@ export default async function handler(req, res) {
   try {
     let { response, data } = await callAnthropicApi(body);
 
-    if (!response.ok && data.error?.message?.includes("did not match the expected pattern") && body.model !== FALLBACK_MODEL) {
-      const fallback = await callAnthropicApi({ ...body, model: FALLBACK_MODEL });
+    // The configured model is not available to this account (unknown model, no access): run it on the safe model.
+    const modelUnavailable = d => ['not_found_error', 'permission_error'].includes(d?.error?.type) || /model/i.test(d?.error?.message ?? '') && /not.?found|not available|access|invalid|does not exist/i.test(d?.error?.message ?? '');
+    if (!response.ok && (data.error?.message?.includes("did not match the expected pattern") || modelUnavailable(data)) && body.model !== FALLBACK_MODEL) {
+      body.model = FALLBACK_MODEL;   // the continuations below (pause_turn, retry) use it too
+      const fallback = await callAnthropicApi(body);
       response = fallback.response;
       data = fallback.data;
     }
