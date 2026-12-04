@@ -53,13 +53,31 @@ async function senderConfig(db: any) {
   const fromEmail = String(cfg.from_email || Deno.env.get("RESEND_FROM_EMAIL") || "notificaciones@arenasolutionsplatform.com").trim();
   const fromName = String(cfg.from_name || Deno.env.get("RESEND_FROM_NAME") || "Arena Solutions Platform").trim();
   const replyTo = String(cfg.reply_to || Deno.env.get("RESEND_REPLY_TO") || "").trim();
-  return { from: `${fromName} <${fromEmail}>`, replyTo: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(replyTo) ? replyTo : null };
+  return { from: `${fromName} <${fromEmail}>`, replyTo: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(replyTo) ? replyTo : null,
+           legal: String(cfg.legal_company || "Solution Factory LLC").trim() };
+}
+
+// Legal footer of every e-mail: the platform is a product of the company (system_settings.email_config.legal_company,
+// default Solution Factory LLC), with the terms and privacy links. Added before </body> unless already present.
+const APP_URL = (Deno.env.get("PUBLIC_APP_URL") ?? "https://www.arenasolutionsplatform.com").replace(/\/$/, "");
+function withLegalFooter(html: string, company: string): string {
+  if (!html || html.includes("data-legal-footer")) return html;
+  const text = html.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").toLowerCase();
+  const count = (re: RegExp) => (text.match(re) ?? []).length;
+  const es = count(/\b(de|para|que|el|los|las|su|una|por)\b/g) > count(/\b(the|and|to|your|you|of|for|with)\b/g);
+  const year = new Date().getFullYear();
+  const line = es
+    ? `Arena Solutions Platform&trade; es un producto de ${company}. &copy; ${year} ${company}. &middot; <a href="${APP_URL}/terminos" style="color:#64748b">Términos</a> &middot; <a href="${APP_URL}/privacidad" style="color:#64748b">Privacidad</a>`
+    : `Arena Solutions Platform&trade; is a product of ${company}. &copy; ${year} ${company}. &middot; <a href="${APP_URL}/terms" style="color:#64748b">Terms</a> &middot; <a href="${APP_URL}/privacy" style="color:#64748b">Privacy</a>`;
+  const block = `<table data-legal-footer="1" width="100%" cellpadding="0" cellspacing="0" style="background:#0B0F1A"><tr><td align="center" style="padding:0 16px 28px;font-family:'Plus Jakarta Sans',Arial,sans-serif;font-size:11px;line-height:1.6;color:#64748b">${line}</td></tr></table>`;
+  const i = html.toLowerCase().lastIndexOf("</body>");
+  return i >= 0 ? html.slice(0, i) + block + html.slice(i) : html + block;
 }
 
 Deno.serve(async () => {
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
   const apiKey = Deno.env.get("RESEND_API_KEY");
-  const { from, replyTo } = await senderConfig(db);
+  const { from, replyTo, legal } = await senderConfig(db);
 
   const { data: rows, error } = await db.rpc("email_outbox_claim", { p_limit: 25 });
   if (error) return new Response(JSON.stringify({ error: error.message }), { status: 500 });
@@ -74,7 +92,7 @@ Deno.serve(async () => {
         body: JSON.stringify({
           from, to: [r.to_email], subject: r.subject, ...(replyTo ? { reply_to: replyTo } : {}),
           // html_full: a complete e-mail built in the app (e.g. prospect invitations); otherwise the SLA template.
-          html: r.html_full || buildEmailHtml(r.title ?? r.subject, r.body_html, r.cta_text ?? "", r.cta_url ?? ""),
+          html: withLegalFooter(r.html_full || buildEmailHtml(r.title ?? r.subject, r.body_html, r.cta_text ?? "", r.cta_url ?? ""), legal),
           ...(r.headers && typeof r.headers === "object" ? { headers: r.headers } : {}),
         }),
       });
