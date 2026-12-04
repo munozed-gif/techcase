@@ -1954,7 +1954,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
         sap: n.sapUsage ?? null,
       };
       const errs = autorunErrsRef.current;
-      const error = out?.ok ? null : (out?.error || errs.summary || errs.requirements || errs.questions || errs.sap || `Stopped at step: ${out?.step ?? '?'}`);
+      const error = out?.ok ? null : (out?.error || errs.summary || errs.step || errs.requirements || errs.questions || errs.sap || `Stopped at step: ${out?.step ?? '?'}`);
       await reportAutorun(ar.job, out?.ok ? 'done' : 'failed', out?.step ?? null, error, detail);
       finishAutorun(out?.ok ? 'done' : 'failed');
     })();
@@ -2292,7 +2292,7 @@ Respond with ONLY a JSON array, no markdown fences:
   const sapLiveOn = () => (effectiveBaseCheck || caseLiveCheck === true) && caseLiveCheck !== false;
   const [sapLink, setSapLink] = useState(null);   // { step, state: connecting | reconnecting | ok | failed, attempt, of, message, at }
   // Latest step errors, read by the queued analysis when it reports a failure.
-  autorunErrsRef.current = { summary: requestSummaryError, requirements: reqError, questions: qError, sap: sapLink?.state === 'failed' ? sapLink.message : null };
+  autorunErrsRef.current = { summary: requestSummaryError, step: aiError, requirements: reqError, questions: qError, sap: sapLink?.state === 'failed' ? sapLink.message : null };
   async function runConnTest() {
     // Another test may be running (testSapConnection returns null then): wait for it.
     for (let k = 0; k < 12; k++) {
