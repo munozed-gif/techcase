@@ -6099,7 +6099,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                     {/* Lifecycle Tab */}
                     {/* Spec Tab */}
                     {tab.id === "spec" && (
-        <SpecificationTab caseData={caseData} auth={auth} documents={documents} addDocument={addDocument} deleteDocument={deleteDocument} refetchDocuments={refetchDocuments} onUpdate={onUpdate} />
+        <SpecificationTab caseData={caseData} auth={auth} documents={documents} addDocument={addDocument} deleteDocument={deleteDocument} refetchDocuments={refetchDocuments} onUpdate={onUpdate} stageCommits={!!currentStage?.rules?.commits_service} commitConfigured={(lifecycleStages ?? []).some(st => st.rules?.commits_service)} />
       )}
 
                     {tab.id === "implementation" && canSeeImplTab && (

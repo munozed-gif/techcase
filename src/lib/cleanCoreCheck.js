@@ -37,7 +37,12 @@ Respond with ONLY a JSON object, no markdown fences, in ${lang === 'es' ? 'Spani
   "summary": "3–5 sentences for the customer: the level, why, and what it means for upgrades",
   "components": [ { "name": "object", "type": "exit | include | append | index | class | function | table | badi | other", "action": "create | change | use", "level": "A" | "B" | "C" | "D", "basis": "why, with the query result", "certain": true | false } ],
   "alternatives": [ { "id": "ALT-1", "title": "short name", "level": "A" | "B" | "C" | "D", "description": "what it is", "pros": "…", "cons": "…" } ],
-  "conclusion": "one sentence the customer accepts" }`;
+  "conclusion": "one sentence the customer accepts",
+  "public": { "requested": "…", "summary": "…", "conclusion": "…",
+    "components": [ { "label": "…", "level": "A" | "B" | "C" | "D", "reason": "…" } ],
+    "alternatives": [ { "id": "ALT-1", "title": "…", "level": "A" | "B" | "C" | "D", "benefit": "…" } ] } }
+
+"public" is the LIMITED version of the same result, for a customer that has not assigned the requirement to us yet: same level, compliance and alternatives, but it must not reveal how to build the solution. In it: NO object, table, structure, include, class, method, function module, exit, enhancement, BAdI, index, transaction or package names, no namespaces (/XXX/), no SAP release states, queries or tools, no field names, no steps. Group the components by kind in plain business language (e.g. "Classic extension of the time recording table", "Use of a sample component of the add-on vendor without support"), one line of reason each. Alternatives: a plain name and the benefit in one line, without saying how they are built. Same language as the rest.`;
 }
 
 /** Normalized notes.cleanCoreCheck from the AI answer (null when it cannot be read). */
@@ -60,19 +65,35 @@ export function parseCleanCoreCheck(raw, extra = {}) {
   const reqLevel = lvl(j.requested_level);
   let complies = ['yes', 'no', 'not_stated'].includes(j.complies) ? j.complies : 'not_stated';
   if (reqLevel) complies = LEVELS.indexOf(level) <= LEVELS.indexOf(reqLevel) ? 'yes' : 'no';
+  const p = j.public && typeof j.public === 'object' ? j.public : null;
+  const pub = p ? {
+    requested: str(p.requested, 1000), summary: str(p.summary, 2000), conclusion: str(p.conclusion, 500),
+    components: (Array.isArray(p.components) ? p.components : []).filter(c => c && str(c.label)).slice(0, 12).map(c => ({ label: str(c.label, 200), level: lvl(c.level), reason: str(c.reason, 500) })),
+    alternatives: (Array.isArray(p.alternatives) ? p.alternatives : []).filter(a => a && str(a.title)).slice(0, 8).map((a, i) => ({
+      id: str(a.id, 20) || alternatives[i]?.id || `ALT-${i + 1}`, title: str(a.title, 200), benefit: str(a.benefit, 500),
+      level: lvl(a.level) ?? alternatives.find(x => x.id === str(a.id, 20))?.level ?? null })),
+  } : null;
   return {
-    at: new Date().toISOString(), ...extra,
+    at: new Date().toISOString(), ...extra, public: pub,
     requested: str(j.requested, 1500), requested_level: reqLevel, level, possible, complies,
     summary: str(j.summary, 2500), conclusion: str(j.conclusion, 600), components, alternatives, truncated: !!got.truncated,
   };
 }
 
-/** The snapshot sent to the customer (no internal fields). */
-export function cleanCoreReport(cc) {
+/** The snapshot sent to the customer. version 'full': the whole analysis (committed service); 'limited': the same
+ *  result without how to build it (evaluation only) — null when the check has no customer-facing texts yet. */
+export function cleanCoreReport(cc, version = 'full') {
   if (!cc) return null;
   const { at, env, client, live, requested, requested_level, level, possible, complies, summary, conclusion, components, alternatives } = cc;
-  return { at, env, client, live, requested, requested_level, level, possible, complies, summary, conclusion, components, alternatives };
+  if (version !== 'limited') return { version: 'full', at, env, client, live, requested, requested_level, level, possible, complies, summary, conclusion, components, alternatives };
+  const p = cc.public;
+  if (!p?.summary) return null;
+  return { version: 'limited', at, live, requested: p.requested, requested_level, level, possible, complies, summary: p.summary, conclusion: p.conclusion,
+    components: p.components.map(c => ({ name: c.label, level: c.level, basis: c.reason, certain: true })),
+    alternatives: p.alternatives.map(a => ({ id: a.id, title: a.title, level: a.level, description: a.benefit })) };
 }
+/** Areas of the questions left out of the limited version (technical: how it is built). */
+export const LIMITED_HIDDEN_Q_AREAS = ['abap', 'basis'];
 
 // Same content (keys in any order — jsonb reorders them; undefined / null treated alike).
 const stable = v => (Array.isArray(v) ? v.map(stable) : v && typeof v === 'object'
