@@ -15,8 +15,15 @@ import { runCaseChecks, blockingIssues } from "../lib/caseChecks.js";
 import { CaseChecksPanel } from "./CaseChecksPanel.jsx";
 import { normalizeQuestions, questionsPromptBlock, openQuestions, mergeLinkAnswers } from "../lib/questions.js";
 import { QuestionsPanel, linkQRefsHtml, onQRefClick } from "./SpecQuestions.jsx";
+import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
 import { askableQuestions, areaOf, qAreaName, DEFAULT_Q_AREAS } from "../lib/questions.js";
-import { specAnalysisPolicy, modificationRegex, docSummaryModel, truncatedNote } from "../lib/specAnalysisPolicy.js";
+import { specAnalysisPolicy, modificationRegex, docSummaryModel, truncatedNote, sapVerifyRulesText } from "../lib/specAnalysisPolicy.js";
+import { loadClassicApis, sapObjectNames, classicLookup, solutionReviewPrompt, parseSolutionReview, solutionReviewPromptBlock, solutionTestDataPrompt, solutionReviewReformatPrompt } from "../lib/solutionReview.js";
+import { customerSafeSpec } from "../lib/customerSpec.js";
+import SolutionReviewPanel from "./SolutionReviewPanel.jsx";
+import SapLinkToast from "./SapLinkToast.jsx";
+import { pickEnv, envForUse, useLabel } from "../lib/sapEnvUses.js";
+import { SapRequiredError, isSapRequiredError, isSapConnError, SAP_DOWN_NOTE, saidSapDown, respText, reconnectDelay, sleep } from "../lib/sapLive.js";
 import { detectDocLang } from "../lib/docLang.js";
 import { SignoffPanel } from "./SpecSignoff.jsx";
 import { SpecDecisionCard } from "./SpecDecisionCard.jsx";
@@ -519,7 +526,6 @@ function renderMarkdown(md) {
 // Framing of the project inputs sent with the case documents in the analysis steps (summary, requirements,
 // questions, coverage, validation, gap fixing). They are shared by every case of the project.
 // Rules for the read-only SAP checks (Settings → Spec quality → live check), with a line break before the next text.
-const sapVerifyRules = pol => { const t = String(pol?.live_check?.verify_rules ?? '').trim(); return t ? `${t}\n` : ''; };
 const PROJECT_DOCS_NOTE = 'PROJECT REFERENCE DOCUMENTS — the blocks marked [Project Document: …] below belong to the project, not to this case: documentation of the solutions installed at the customer (e.g. an industry add-on and its objects, classes, customizing and rules). Use them as facts about how the installed system works: to understand the case documents, to check that the case documents are consistent with them, and to answer doubts yourself instead of asking the customer. They are NOT customer requirements: never list a requirement that only appears in them. A real conflict between a case document and a project document that affects this case is a valid point to raise, citing both.';
 const PROJECT_STANDARDS_NOTE = 'PROJECT DEVELOPMENT STANDARDS — the blocks marked [ABAP Standards Document: …] below are the rules every development of this project must follow (naming, development model / Clean Core policy, transports). Apply them: name the objects, indexes, enhancement projects and transports as they say, and use their Clean Core rules when judging the proposed solution. Do not ask the customer about what they already define; ask only about what they leave open. They are NOT customer requirements.';
 
@@ -630,6 +636,14 @@ function buildGenSuffix(genProfile, lang) {
 
 // Language line for analysis prompts that return JSON: text in the user's language,
 // keys and enum values unchanged so the app can still read them.
+// Two audiences in one JSON answer: texts that go into the case documents (requirements, questions,
+// spec) in the document language; explanations for the consultant (reasons, findings, evidence) in
+// the language of the signed-in user. English is named explicitly too, so neither side drifts.
+function mixedLangNote(docLang, userLang, docFields, userFields) {
+  const name = l => (l && l !== 'en' ? LANG_NAMES[l] ?? 'English' : 'English');
+  return `\n\nOUTPUT LANGUAGE: write ${docFields.map(f => `"${f}"`).join(', ')} in ${name(docLang)} (it goes into the case documents) and ${userFields.map(f => `"${f}"`).join(', ')} in ${name(userLang)} (the language of the consultant reading it). Keep JSON keys, enum values, SAP object names, tool names and quoted system output exactly as they are.`;
+}
+
 function jsonLangNote(lang) {
   const langName = lang && lang !== 'en' ? LANG_NAMES[lang] ?? null : null;
   return langName
@@ -1162,6 +1176,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   // project's VPN and resolves the password from the ticket). Other environments: the SAP MCP
   // server. Only used once the live connection test of this case has passed.
   const lastConnTestRef = useRef(null);
+  const resolvedCfgRef = useRef(null);   // the config with the tunnel address the last connection test resolved
 
   // Arena estimate for the specs' Time Estimation tables (see lib/estimation.js).
   const [specEstCtx, setSpecEstCtx] = useState(null);
@@ -1190,12 +1205,19 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     ];
     return lines.join('\n');
   })();
-  async function buildMcpConfig(overrideUrl, { connOk } = {}) {
-    if (!sapConnCfg || !(connOk ?? sapConnTest?.ok)) return [];
-    const isAdtEnv = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConnCfg.mcp_type);
+  async function buildMcpConfig(overrideUrl, { connOk, cfg = null } = {}) {
+    // cfg: another environment of the project (e.g. the one for test data), already tested by the caller.
+    const sapConnCfg_ = cfg ?? (() => {
+      if (!sapConnCfg || !(connOk ?? sapConnTest?.ok)) return null;
+      // A step running for minutes keeps the config of when it started: use the address the last test resolved.
+      const _r = resolvedCfgRef.current;
+      return _r && _r.host === sapConnCfg.host && _r.name === sapConnCfg.name ? { ...sapConnCfg, mcp_server_url: _r.mcp_server_url ?? sapConnCfg.mcp_server_url } : sapConnCfg;
+    })();
+    if (!sapConnCfg_) return [];
+    const isAdtEnv = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConnCfg_.mcp_type);
     let effectiveMcpUrl = '';
     if (isAdtEnv) {
-      effectiveMcpUrl = (sapConnCfg.adt_mcp_url ?? '').trim();
+      effectiveMcpUrl = (sapConnCfg_.adt_mcp_url ?? '').trim();
       if (!effectiveMcpUrl) {
         try {
           const { data: sData } = await supabase.from('system_settings').select('value').eq('key', 'adt_bridge_tunnel_url').maybeSingle();
@@ -1203,17 +1225,18 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
         } catch { /* best-effort */ }
       }
     } else {
-      effectiveMcpUrl = (overrideUrl || sapConnCfg?.mcp_server_url?.trim() || sapMcpServerUrl || '').trim();
+      effectiveMcpUrl = (overrideUrl || sapConnCfg_?.mcp_server_url?.trim() || sapMcpServerUrl || '').trim();
     }
     effectiveMcpUrl = effectiveMcpUrl.replace(/\/mcp\/?$/, '').replace(/\/$/, '');
     if (!effectiveMcpUrl) return [];
     try {
       // Password-less (server-side) environments get a short-lived ticket instead (sapCreds.js).
-      const token = await sapMcpAuthToken(sapConnCfg, sapConnCfg._vpnProxyUrl ? { proxyUrl: sapConnCfg._vpnProxyUrl } : {});
+      const token = await sapMcpAuthToken(sapConnCfg_, sapConnCfg_._vpnProxyUrl ? { proxyUrl: sapConnCfg_._vpnProxyUrl } : {});
       if (!token) return [];
       return [{ type: 'url', url: `${effectiveMcpUrl}/mcp`, name: 'arena-sap', authorization_token: token }];
     } catch { return []; }
   }
+
   const { spec, loading: specLoading, saveSpec, refetch } = useCaseSpecification(caseData.id, auth.user?.id);
   // Save some AI-analysis results into the spec notes without losing what is already there
   // (request summary, SAP coverage, proposal check, generated specs…).
@@ -1330,6 +1353,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   const [qError, setQError] = useState(null);
   const [qLinks, setQLinks] = useState([]);                 // spec_question_links of the case
   const [qCopied, setQCopied] = useState(null);
+  const [qSend, setQSend] = useState(null);       // send card: { area, link, count }
   const [signoff, setSignoff] = useState(null);
   const docLangRef = useRef(null);                          // language of the customer documents (notes.docLang)
   // Specs and questions for the customer are written in the customer's language; analysis stays in the user's.
@@ -1464,13 +1488,15 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   const [sapConnInfo, setSapConnInfo]     = useState(null);
   const [sapConnLoading, setSapConnLoading] = useState(false);
   const [sapConnCfg, setSapConnCfg]       = useState(null); // full config incl. password, for test
+  // Environment for the test data when the project assigns another one (Uses of the environments); null = sapConnCfg.
+  const [sapTestEnvCfg, setSapTestEnvCfg] = useState(null);
   // Environments this case can use and which one it uses: its own choice (sap_case_env) or the project default.
   const [sapEnvChoice, setSapEnvChoice]   = useState(null); // { envs, caseEnvId, projectEnvId, activeId }
   const [sapEnvSaving, setSapEnvSaving]   = useState(false);
   // Test data check (read-only SELECTs on the case's test data): the environment's default
   // (allowTestData) unless the case sets its own (notes.testDataOverride: true / false).
   const [caseTestData, setCaseTestData]   = useState(null);
-  const testDataEnvDefault = () => sapConnCfg?.allowTestData === true;
+  const testDataEnvDefault = () => (sapTestEnvCfg ?? sapConnCfg)?.allowTestData === true;
   const testDataOn = () => (caseTestData ?? testDataEnvDefault()) === true;
   async function changeCaseTestData(v) {
     setCaseTestData(v);
@@ -1692,15 +1718,14 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     if (!specDecision) return;
     setDecisionBusy(true); setDecisionErr(null);
     try {
-      const mcp = await buildMcpConfig();
-      if (!mcp?.length) throw new Error(L('No SAP connection (MCP) for this case: test the connection in the "SAP Connection" step of the spec and try again.', 'No hay conexión SAP (MCP) para este caso: prueba la conexión en el paso "Conexión SAP" de la spec y vuelve a intentar.'));
+      const decSap = await requireSap(L('Investigation of the chosen approach', 'Investigación de la alternativa elegida'), { required: true });
       const implPol = ssCtx.settings?.sap_impl_policy ?? {};
       const previousObjects = (ssCtx.settings?.sap_blueprint?.[caseData.id]?.objects ?? []).filter(o => o?.name && o.status !== 'skipped' && !o.mergedInto);
       const moduleHints = moduleHintsText(ssCtx.settings, [caseData.title, caseData.description, caseData.area_sap, specDecision.chosen.title, specDecision.chosen.description, ...previousObjects.map(o => `${o.name} ${o.description ?? ''}`)]);
       const prompt = decisionInvestigationPrompt(specDecision, caseData, { instructions, previousObjects, moduleHints, uiRule: uiLayerRule(ssCtx.settings), maxCalls: Math.max(10, Number(implPol.tech_test_max_tool_calls) || 40) });
-      const resp = await callClaude({ feature: 'spec_wizard', model: implPol.tech_test_model || genModel,
+      const resp = await callSap(decSap, { feature: 'spec_wizard', model: implPol.tech_test_model || genModel,
         system: 'You are an SAP technical consultant who investigates a live system with read-only tools to design the solution the customer chose. You never change anything. Answer only with JSON.',
-        messages: [{ role: 'user', content: prompt }], max_tokens: 8000, mcp_servers: mcp });
+        messages: [{ role: 'user', content: prompt }], max_tokens: 8000 });
       const text = typeof resp === 'string' ? resp : (resp?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
       const out = parseDecisionInvestigation(text);
       if (!out) throw new Error(L('The answer could not be read. Try again.', 'No se pudo leer la respuesta. Inténtalo de nuevo.'));
@@ -1957,7 +1982,18 @@ ${sanitizeForJson(section)}`;
   }
 
   // ── Requirement traceability (src/lib/requirements.js) ──────
-  const canEditReqs = () => !analysisLocked && (auth.isAdmin || isCaseOwner);
+  // Who works on the analysis (requirements, questions, links to the customer, SAP checks): admins,
+  // managers, the case owner / assigned consultants, and area leaders — the case's own area leader
+  // or a leader of the case's SAP area — even when they are not assigned.
+  const [leaderAreas, setLeaderAreas] = useState(null);
+  useEffect(() => {
+    if (!auth.isAreaLeader || !auth.user?.id) { setLeaderAreas(null); return; }
+    supabase.from('area_leader_areas').select('area_sap').eq('user_id', auth.user.id)
+      .then(({ data }) => setLeaderAreas((data ?? []).map(r => r.area_sap)));
+  }, [auth.isAreaLeader, auth.user?.id]);
+  const isCaseAreaLeader = !!auth.user?.id && auth.isAreaLeader
+    && (caseData.area_leader_id === auth.user.id || (!!caseData.area_sap && (leaderAreas ?? []).includes(caseData.area_sap)));
+  const canEditReqs = () => !analysisLocked && (auth.isAdmin || auth.profile?.role === 'manager' || isCaseOwner || isCaseAreaLeader);
   const whoAmI = () => ({ by: auth.user?.id ?? null, name: auth.profile?.full_name ?? null });
   async function saveRequirements(next) {
     setRequirements(next);
@@ -1974,10 +2010,17 @@ ${sanitizeForJson(section)}`;
   async function handleApplyAnswers() {
     const answered = questions.filter(q => q.status === 'answered' && q.answer?.trim());
     const list = inScope(requirements);
-    if (!answered.length || !list.length) return;
+    // Only answers given or changed since they were last applied propose changes; the earlier ones
+    // (already in the checklist) go as context, so an applied answer is not proposed again.
+    const isNew = q => { if (!answersAppliedAt) return true; const t = q.at || q.answeredAt; return !!t && t > answersAppliedAt; };   // same rule as pendingAnswerCount
+    const fresh = answered.filter(isNew);
+    const earlier = answered.filter(q => !isNew(q));
+    if (!fresh.length || !list.length) return;
     setApplyingAnswers(true); setReqError(null); setAnswerProposals(null);
     try {
-      const ansBlock = answered.map(q => `- ${q.id}: ${q.text}\n  ANSWER: ${q.answer}`).join('\n');
+      const by = q => (q.via === 'sap' ? 'the SAP system' : q.via === 'customer' ? 'the customer' : q.via === 'assumption' ? 'assumption confirmed' : 'the consultant team');
+      const ansBlock = fresh.map(q => `- ${q.id}: ${q.text}\n  ANSWER (by ${by(q)}): ${q.answer}`).join('\n')
+        + (earlier.length ? `\n\nEARLIER ANSWERS — already applied to the requirements below; context only, never propose a change because of them:\n${earlier.map(q => `- ${q.id}: ${q.text}\n  ANSWER: ${q.answer}`).join('\n')}` : '');
       const ids = new Set(list.map(r => r.id));
       const all = [];
       let failed = 0;
@@ -1991,16 +2034,16 @@ Decide, for each requirement below (extracted earlier from the documents), wheth
 - "out_of_scope": an answer leaves it out of this phase / not wanted / postponed / pending a later approval;
 - "update": an answer changes what is required (different source, rule, object, profile, value…): give the requirement rewritten to match the answer, same subject, one or two sentences;
 - leave it out of the result when no answer affects it.
-Only use what the answers say. Cite the question ids that support each change. Keep "reason" under 20 words.
+Only use what the NEW answers say (the earlier ones are already applied). Cite the question ids that support each change. Keep "reason" under 20 words and say who decided it as given in each answer (customer, consultant team, SAP system) — never call a team decision a customer confirmation.
 
-ANSWERS:
+NEW ANSWERS:
 ${ansBlock}
 
 REQUIREMENTS:
 ${part.map(r => `- ${r.id}: ${r.text}`).join('\n')}
 
 Respond with ONLY a JSON array (empty if nothing changes), no markdown fences:
-[{ "id": "REQ-05", "action": "out_of_scope" | "update", "text": "new requirement text (only for update)", "reason": "short reason citing the answer", "questions": ["Q-03"] }]${jsonLangNote(specLang())}`;
+[{ "id": "REQ-05", "action": "out_of_scope" | "update", "text": "new requirement text (only for update)", "reason": "short reason citing the answer", "questions": ["Q-03"] }]${mixedLangNote(specLang(), lang, ['text'], ['reason'])}`;
         const raw = await callClaude({ feature: 'spec_requirements', model: analysisModel,
           system: 'You are an SAP senior functional consultant keeping the requirements checklist in line with the customer answers. Respond ONLY with a valid JSON array.',
           messages: [{ role: 'user', content: prompt }], max_tokens: pol.apply_answers.max_tokens }).catch(() => null);
@@ -2099,7 +2142,11 @@ Respond with ONLY a JSON array, no markdown fences:
     } catch (e) { setReqError(e.message); }
     setReqLoading(null);
     // The technical facts of the checklist are checked in the connected SAP system before the questions.
-    if (result && pol.auto_steps.verify_requirements_in_sap) result = (await verifyRequirementsInSap(result)) ?? result;
+    if (result && pol.auto_steps.verify_requirements_in_sap) {
+      const v = await verifyRequirementsInSap(result);
+      if (v === null) return null;   // the live SAP check was required and SAP did not answer: the sequence stops here
+      result = v;
+    }
     return result;
   }
   // ── Questions for the customer (src/lib/questions.js) ───────
@@ -2113,26 +2160,126 @@ Respond with ONLY a JSON array, no markdown fences:
   // with the evidence; one the system contradicts (another include, signature, value, name…) gets a
   // proposed corrected text the consultant applies or keeps; the rest stays as it is (for the
   // questions step). Same live check settings as the questions check.
+  // ── Live SAP access of every step (lib/sapLive.js) ─────────
+  // When the configuration asks for the live SAP check, every step that works with the system uses it:
+  // without a connection the step stops (never goes on without SAP); if the connection drops during the
+  // step it reconnects (live_check.reconnect_attempts) and continues.
+  const sapLiveOn = () => (effectiveBaseCheck || caseLiveCheck === true) && caseLiveCheck !== false;
+  const [sapLink, setSapLink] = useState(null);   // { step, state: connecting | reconnecting | ok | failed, attempt, of, message, at }
+  async function runConnTest() {
+    // Another test may be running (testSapConnection returns null then): wait for it.
+    for (let k = 0; k < 12; k++) {
+      const r = await testSapConnection();
+      if (r) return r;
+      await sleep(2500);
+    }
+    return lastConnTestRef.current;
+  }
+  // { live, mcp, env, step, reconnects } — live false (no tools) only when the configuration does not ask
+  // for the live check and the step does not need SAP (required). Throws SapRequiredError otherwise.
+  async function requireSap(step, { required = false, reconnect = false, use = 'verify' } = {}) {
+    if (!required && !sapLiveOn()) return { live: false, mcp: [], env: null, step, use, reconnects: 0 };
+    // Test data in another environment of the project (Uses of the environments): tested and used on its own.
+    const other = use === 'test_data' && sapTestEnvCfg ? sapTestEnvCfg : null;
+    const cfg0 = other ?? sapConnCfg;
+    const at = () => new Date().toISOString();
+    const fail = msg => {
+      setSapLink({ step, state: 'failed', message: msg, at: at(), env: cfg0?.name ?? null });
+      throw new SapRequiredError(L(
+        `${step}: the configuration requires the live SAP check and SAP is not reachable${cfg0?.name ? ` (${cfg0.name})` : ''} (${msg}). The step stopped — nothing was done without SAP. Check the connection (SAP Connection step) and run it again.`,
+        `${step}: la configuración exige verificar en vivo en SAP y SAP no responde${cfg0?.name ? ` (${cfg0.name})` : ''} (${msg}). El paso se detuvo — no se hizo nada sin SAP. Revise la conexión (paso Conexión SAP) y vuelva a ejecutarlo.`));
+    };
+    if (!cfg0) fail(L('no SAP environment is set up for this case or project', 'no hay un ambiente SAP configurado para este caso o proyecto'));
+    const tries = Math.max(0, pol.live_check.reconnect_attempts);
+    let msg = '';
+    for (let i = 0; i <= tries; i++) {
+      if (i > 0 || reconnect) await sleep(reconnectDelay(reconnect ? i : i - 1));
+      setSapLink({ step, state: reconnect || i > 0 ? 'reconnecting' : 'connecting', attempt: i + 1, of: tries + 1, at: at(), env: cfg0.name ?? null });
+      let ok = false, cfgNow = cfg0;
+      if (other) {
+        const p = await probeSap(other);
+        ok = p.result?.ok === true; cfgNow = p.resolvedCfg ?? other;
+        if (!ok) msg = p.result?.message || msg;
+      } else {
+        ok = !reconnect && i === 0 && sapConnTest?.ok === true;
+        if (!ok) {
+          const r = await runConnTest();
+          ok = r?.ok === true;
+          if (!ok) msg = r?.message || msg;
+        }
+      }
+      if (ok) {
+        const mcp = other ? await buildMcpConfig(undefined, { cfg: cfgNow }) : await buildMcpConfig(undefined, { connOk: true });
+        if (mcp?.length) {
+          setSapLink({ step, state: 'ok', at: at(), env: cfg0.name ?? null });
+          return { live: true, mcp, env: cfg0.name ?? null, client: cfg0.client ?? null, use, step, reconnects: 0 };
+        }
+        msg = L("the environment's SAP access could not be prepared", 'no se pudo preparar el acceso SAP del ambiente');
+      }
+    }
+    fail(msg || L('the connection test failed', 'la prueba de conexión falló'));
+  }
+  // The environment(s) a step works on, for the prompts: name, client and what each is used for.
+  function sapEnvNote(sap) {
+    if (!sap?.live) return '';
+    const testEnv = sapTestEnvCfg && sap.use !== 'test_data' ? sapTestEnvCfg : null;
+    return `\nSAP ENVIRONMENT OF THIS STEP: ${sap.env ?? '?'} (client ${sap.client ?? '?'}) — used for ${useLabel(sap.use ?? 'verify', 'en').toLowerCase()}. Quote the client in the evidence of client-dependent data (customizing, application data).${testEnv ? `\nTEST DATA is in another environment: ${testEnv.name} (client ${testEnv.client}), checked in a separate step. In this client check objects and configuration only; never conclude from this client that test data (documents, records, master data) does not exist.` : ''}\n`;
+  }
+  // callClaude with the step's SAP tools: on a connection drop (an error of the tools, or the model saying the
+  // tools stopped answering) it reconnects and runs the call again; it stops after the configured attempts.
+  async function callSap(sap, args) {
+    if (!sap?.live) return callClaude(args);
+    const tries = Math.max(0, pol.live_check.reconnect_attempts);
+    for (let i = 0; ; i++) {
+      let down = null, r;
+      try {
+        r = await callClaude({ ...args, system: `${args.system ?? ''}${sapEnvNote(sap)}${SAP_DOWN_NOTE}`, mcp_servers: sap.mcp });
+        if (!saidSapDown(r)) return r;
+        down = L('the SAP tools stopped answering', 'las herramientas SAP dejaron de responder');
+      } catch (e) {
+        if (e?.code === 'ai_limit_reached' || !isSapConnError(e)) throw e;
+        down = e.message;
+      }
+      if (i >= tries) {
+        setSapLink({ step: sap.step, state: 'failed', message: down, at: new Date().toISOString() });
+        throw new SapRequiredError(L(
+          `${sap.step}: SAP stopped answering (${down}) and did not come back after ${tries} reconnection attempt(s). The step stopped — nothing was done without SAP. Run it again when the connection is back.`,
+          `${sap.step}: SAP dejó de responder (${down}) y no volvió tras ${tries} intento(s) de reconexión. El paso se detuvo — no se hizo nada sin SAP. Vuelva a ejecutarlo cuando la conexión esté de vuelta.`));
+      }
+      const again = await requireSap(sap.step, { required: true, reconnect: true, use: sap.use ?? 'verify' });
+      sap.mcp = again.mcp;
+      sap.reconnects = (sap.reconnects ?? 0) + 1;
+    }
+  }
+  // A spec writing call with the live SAP tools required: an AI error unrelated to SAP is tried once more;
+  // SAP errors reconnect inside callSap and stop the spec when SAP does not come back.
+  async function liveSpecCall(sap, system, content, maxTokens) {
+    const rules = `\n\nLIVE SAP SYSTEM — every technical fact the specification states about EXISTING objects (that they exist, what a method or function module does, which messages it can raise, which customizing or data the tests need) must come from what the SAP tools returned in this call; read the source before describing behaviour. If something could not be read, say "por confirmar en el sistema" / "to be confirmed in the system" instead of assuming it.\n${sapVerifyRulesText(pol, ssCtx.settings, caseData.project_id)}`;
+    const args = { feature: 'spec', model: genModel, system: `${system}${rules}`, messages: [{ role: 'user', content }], max_tokens: maxTokens };
+    try { return await callSap(sap, args); }
+    catch (e) {
+      if (isSapRequiredError(e) || e?.code === 'ai_limit_reached') throw e;
+      return callSap(sap, args);
+    }
+  }
+  // What each step did with SAP (notes.sapUsage[kind] = { at, live, env, reconnects }), shown with the spec.
+  async function markSapUse(kind, sap) {
+    const cur = notesRef.current?.sapUsage ?? {};
+    const next = { ...cur, [kind]: { at: new Date().toISOString(), live: !!sap?.live, env: sap?.env ?? null, reconnects: sap?.reconnects ?? 0, configured: sapLiveOn() } };
+    try { await saveAiNotesPatch({ sapUsage: next }); } catch (_) {}
+  }
   const [rVerify, setRVerify] = useState(null);   // null | 'running' | { at, confirmed, corrected, skipped?, error? }
   async function verifyRequirementsInSap(reqs = requirements) {
     const list = inScope(reqs ?? []).filter(r => r.text?.trim());
     if (!list.length) return reqs;
-    const wantLive = (effectiveBaseCheck || caseLiveCheck === true) && caseLiveCheck !== false;
     const skip = reason => { setRVerify({ at: new Date().toISOString(), skipped: reason }); return reqs; };
-    if (!wantLive) return skip(L('the live SAP check is off for this case', 'la verificación SAP en vivo está desactivada para este caso'));
+    if (!sapLiveOn()) return skip(L('the live SAP check is off for this case', 'la verificación SAP en vivo está desactivada para este caso'));
     setRVerify('running');
     try {
-      let connOk = sapConnTest?.ok === true;
-      if (!connOk) {
-        if (!sapConnCfg) return skip(L('no SAP environment is set up for this case or project', 'no hay un ambiente SAP configurado para este caso o proyecto'));
-        const r = await testSapConnection();
-        connOk = r?.ok === true;
-        if (!connOk) return skip(L('the SAP connection failed: ', 'la conexión SAP falló: ') + (r?.message ?? ''));
-      }
-      const mcp = await buildMcpConfig(undefined, { connOk });
-      if (!mcp?.length) return skip(L("the environment's SAP access could not be prepared", 'no se pudo preparar el acceso SAP del ambiente'));
-      const env = sapConnCfg?.name ?? null;
-      const prompt = `You have READ-ONLY access to the customer's SAP system through the SAP tools. Below is the requirements checklist of this case, extracted from the customer documents. Before questions are prepared for the customer and before the specification is written, check in the system every TECHNICAL FACT the requirements state, so the checklist matches the real system.
+      // Live check on: without SAP the step stops (returns null, so the analysis sequence stops too).
+      const sap = await requireSap(L('SAP check of the requirements', 'Verificación SAP de los requerimientos'));
+      const env = sap.env;
+      const promptFor = (part, known) => `You have READ-ONLY access to the customer's SAP system through the SAP tools. Below is the requirements checklist of this case, extracted from the customer documents. Before questions are prepared for the customer and before the specification is written, check in the system every TECHNICAL FACT the requirements state, so the checklist matches the real system.
 
 Technical facts to check: objects that must exist or not (classes, methods, function modules, enhancements, BAdIs, tables, structures, fields, includes, programs, transactions, screens), method / parameter / field names and types, which include or function module an exit uses (e.g. EXIT_SAPLCATS_006 → its INCLUDE ZXCAT..), components of an SMOD enhancement (MODSAP) and the CMOD projects using them (MODACT / MODATTR), domain values and their meaning (DD07L / DD07T), what existing code does with them (e.g. which status value a method treats as approved, who calls it), existing indexes of a table and whether an index name is free (DD12L), release / version (CVERS).
 
@@ -2141,27 +2288,39 @@ For EACH requirement decide one verdict:
 - "corrected": after the checks below, the system contradicts something it states (another include, signature, value, name, an object that does not exist / already exists…). Explain the difference and give the requirement rewritten so it matches the system, same subject and intent, one or two sentences. Do not correct business rules or decisions of the customer — only system facts.
 - "not_verifiable": it states no system fact, or the facts cannot be checked (business rules, scope, volumes, roles, naming codes of their project, objects still to be created). Leave it.
 Know SAP customer exits (SMOD / CMOD): MODSAP lists the components an enhancement OFFERS (function exits E, screen exits S, menu exits C, customer includes T such as CI_*). Customer includes and the subscreens of screen exits (function group SAPLX*) do not exist until the customer creates them from CMOD — their absence is expected and creating them is not a modification. A Z object the case will create does not exist yet: that is not a contradiction.
-${sapVerifyRules(pol)}Verify, never guess: use the tools (searchObject, objectStructure, ddicElement, getObjectSource, runQuery / tableContents with SELECT on DD02L, DD03L, DD07L, DD12L, MODSAP, MODACT, TFDIR, CVERS, SEOCOMPO, SEOSUBCODF, …). Base "confirmed" and "corrected" only on what a tool returned and quote it in "evidence" (tool, object or query, and the result). If a check fails, use "not_verifiable". Never create, change, activate, lock or release anything.
+${sapVerifyRulesText(pol, ssCtx.settings, caseData.project_id)}Verify, never guess: use the tools (searchObject, objectStructure, ddicElement, getObjectSource, runQuery / tableContents with SELECT on DD02L, DD03L, DD07L, DD12L, MODSAP, MODACT, TFDIR, CVERS, SEOCOMPO, SEOSUBCODF, …). Base "confirmed" and "corrected" only on what a tool returned and quote it in "evidence" (tool, object or query, and the result). If a check fails, use "not_verifiable". Never create, change, activate, lock or release anything.
 
 CASE: ${caseData.title}
 ${caseData.description ? `Description: ${String(caseData.description).slice(0, 1500)}\n` : ''}${requestSummary ? `Request summary (from the documents; names the objects of the guide):\n${String(requestSummary).slice(0, 6000)}\n` : ''}
-REQUIREMENTS:
-${list.map(r => `- ${r.id} [${r.kind ?? ''}] ${r.text}`).join('\n')}
+${list.length > part.length ? `OTHER REQUIREMENTS of the checklist (context only — e.g. an enhancement they use that a CMOD project must assign; do not return verdicts for them):\n${list.filter(r => !part.includes(r)).map(r => `- ${r.id}: ${String(r.text).slice(0, 220)}`).join('\n')}\n\n` : ''}${known.length ? `ALREADY VERIFIED in this check (earlier parts — reuse these facts, do not query them again):\n${known.join('\n')}\n\n` : ''}REQUIREMENTS TO CHECK NOW (${part.length} of ${list.length}):
+${part.map(r => `- ${r.id} [${r.kind ?? ''}] ${r.text}`).join('\n')}
 
 Respond with ONLY a JSON array, one item per requirement, no markdown fences:
-[{ "id": "REQ-01", "verdict": "confirmed" | "corrected" | "not_verifiable", "answer": "what was confirmed / the difference found (empty for not_verifiable)", "evidence": "tool + object or query → result", "text": "the corrected requirement (only for corrected)" }]${jsonLangNote(specLang())}`;
-      const raw = await callClaude({ feature: 'spec_requirements_sap', model: analysisModel,
-        system: 'You are an SAP technical consultant with live, read-only access to the customer system. You check the requirements checklist of a case against the system. Respond ONLY with a valid JSON array.',
-        messages: [{ role: 'user', content: prompt }], max_tokens: pol.max_tokens.requirement_verify, mcp_servers: mcp });
-      const parsed = parseJsonArray(raw, 'requirements');
-      if (!parsed) throw new Error(L('The SAP check of the requirements could not be read — run it again.', 'No se pudo leer la verificación SAP de los requerimientos — ejecútela de nuevo.'));
+[{ "id": "REQ-01", "verdict": "confirmed" | "corrected" | "not_verifiable", "answer": "what was confirmed / the difference found (empty for not_verifiable)", "evidence": "tool + object or query → result", "text": "the corrected requirement (only for corrected)" }]${mixedLangNote(specLang(), lang, ['text'], ['answer', 'evidence'])}`;
+      // In parts: one answer for a long checklist is cut off by the output limit (only the first part got verified).
+      const bs = Math.max(1, pol.live_check.verify_batch || 8);
+      const parsed = [];
+      const known = [];
+      let lastErr = '';
+      for (let i = 0; i < list.length; i += bs) {
+        const part = list.slice(i, i + bs);
+        setRVerify({ running: true, done: i, total: list.length });
+        const raw = await callSap(sap, { feature: 'spec_requirements_sap', model: analysisModel,
+          system: 'You are an SAP technical consultant with live, read-only access to the customer system. You check the requirements checklist of a case against the system. Respond ONLY with a valid JSON array.',
+          messages: [{ role: 'user', content: promptFor(part, known) }], max_tokens: pol.max_tokens.requirement_verify }).catch(e => { if (isSapRequiredError(e)) throw e; lastErr = e?.message ?? String(e); return null; });
+        const got = raw == null ? null : parseJsonArray(raw, 'requirements');
+        if (!got) continue;
+        parsed.push(...got);
+        for (const v of got) if (v?.id && (v.verdict === 'confirmed' || v.verdict === 'corrected') && String(v.answer ?? '').trim()) known.push(`- ${v.id}: ${String(v.answer).trim().slice(0, 400)}`);
+      }
+      if (!parsed.length) throw new Error(L('The SAP check of the requirements could not be read — run it again.', 'No se pudo leer la verificación SAP de los requerimientos — ejecútela de nuevo.') + (lastErr ? ` (${lastErr})` : ''));
       const at = new Date().toISOString();
       const byId = new Map(parsed.filter(x => x?.id).map(x => [String(x.id), x]));
       const ids = new Set(list.map(r => r.id));
-      const count = { confirmed: 0, corrected: 0, not_verifiable: 0 };
+      const count = { confirmed: 0, corrected: 0, not_verifiable: 0, unchecked: 0 };
       const next = (reqs ?? []).map(r => {
         const v = ids.has(r.id) ? byId.get(r.id) : null;
-        if (!v) return r;
+        if (!v) { if (ids.has(r.id)) count.unchecked++; return r; }
         const answer = String(v.answer ?? '').trim(), evidence = String(v.evidence ?? '').trim(), text = String(v.text ?? '').trim();
         if (v.verdict === 'confirmed' && evidence) { count.confirmed++; return { ...r, verified: { at, env, verdict: 'confirmed', answer, evidence } }; }
         if (v.verdict === 'corrected' && evidence && text && text !== r.text.trim()) {
@@ -2173,14 +2332,101 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
         return { ...rest, verified: { at, env, verdict: 'not_verifiable', answer, evidence } };
       });
       setRequirements(next);
-      await saveAiNotesPatch({ requirements: next, requirementsSapCheck: { at, env, ...count } });
+      await saveAiNotesPatch({ requirementsSapCheck: { at, env, ...count, reconnects: sap.reconnects } , requirements: next });
       setRVerify({ at, env, ...count });
+      await markSapUse('requirements', sap);
       return next;
     } catch (e) {
       setRVerify({ at: new Date().toISOString(), error: e.message });
-      return reqs;
+      return isSapRequiredError(e) ? null : reqs;
     }
   }
+  // ── SAP review of the generated solution ─────────────────────
+  // Read-only checks of the SOLUTION in the connected system (behaviour of the reused code, existence,
+  // test prerequisites, impact, Clean Core A/B/C/D per component). Findings feed "Fix gaps" and the sign-off.
+  const [solReview, setSolReviewState] = useState(null);  // notes.solutionReview
+  const solReviewRef = useRef(null);   // the latest one, for steps that run in the same sequence (customer export)
+  const setSolReview = r => { solReviewRef.current = r; setSolReviewState(r); };
+  const [solReviewRun, setSolReviewRun] = useState(null); // null | { step }
+  async function reviewSolutionInSap(key = gateSpecKey(), text, { manual = false } = {}) {
+    const md = text ?? specText(key);
+    if (!key || !md) return null;
+    const done = async r => { setSolReview(r); setSolReviewRun(null); try { await saveAiNotesPatch({ solutionReview: r }); } catch (_) {} return r; };
+    // A run that fails keeps the last good review (its findings and dismissals) and only records the error.
+    const failed = e => {
+      const prev = solReviewRef.current;
+      if (prev?.at && !prev.error && !prev.skipped) return done({ ...prev, lastError: e.message, lastErrorAt: new Date().toISOString() });
+      return done({ ...base, error: e.message });
+    };
+    const base = { at: new Date().toISOString(), key, specHash: textHash(md) };
+    // A manual run (button) always needs SAP; the automatic one only when the configuration asks for the live check.
+    if (!sapLiveOn() && !manual) return null;   // automatic run with the live check off: nothing to do (an earlier review stays)
+    setSolReviewRun({ step: L('Connecting to SAP…', 'Conectando a SAP…') });
+    let sap = null;
+    try {
+      sap = await requireSap(L('SAP review of the solution', 'Revisión de la solución en SAP'), { required: true });
+      setSolReviewRun({ step: L('Classic API list…', 'Lista de APIs clásicas…') });
+      const classicMap = await loadClassicApis(pol.live_check.classic_api_url);
+      const classic = classicLookup(classicMap, sapObjectNames(md)).slice(0, 150);
+      const assumptions = questions.filter(q => q.status === 'acknowledged' && q.assumption).map(q => `- ${q.id}: ${String(q.assumption).slice(0, 300)}`);
+      const reqs = inScope(requirements ?? []).map(r => `- ${r.id}: ${String(r.text ?? '').slice(0, 200)}`);
+      const prompt = solutionReviewPrompt({ caseTitle: caseData.title, specKey: key, md: md.slice(0, Math.max(pol.review_spec_chars, 60000)),
+        rules: sapVerifyRulesText(pol, ssCtx.settings, caseData.project_id), classic, classicUsed: !!classicMap,
+        requirements: reqs, assumptions, lang: specLang() === 'es' ? 'es' : 'en' });
+      setSolReviewRun({ step: L('Reviewing in SAP…', 'Revisando en SAP…') });
+      const raw = await callSap(sap, { feature: 'spec_solution_sap', model: analysisModel,
+        system: 'You are a senior SAP technical architect with live, read-only access to the customer system. You validate a proposed solution against the real system before it is sent to the customer. Respond ONLY with a valid JSON object.',
+        messages: [{ role: 'user', content: sanitizeForJson(prompt) }], max_tokens: pol.max_tokens.solution_review });
+      let parsed = parseSolutionReview(raw);
+      if (!parsed && respText(raw).trim() && !saidSapDown(raw)) {
+        // Not valid JSON (usually cut off by the token limit): the SAP reads are already in the text, so it is only
+        // reformatted — no new SAP query and nothing added that the text does not say.
+        setSolReviewRun({ step: L('Reading the review…', 'Leyendo la revisión…') });
+        try {
+          const fixed = await callClaude({ feature: 'spec_solution_sap', model: analysisModel,
+            system: 'You convert a written review into the requested JSON object. Respond ONLY with the JSON object.',
+            messages: [{ role: 'user', content: sanitizeForJson(solutionReviewReformatPrompt(respText(raw), specLang() === 'es' ? 'es' : 'en')) }],
+            max_tokens: pol.max_tokens.solution_review });
+          parsed = parseSolutionReview(fixed);
+        } catch (e) { if (e?.code === 'ai_limit_reached') throw e; }
+      }
+      if (!parsed) throw new Error(L('The SAP review could not be read — run it again (or raise its token limit in Settings → Spec quality).', 'No se pudo leer la revisión en SAP — ejecútela de nuevo (o suba su límite de tokens en Configuración → Calidad de spec).'));
+      await markSapUse('solution_review', sap);
+      // Test data in the project's environment for test data (when it is another one and allows reading data).
+      let testPart = null;
+      if (sapTestEnvCfg && testDataOn()) {
+        setSolReviewRun({ step: L(`Test data in ${sapTestEnvCfg.name}…`, `Datos de prueba en ${sapTestEnvCfg.name}…`) });
+        const tSap = await requireSap(L('SAP review — test data', 'Revisión en SAP — datos de prueba'), { required: true, use: 'test_data' });
+        const tRaw = await callSap(tSap, { feature: 'spec_solution_sap', model: analysisModel,
+          system: 'You are an SAP test lead with live, read-only access to the customer test system. You check that the data of the test scenarios exists. Respond ONLY with a valid JSON object.',
+          messages: [{ role: 'user', content: sanitizeForJson(solutionTestDataPrompt({ caseTitle: caseData.title, specKey: key, md: md.slice(0, 60000),
+            env: sapTestEnvCfg.name, client: sapTestEnvCfg.client, lang: specLang() === 'es' ? 'es' : 'en', maxRows: Math.min(200, Math.max(1, Number(sapTestEnvCfg.testDataMaxRows) || 50)) })) }],
+          max_tokens: Math.min(8000, pol.max_tokens.solution_review) });
+        testPart = parseSolutionReview(tRaw);
+        if (testPart) testPart.findings = testPart.findings.map((f, i) => ({ ...f, id: `D-${String(i + 1).padStart(2, '0')}`, env: sapTestEnvCfg.name }));
+      }
+      const merged = testPart ? { ...parsed,
+        summary: `${parsed.summary}\n\n${L(`Test data (${sapTestEnvCfg.name}):`, `Datos de prueba (${sapTestEnvCfg.name}):`)} ${testPart.summary}`,
+        findings: [...parsed.findings, ...testPart.findings].sort((x, y) => ['critical', 'medium', 'minor'].indexOf(x.severity) - ['critical', 'medium', 'minor'].indexOf(y.severity)) } : parsed;
+      // Dismissals of the previous run are kept for the same finding (same object and area) when the spec did not change.
+      const prev = solReviewRef.current;
+      const dismissedOf = f => (prev?.findings ?? []).find(p => p.dismissed && p.object === f.object && p.area === f.area && (p.system_shows === f.system_shows || p.id === f.id))?.dismissed;
+      merged.findings = merged.findings.map(f => { const d = dismissedOf(f); return d ? { ...f, dismissed: { ...d, carried: true } } : f; });
+      return done({ ...base, at: new Date().toISOString(), env: sap.env, client: sap.client, testEnv: testPart ? sapTestEnvCfg.name : null, reconnects: sap.reconnects, classicList: !!classicMap, ...merged });
+    } catch (e) {
+      return failed(e);
+    }
+  }
+  const solReviewCurrent = (key = solReview?.key) => !!solReview?.at && !solReview.error && !solReview.skipped && !!key && solReview.key === key && solReview.specHash === textHash(specText(key) ?? '');
+  async function dismissSolFinding(id) {
+    if (!solReview) return;
+    const next = { ...solReview, findings: (solReview.findings ?? []).map(f => (f.id === id ? { ...f, dismissed: { by: auth.user?.id ?? null, at: new Date().toISOString() } } : f)) };
+    setSolReview(next);
+    try { await saveAiNotesPatch({ solutionReview: next }); } catch (_) {}
+  }
+  // Customer copy of Specs C / D (lib/customerSpec.js): no generator notes, no Arena hours, no estimate while
+  // the Clean Core level needs a business approval (C / D).
+  const customerCopy = md => customerSafeSpec(md, { lang: specLang() || lang, cleanCoreLevel: (solReviewRef.current ?? solReview)?.clean_core?.level ?? null, policy: pol.customer_export });
   // Corrections from the SAP check still waiting for the consultant (shown like the answer proposals).
   const sapReqProposals = (requirements ?? [])
     .filter(r => !r.outOfScope && r.verified?.verdict === 'corrected' && r.verified.proposedText && !r.verified.decided)
@@ -2210,21 +2456,13 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
   async function verifyQuestionsInSap(qs = questions) {
     const open = (qs ?? []).filter(q => q.status === 'open' && q.text?.trim());
     if (!open.length) return qs;
-    const wantLive = (effectiveBaseCheck || caseLiveCheck === true) && caseLiveCheck !== false;
     const skip = reason => { setQVerify({ at: new Date().toISOString(), skipped: reason }); return qs; };
-    if (!wantLive) return skip(L('the live SAP check is off for this case', 'la verificación SAP en vivo está desactivada para este caso'));
+    if (!sapLiveOn()) return skip(L('the live SAP check is off for this case', 'la verificación SAP en vivo está desactivada para este caso'));
     setQVerify('running');
+    let sap = null;
     try {
-      let connOk = sapConnTest?.ok === true;
-      if (!connOk) {
-        if (!sapConnCfg) return skip(L('no SAP environment is set up for this case or project', 'no hay un ambiente SAP configurado para este caso o proyecto'));
-        const r = await testSapConnection();
-        connOk = r?.ok === true;
-        if (!connOk) return skip(L('the SAP connection failed: ', 'la conexión SAP falló: ') + (r?.message ?? ''));
-      }
-      const mcp = await buildMcpConfig(undefined, { connOk });
-      if (!mcp?.length) return skip(L("the environment's SAP access could not be prepared", 'no se pudo preparar el acceso SAP del ambiente'));
-      const env = sapConnCfg?.name ?? null;
+      sap = await requireSap(L('SAP check of the questions', 'Verificación SAP de las preguntas'));
+      const env = sap.env;
       const inS = inScope(requirements ?? []);
       const prompt = `You have READ-ONLY access to the customer's SAP system through the SAP tools. Below are the questions prepared for the customer of this case. Before they are sent, answer in the system everything the system can answer, so the customer is only asked what only the customer knows.
 
@@ -2234,7 +2472,7 @@ For EACH question decide one verdict:
 - "partial": the system answers part of it. Give what it answers and rewrite the question with ONLY what the customer must still decide.
 - "customer": only the customer can answer (business decisions, scope, approvals, dates, production volumes, roles, test scenarios, naming codes of their project). Leave it.
 Know SAP customer exits (SMOD / CMOD): MODSAP lists the components an enhancement OFFERS (function exits E, screen exits S, menu exits C, customer includes T such as CI_*). Customer includes and the subscreens of screen exits (function group SAPLX*) do not exist until the customer creates them from CMOD — their absence is expected, not a contradiction, and creating them is not a modification. Check which enhancement projects use an enhancement in MODACT / MODATTR, and the include of a function exit in the function module's source (e.g. EXIT_SAPLCATS_006 → INCLUDE ZXCATU..).
-${sapVerifyRules(pol)}Verify, never guess: use the tools (searchObject, objectStructure, ddicElement, getObjectSource, runQuery / tableContents with SELECT on DD02L, DD03L, DD07L, DD12L, MODSAP, MODACT, TFDIR, CVERS, SEOCOMPO, …). Base every verdict except "customer" on what a tool returned, and quote it in "evidence" (tool, object or query, and the result). If a check fails or is not possible, use "customer". Never create, change, activate, lock or release anything.
+${sapVerifyRulesText(pol, ssCtx.settings, caseData.project_id)}Verify, never guess: use the tools (searchObject, objectStructure, ddicElement, getObjectSource, runQuery / tableContents with SELECT on DD02L, DD03L, DD07L, DD12L, MODSAP, MODACT, TFDIR, CVERS, SEOCOMPO, …). Base every verdict except "customer" on what a tool returned, and quote it in "evidence" (tool, object or query, and the result). If a check fails or is not possible, use "customer". Never create, change, activate, lock or release anything.
 
 CASE: ${caseData.title}
 ${caseData.description ? `Description: ${String(caseData.description).slice(0, 1500)}\n` : ''}${inS.length ? `Requirements:\n${inS.map(r => `- ${r.id}: ${r.text}`).join('\n')}\n` : ''}
@@ -2242,10 +2480,10 @@ QUESTIONS:
 ${open.map(q => `- ${q.id} [${q.area ?? ''} · ${q.kind ?? ''}] ${q.text}${q.sources ? `\n  Sources: ${q.sources}` : ''}`).join('\n')}
 
 Respond with ONLY a JSON array, one item per question, no markdown fences:
-[{ "id": "Q-01", "verdict": "resolved" | "refuted" | "partial" | "customer", "answer": "the fact found / why the premise is wrong / the part answered (empty for customer)", "evidence": "tool + object or query → result", "question": "the rewritten question (only for partial)" }]${jsonLangNote(specLang())}`;
-      const raw = await callClaude({ feature: 'spec_questions_sap', model: analysisModel,
+[{ "id": "Q-01", "verdict": "resolved" | "refuted" | "partial" | "customer", "answer": "the fact found / why the premise is wrong / the part answered (empty for customer)", "evidence": "tool + object or query → result", "question": "the rewritten question (only for partial)" }]${mixedLangNote(specLang(), lang, ['answer', 'question'], ['evidence'])}`;
+      const raw = await callSap(sap, { feature: 'spec_questions_sap', model: analysisModel,
         system: 'You are an SAP technical consultant with live, read-only access to the customer system. You check questions against the system before they are sent to the customer. Respond ONLY with a valid JSON array.',
-        messages: [{ role: 'user', content: prompt }], max_tokens: pol.max_tokens.question_verify, mcp_servers: mcp });
+        messages: [{ role: 'user', content: prompt }], max_tokens: pol.max_tokens.question_verify });
       const parsed = parseJsonArray(raw, 'questions');
       if (!parsed) throw new Error(L('The SAP check of the questions could not be read — run it again.', 'No se pudo leer la verificación SAP de las preguntas — ejecútela de nuevo.'));
       const at = new Date().toISOString();
@@ -2265,12 +2503,13 @@ Respond with ONLY a JSON array, one item per question, no markdown fences:
         return q;
       });
       setQuestions(next);
-      await saveAiNotesPatch({ questions: next, questionsSapCheck: { at, env, ...count } });
+      await saveAiNotesPatch({ questions: next, questionsSapCheck: { at, env, ...count, reconnects: sap.reconnects } });
       setQVerify({ at, env, ...count });
+      await markSapUse('questions', sap);
       return next;
     } catch (e) {
       setQVerify({ at: new Date().toISOString(), error: e.message });
-      return qs;
+      return isSapRequiredError(e) ? null : qs;
     }
   }
   async function handleExtractQuestions(opts = {}) {
@@ -2316,7 +2555,11 @@ ${JSON.stringify(pol.question_areas.map(a => [a.key, a.label_en])) === JSON.stri
     } catch (e) { setQError(e.message); }
     setQLoading(false);
     // What the connected SAP system can answer is answered there, not sent to the customer.
-    if (result && pol.auto_steps.verify_questions_in_sap) result = (await verifyQuestionsInSap(result)) ?? result;
+    if (result && pol.auto_steps.verify_questions_in_sap) {
+      const v = await verifyQuestionsInSap(result);
+      if (v === null) return null;   // the live SAP check was required and SAP did not answer: no review on unchecked questions
+      result = v;
+    }
     // Global review of the whole analysis, right after the questions.
     if (result && pol.auto_steps.review_after_questions) await handleGlobalReview({ summary: summaryIn, reqs, questions: result });
     return result;
@@ -2409,7 +2652,7 @@ SPECIFICATION: ${specState}`;
       const conds = signoffConditions().map(c => c.key === 'coverage'
         ? { ...c, ok: cv.stats.total > 0 && cv.checked && cv.current && cv.stats.coverageOk, detail: cv.checked ? `${cv.stats.pct}% — ${cv.stats.openGaps.length} ${L('open gaps', 'brechas abiertas')}` : c.detail }
         : c);
-      const gaps = cv.stats.rows.filter(r => r.status !== 'covered');
+      const gaps = cv.stats.rows.filter(r => r.status !== 'covered' && r.status !== 'assumed');
       const prompt = `You are reviewing, as a senior SAP consultant, the documents just generated for this case, before the consultant signs them off and sends them to the customer.
 Write a concise review in ${lang === 'es' ? 'Spanish' : 'English'} with EXACTLY these sections (markdown):
 
@@ -2433,10 +2676,11 @@ Be specific (requirement and question ids, objects). No introduction, no closing
 
 CASE: ${caseData.title}
 
-COVERAGE of Spec ${key.toUpperCase()}: ${cv.checked ? `${cv.stats.pct}% (${cv.stats.covered}/${cv.stats.total})${cv.current ? '' : ' — checked on an older version'}` : 'not checked'}.
-GAPS:
+COVERAGE of Spec ${key.toUpperCase()}: ${cv.checked ? `${cv.stats.pct}% (${cv.stats.covered} covered + ${cv.stats.assumed} left out on purpose by accepted assumptions, of ${cv.stats.total})${cv.current ? '' : ' — checked on an older version'}` : 'not checked'}.
+${cv.stats.assumed ? `LEFT OUT BY ACCEPTED ASSUMPTIONS (not gaps: they wait on the customer's answer — do not list them as gaps):\n${cv.stats.rows.filter(r => r.status === 'assumed').map(r => `- ${r.id} (${(r.via ?? []).join(', ')}): ${r.note ?? ''}`).join('\n')}\n` : ''}GAPS:
 ${gaps.map(r => `- ${r.id} (${r.status}): ${r.text}\n  NOTE: ${r.note ?? ''}${cv.stats.accepted?.[r.id] ? ' [gap accepted]' : ''}`).join('\n') || '- none'}
 ${cv.violations?.length ? `PROJECT RULES NOT MET:\n${cv.violations.map(v => `- ${v.text}: ${v.detail ?? ''}`).join('\n')}` : ''}
+${solReview?.key === key && !solReview.error && !solReview.skipped ? `${solutionReviewPromptBlock(solReview)}${solReview.specHash === textHash(md) ? '' : '\n(reviewed on an older version of the spec)'}\nList the critical findings of the SAP review under "Quality and consistency" and in the next steps.` : 'SAP REVIEW OF THE SOLUTION: not run on this spec — recommend running it before the sign-off.'}
 
 PENDING QUESTIONS (${pending.length} of ${live.length}):
 ${pending.map(q => `- ${q.id} [${q.area ?? ''}] ${q.text}${q.assumption ? ` — assumption used: ${q.assumption}` : ''}`).join('\n') || '- none'}
@@ -2493,25 +2737,37 @@ ${md.slice(0, pol.review_spec_chars)}`;
     }).catch(() => {});
   }, [specLoading, caseData.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // One link per area (or one for all): only the questions not answered yet (open or on an assumption).
-  async function sendQuestionsLink(area = null, ids = null) {
+  // The send icon opens the send card (recipients, copy link, e-mail); the link is created on the first copy / send.
+  // An existing pending link (link) opens the same card to copy it again or e-mail it.
+  function askableFor(area) {
     let list = askableQuestions(questions);
     if (area) list = list.filter(q => areaOf(q, pol.question_areas) === area);
-    if (ids) list = list.filter(q => ids.includes(q.id));
-    if (!list.length) return;
-    try {
-      const { data, error } = await supabase.from('spec_question_links').insert({
-        case_id: caseData.id, case_title: caseData.title ?? '',
-        questions: list.map(q => ({ id: q.id, kind: q.kind, area: areaOf(q, pol.question_areas), text: q.text, sources: q.sources, assumption: q.assumption })),
-        platform: { name: ssCtx.settings['platform_name'] || 'Arena Solution Platform', tagline: ssCtx.settings['platform_tagline'] || 'SAP Solutions', lang: specLang(), area: area ?? null,
-          ...(area ? { area_label: [qAreaName(area, 'en', pol.question_areas), qAreaName(area, 'es', pol.question_areas)] } : {}) },
-      }).select().single();
-      if (error) throw error;
-      await copyQuestionsLink(data);
-      supabase.rpc('spec_questions_notify', { p_link: data.id }).then(() => {}, () => {});   // in-app notice to the customer users
-      await loadQuestionLinks();
-    } catch (e) { setQError(e.message); }
+    return list;
+  }
+  function sendQuestionsLink(area = null, link = null) {
+    if (!link && !askableFor(area).length) return;
+    setQSend({ area: link ? (link.platform?.area ?? null) : area, link, count: link ? (link.questions ?? []).length : askableFor(area).length });
+  }
+  async function createQuestionsLink(area = null) {
+    const list = askableFor(area);
+    if (!list.length) throw new Error(L('No unanswered questions to send.', 'No hay preguntas sin responder para enviar.'));
+    const { data, error } = await supabase.from('spec_question_links').insert({
+      case_id: caseData.id, case_title: caseData.title ?? '',
+      questions: list.map(q => ({ id: q.id, kind: q.kind, area: areaOf(q, pol.question_areas), text: q.text, sources: q.sources, assumption: q.assumption })),
+      // lang: the language of the user who sends the link (the page is shown in it).
+      platform: { name: ssCtx.settings['platform_name'] || 'Arena Solution Platform', tagline: ssCtx.settings['platform_tagline'] || 'SAP Solutions', lang, area: area ?? null,
+        ...(area ? { area_label: [qAreaName(area, 'en', pol.question_areas), qAreaName(area, 'es', pol.question_areas)] } : {}),
+        // Names of the categories (one card per category on the page).
+        area_labels: Object.fromEntries([...new Set(list.map(q => areaOf(q, pol.question_areas)))].map(a => [a, [qAreaName(a, 'en', pol.question_areas), qAreaName(a, 'es', pol.question_areas)]])) },
+    }).select().single();
+    if (error) throw error;
+    supabase.rpc('spec_questions_notify', { p_link: data.id }).then(() => {}, () => {});   // in-app notice to the customer users
+    loadQuestionLinks();
+    return data;
   }
   async function copyQuestionsLink(l) {
+    // The page is shown in the language of whoever copies the link to send it.
+    if (l.platform?.lang !== lang) supabase.from('spec_question_links').update({ platform: { ...(l.platform ?? {}), lang } }).eq('id', l.id).then(() => loadQuestionLinks(), () => {});
     try { await navigator.clipboard.writeText(`${window.location.origin}/questions/${l.token}`); } catch (_) {}
     setQCopied(l.id); setTimeout(() => setQCopied(null), 2500);
   }
@@ -2544,6 +2800,10 @@ ${md.slice(0, pol.review_spec_chars)}`;
     if (!md || !list.length) return null;
     setReqLoading('check'); setReqError(null);
     let result = null;
+    // Open questions generated on their assumption (acknowledged): what the spec leaves out because of them is
+    // not a gap of the spec ("assumed"), it waits on the customer's answer.
+    const ackQs = (questions ?? []).filter(q => q.status === 'acknowledged' && String(q.assumption ?? '').trim());
+    const ackIds = new Set(ackQs.map(q => q.id));
     try {
       const prompt = `Check whether this SAP specification covers each customer requirement.
 
@@ -2556,9 +2816,11 @@ ${md}
 For EACH requirement id answer:
 - "covered": the spec explicitly and fully specifies it (where: the section / object that does);
 - "partial": it is mentioned but incomplete or ambiguous (note: what is missing);
-- "missing": the spec does not address it (an open question listed in the spec counts as "partial").
+- "assumed": the spec deliberately leaves it out or limits it BECAUSE of one of the accepted assumptions below, and says so (e.g. "out of the estimate, pending Q-15"); the part the assumption does not touch must be complete — otherwise it is "partial". Put the question ids in "via";
+- "missing": the spec does not address it (an open question listed in the spec counts as "partial", unless it is one of the accepted assumptions below).
+${ackQs.length ? `\nACCEPTED ASSUMPTIONS (open questions the consultant decided to generate on; the spec follows them on purpose):\n${ackQs.map(q => `- ${q.id}: ${q.text}\n  Assumption: ${q.assumption}`).join('\n')}\n` : '\nThere are no accepted assumptions: never use "assumed".\n'}
 Respond with ONLY a JSON array, no markdown fences:
-[{ "id": "REQ-01", "status": "covered" | "partial" | "missing", "where": "section / object", "note": "what is missing (empty if covered)" }]${jsonLangNote(lang)}`;
+[{ "id": "REQ-01", "status": "covered" | "partial" | "assumed" | "missing", "where": "section / object", "note": "what is missing (empty if covered); for assumed: what the assumption leaves out", "via": ["Q-15"] }]${jsonLangNote(lang)}`;
       const raw = await callClaude({ feature: 'spec_coverage', model: analysisModel,
         system: 'You are a strict SAP QA reviewer. Only mark a requirement covered when the specification really specifies it. Respond ONLY with a valid JSON array.',
         messages: [{ role: 'user', content: prompt }], max_tokens: pol.max_tokens.coverage });
@@ -2566,7 +2828,13 @@ Respond with ONLY a JSON array, no markdown fences:
       noteTrunc('coverage', items);
       if (!items) throw new Error(L('The coverage result could not be read — run it again.', 'No se pudo leer el resultado de la cobertura — ejecútelo de nuevo.'));
       const prev = reqCoverage?.[key]?.accepted ?? {};
-      const next = { ...reqCoverage, [key]: { at: new Date().toISOString(), specHash: textHash(md), items: items.map(i => ({ id: String(i.id), status: ['covered', 'partial', 'missing'].includes(i.status) ? i.status : 'missing', where: i.where ?? '', note: i.note ?? '' })), accepted: prev } };
+      const next = { ...reqCoverage, [key]: { at: new Date().toISOString(), specHash: textHash(md), items: items.map(i => {
+        let status = ['covered', 'partial', 'assumed', 'missing'].includes(i.status) ? i.status : 'missing';
+        // "assumed" only through an accepted assumption that is still open; else it is a gap.
+        const via = [...new Set([...(Array.isArray(i.via) ? i.via : []), ...(`${i.note ?? ''} ${i.where ?? ''}`.match(/\bQ-\d+\b/g) ?? [])].map(String))].filter(id => ackIds.has(id));
+        if (status === 'assumed' && !via.length) status = 'partial';
+        return { id: String(i.id), status, where: i.where ?? '', note: i.note ?? '', ...(status === 'assumed' ? { via } : {}) };
+      }), accepted: prev } };
       setReqCoverage(next);
       await saveAiNotesPatch({ reqCoverage: next });
       result = next[key];
@@ -2589,9 +2857,9 @@ Respond with ONLY a JSON array, no markdown fences:
     return { stats: coverageStats(requirements, cov, violations, covGate), checked: !!cov?.at, current: !!cov?.at && cov.specHash === textHash(md), violations };
   }
   // Regenerate the spec closing its open gaps and rule violations, then check it again.
-  async function handleFixGaps(key) {
+  async function handleFixGaps(key, { extra = '' } = {}) {
     const md = specText(key);
-    const { stats } = coverageFor(key);
+    const { stats, checked } = coverageFor(key);
     if (!md) return;
     // An approved spec is not rewritten: the approved text would no longer be the one in force. Accept the gaps
     // with a reason, or reopen the spec as a new version first.
@@ -2602,17 +2870,23 @@ Respond with ONLY a JSON array, no markdown fences:
     }
     setReqLoading('fix'); setReqError(null);
     try {
-      const gaps = stats.openGaps.map(g => `- ${g.id}: ${g.text}${g.note ? ` — missing: ${g.note}` : ''}`);
+      // Live SAP check required by the configuration: the corrected spec is written with the SAP tools
+      // (what it adds about the system is read there); without SAP it stops and the spec stays as it is.
+      const fixSap = await requireSap(L('Fix gaps', 'Corregir brechas'));
+      const gaps = (checked ? stats.openGaps : []).map(g => `- ${g.id}: ${g.text}${g.note ? ` — missing: ${g.note}` : ''}`);
       const rules = stats.openRules.map(v => `- ${v.text} — ${v.detail}`);
       const docBlocks = await buildAllDocBlocks();
       const prompt = `Below is the current specification. A coverage review found these gaps. Return the COMPLETE corrected specification (same sections, same format, same language) that closes every gap: specify each missing or partial requirement from the attached customer documents, add the objects the project rules require (marked "(regla del proyecto)") to the technical objects table, and keep everything else that is correct. Keep the Complexity column and do not write hours. Update the "Trazabilidad de requerimientos" section. If a requirement truly cannot be resolved from the documents, list it under Assumptions / Next Steps as an open question with its id.
-${gaps.length ? `\nREQUIREMENT GAPS:\n${gaps.join('\n')}` : ''}${rules.length ? `\nPROJECT RULE VIOLATIONS:\n${rules.join('\n')}` : ''}${requirementsPromptBlock(requirements)}${questionsPromptBlock(questions)}${specDecision ? `\n${decisionContextBlock(specDecision)}\nA requirement or answer that contradicts the customer decision is not closed by going back to a rejected approach: keep the chosen alternative and list the conflict as an open point.` : ''}${rulesPromptBlock(activeRules(ssCtx.settings, caseData.project_id))}
+${gaps.length ? `\nREQUIREMENT GAPS:\n${gaps.join('\n')}` : ''}${rules.length ? `\nPROJECT RULE VIOLATIONS:\n${rules.join('\n')}` : ''}${solReview?.key === key ? solutionReviewPromptBlock(solReview) : ''}${requirementsPromptBlock(requirements)}${questionsPromptBlock(questions)}${specDecision ? `\n${decisionContextBlock(specDecision)}\nA requirement or answer that contradicts the customer decision is not closed by going back to a rejected approach: keep the chosen alternative and list the conflict as an open point.` : ''}${extra.trim() ? `\nADDITIONAL INSTRUCTIONS FROM THE TEAM (e.g. findings of an external review or decisions already taken) — apply them; anything about the system they state must be checked in SAP before it is written:\n${extra.trim().slice(0, 8000)}` : ''}${rulesPromptBlock(activeRules(ssCtx.settings, caseData.project_id))}
 
 CURRENT SPECIFICATION:
 ${md}`;
-      const raw = await callClaude({ feature: 'spec', model: genModel,
-        system: 'You are an SAP functional consultant. Return only the full corrected functional specification in markdown.',
-        messages: [{ role: 'user', content: docBlocks.length ? [...docBlocks, { type: 'text', text: sanitizeForJson(prompt) }] : sanitizeForJson(prompt) }], max_tokens: profileMaxTokens(ssCtx.settings, activeProfile, 'max_tokens') });
+      const fixContent = docBlocks.length ? [...docBlocks, { type: 'text', text: sanitizeForJson(prompt) }] : sanitizeForJson(prompt);
+      const fixSys = 'You are an SAP functional consultant. Return only the full corrected functional specification in markdown.';
+      const raw = fixSap.live
+        ? await liveSpecCall(fixSap, `${fixSys} You have live, read-only SAP access via tools: check in the system every technical fact you add or change.`, fixContent, profileMaxTokens(ssCtx.settings, activeProfile, 'max_tokens'))
+        : await callClaude({ feature: 'spec', model: genModel, system: fixSys, messages: [{ role: 'user', content: fixContent }], max_tokens: profileMaxTokens(ssCtx.settings, activeProfile, 'max_tokens') });
+      if (fixSap.live) await markSapUse('fix_gaps', fixSap);
       const fixed = checkSpecText(raw);
       const calc = withCalculatedHours(key === 'c' ? { c: fixed, d: aiSpecD } : { a: fixed });
       const newMd = calc[key];
@@ -2630,6 +2904,7 @@ ${md}`;
         sapCheck, proposalCheck, { keepPrototype: true }).catch(() => {});
       setReqLoading(null);
       if (pol.auto_steps.coverage_after_fix_gaps) await handleCheckCoverage(key, newMd);
+      if (pol.auto_steps.solution_review_after_fix_gaps) await reviewSolutionInSap(key, newMd).catch(() => {});
       if (pol.auto_steps.review_after_fix_gaps) await handleGenerationReview({ key, text: newMd }).catch(() => {});
     } catch (e) { setReqError(e.message); setReqLoading(null); }
   }
@@ -2662,7 +2937,18 @@ ${md}`;
       { key: 'answers_in_spec', ok: late.length === 0,
         label: L('The spec includes every answer received', 'La spec incluye todas las respuestas recibidas'),
         detail: late.length ? L(`Answers after the last generation: ${late.map(q => q.id).join(', ')} — regenerate`, `Respuestas posteriores a la última generación: ${late.map(q => q.id).join(', ')} — regenere`) : '' },
-    ].map(c => ({ ...c, mode: pol.signoff.conditions[c.key] ?? 'required' }));   // 'warn': shown, does not block
+      (() => {
+        const cur = solReviewCurrent(key);
+        const crit = cur ? (solReview.findings ?? []).filter(f => !f.dismissed && f.severity === 'critical') : [];
+        return { key: 'solution_review', ok: cur && crit.length === 0,
+          label: L('Solution reviewed in SAP on the current spec, no critical findings', 'Solución revisada en SAP sobre la spec actual, sin hallazgos críticos'),
+          detail: !solReview?.at ? L('Not reviewed', 'Sin revisar') : solReview.skipped || solReview.error ? (solReview.skipped || solReview.error)
+            : !cur ? L('Reviewed on an older version of the spec', 'Revisada sobre una versión anterior de la spec')
+            : crit.length ? L(`${crit.length} critical: ${crit.map(f => f.id).join(', ')}`, `${crit.length} críticos: ${crit.map(f => f.id).join(', ')}`)
+            : `Clean Core ${solReview.clean_core?.level ?? '?'}` };
+      })(),
+    // With the live SAP check on, the SAP review of the solution is always required for the sign-off.
+    ].map(c => ({ ...c, mode: c.key === 'solution_review' && sapLiveOn() ? 'required' : pol.signoff.conditions[c.key] ?? 'required' }));   // 'warn': shown, does not block
   }
   const signoffValid = () => !!signoff?.at && signoff.specHash === specsHash();
   // Analysis steps run AFTER the last spec generation: the spec does not include them yet, and
@@ -3580,8 +3866,9 @@ ${mdToHtml(markdownContent)}
 
   async function handleDownloadSpec() {
     if (!selectedSpec) return;
-    const content = selectedSpec === 'b' ? aiSpecB : selectedSpec === 'c' ? aiSpecC : selectedSpec === 'd' ? aiSpecD : aiSpecA;
-    if (!content) return;
+    const rawContent = selectedSpec === 'b' ? aiSpecB : selectedSpec === 'c' ? aiSpecC : selectedSpec === 'd' ? aiSpecD : aiSpecA;
+    if (!rawContent) return;
+    const content = selectedSpec === 'c' || selectedSpec === 'd' ? customerCopy(rawContent) : rawContent;
     setDownloadingPdf(true);
     try {
       const _dL2 = lang === 'es' ? 'es-MX' : lang === 'fr' ? 'fr-FR' : lang === 'pt' ? 'pt-BR' : lang === 'de' ? 'de-DE' : 'en-US';
@@ -3631,6 +3918,8 @@ ${mdToHtml(markdownContent)}
       const _dL4 = lang === 'es' ? 'es-MX' : lang === 'fr' ? 'fr-FR' : lang === 'pt' ? 'pt-BR' : lang === 'de' ? 'de-DE' : 'en-US';
       const dateLong = new Date().toLocaleDateString(_dL4, { year: 'numeric', month: 'long', day: 'numeric' });
       const valSection = buildValidationMarkdown(sap, proposal);
+      // The internal validation (score, risk, concerns) is for the team: not in the customer documents.
+      const custVal = pol.customer_export.strip_preamble ? '' : valSection;
       const baseMeta = [
         { label: t("spec.label_case_id"),  value: '#' + ((caseData.id ?? '').slice(0, 8) || '—') },
         { label: t("label.sap_area"),      value: caseData.area_sap ?? '—' },
@@ -3640,8 +3929,8 @@ ${mdToHtml(markdownContent)}
       const specs = [
         { key: 'a', content: valSection + specA, prefix: 'SpecA_CustomABAP',       note: 'ABAP (auto-generated)',                  title: 'ABAP' },
         { key: 'b', content: valSection + specB, prefix: 'SpecB_StandardSAP',      note: 'SAP (auto-generated)',                   title: 'SAP' },
-        { key: 'c', content: valSection + specC, prefix: 'SpecC_PropuestaCliente', note: 'Customer (auto-generated)',              title: 'Customer' },
-        ...(specD ? [{ key: 'd', content: valSection + specD, prefix: 'SpecD_EspecCliente', note: 'Client Spec (auto-generated)', title: 'Client Spec' }] : []),
+        { key: 'c', content: custVal + customerCopy(specC), prefix: 'SpecC_PropuestaCliente', note: 'Customer (auto-generated)',              title: 'Customer' },
+        ...(specD ? [{ key: 'd', content: custVal + customerCopy(specD), prefix: 'SpecD_EspecCliente', note: 'Client Spec (auto-generated)', title: 'Client Spec' }] : []),
       ];
       const newUrls = { a: null, b: null, c: null, d: null };
       for (const s of specs) {
@@ -3727,6 +4016,7 @@ ${mdToHtml(markdownContent)}
           setQuestions(Array.isArray(nd.questions) ? nd.questions : []);
           setGlobalReview(nd.globalReview?.md ? nd.globalReview : null);
           setGenReview(nd.generationReview?.md ? nd.generationReview : null);
+          setSolReview(nd.solutionReview?.at ? nd.solutionReview : null);
           setSignoff(nd.signoff ?? null);
           if (nd.docLang) docLangRef.current = nd.docLang;
           if (Array.isArray(nd.docOrder)) { docOrderRef.current = nd.docOrder; setDocOrderState(nd.docOrder); }
@@ -4109,12 +4399,7 @@ Important: Use realistic Z object names, actual SAP table names (BKPF, BSEG, KNA
       const _projEnvs = caseData.project_id ? _envsOf(_allSap[`proj_${caseData.project_id}`]) : [];
       const clientSapData = _allSap[caseData.customer_id ?? caseData.client_id] ?? _allSap[caseData.client_id] ?? {};
       const sapEnvs = _projEnvs.length ? _projEnvs : _envsOf(clientSapData);
-      const selectedEnvId = (sapCaseEnvRow?.value ?? {})[caseData.id]
-        ?? (sapProjEnvRow?.value ?? {})[caseData.project_id]
-        ?? null;
-      const sapCfg = selectedEnvId
-        ? (sapEnvs.find(e => e.id === selectedEnvId) ?? sapEnvs[0] ?? null)
-        : (sapEnvs[0] ?? null);
+      const sapCfg = pickEnv(sapEnvs, 'verify', { caseEnvId: (sapCaseEnvRow?.value ?? {})[caseData.id] ?? null, projectEnvId: (sapProjEnvRow?.value ?? {})[caseData.project_id] ?? null });
       // Resolution order: template disable > per-case (if allowed) > per-environment > project (if allowed) > client > global
       const envLiveCheck = sapCfg?.liveCheckOnGenerate;
       const projectLiveCheckValGen = (ssCtx.settings['sap_project_live_check'] ?? {})[caseData.project_id] ?? null;
@@ -4274,15 +4559,23 @@ Important: Use realistic Z object names, actual SAP table names (BKPF, BSEG, KNA
       // All available envs: project first, then client as fallback
       const allEnvs = projEnvs.length > 0 ? projEnvs : clientEnvs;
 
-      // Case env selection overrides project selection; both point to an env ID within allEnvs
-      const selectedEnvId = (sapCaseEnvRow?.value ?? {})[caseData.id]
-        ?? (sapProjEnvRow?.value ?? {})[caseData.project_id]
-        ?? null;
-      const sapCfg = selectedEnvId
-        ? (allEnvs.find(e => e.id === selectedEnvId) ?? allEnvs[0] ?? null)
-        : (allEnvs[0] ?? null);
+      // Environment for the analysis and checks: the case's own choice, then the project's environment for
+      // "Analysis and checks" (Uses of the environments), then the project default. Test data: the project's
+      // environment for test data when it is another one.
+      const _envIds = { caseEnvId: (sapCaseEnvRow?.value ?? {})[caseData.id] ?? null, projectEnvId: (sapProjEnvRow?.value ?? {})[caseData.project_id] ?? null };
+      const sapCfg = pickEnv(allEnvs, 'verify', _envIds);
+      const _testEnv = envForUse(allEnvs, 'test_data');
+      const _withVpn = async env => {
+        let u = env.proxyUrl?.trim() || null;
+        if (!u && env.connectionId) {
+          const { data: conn } = await supabase.from('db_connections').select('db_type, meta').eq('id', env.connectionId).maybeSingle();
+          if (conn?.db_type === 'vpn') u = conn.meta?.proxy_url?.trim() || null;
+        }
+        return { ...env, ...(u ? { _vpnProxyUrl: u } : {}) };
+      };
+      setSapTestEnvCfg(_testEnv?.host && _testEnv.id !== sapCfg?.id ? await _withVpn(_testEnv) : null);
       setSapEnvChoice({
-        envs: allEnvs.map(e => ({ id: e.id, name: e.name || e.label || e.host, client: e.client, envType: e.envType })),
+        envs: allEnvs.map(e => ({ id: e.id, name: e.name || e.label || e.host, client: e.client, envType: e.envType, uses: e.uses ?? [] })),
         caseEnvId: (sapCaseEnvRow?.value ?? {})[caseData.id] ?? null,
         projectEnvId: (sapProjEnvRow?.value ?? {})[caseData.project_id] ?? null,
         activeId: sapCfg?.id ?? null,
@@ -4316,22 +4609,14 @@ Important: Use realistic Z object names, actual SAP table names (BKPF, BSEG, KNA
     }
   }
 
-  async function testSapConnection(cfgOverride = null) {
-    // Only a settings object counts as an override (never a click event).
-    const baseCfg = (cfgOverride && typeof cfgOverride === 'object' && cfgOverride.host) ? cfgOverride : sapConnCfg;
-    if (!baseCfg || sapConnTest === 'testing') return null;
-    lastConnTestRef.current = null;
+  // Connection test of one environment, without touching the screen state: { result, resolvedCfg }.
+  // Auto-refreshes the tunnel URL from vm_tunnel_registry so a restarted cloudflared never requires a manual
+  // settings update (User VPN mode: always the latest registry URL). Same route as Check Infrastructure: in
+  // ABAP ADT mode the ADT bridge (it runs the project's VPN and fills in the saved SAP password); otherwise the
+  // SAP MCP server. The registry only replaces an empty or temporary (trycloudflare) address.
+  async function probeSap(baseCfg) {
     // Counted for the VM cost share of this case (Costs tab).
     supabase.rpc('log_sap_op', { p_case: caseData.id, p_kind: 'connection_test' }).then(() => {}, () => {});
-    setSapConnTest('testing');
-    const lsKey = `sap_test_${caseData.id}`;
-
-    // Auto-refresh tunnel URL from vm_tunnel_registry so a restarted cloudflared never
-    // requires a manual settings update before the live check or spec generation.
-    // In User VPN mode, always use the latest registry URL (laptop's start-local.sh tunnel).
-    // Same route as Check Infrastructure: in ABAP ADT mode the ADT bridge (it runs the
-    // project's VPN and fills in the saved SAP password); otherwise the SAP MCP server.
-    // The registry only replaces an empty or temporary (trycloudflare) address.
     let resolvedCfg = baseCfg;
     const isAdtEnv = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(baseCfg.mcp_type);
     let mcpBase = '';
@@ -4347,78 +4632,45 @@ Important: Use realistic Z object names, actual SAP table names (BKPF, BSEG, KNA
     } else {
       const current = (baseCfg.mcp_server_url?.trim() || sapMcpServerUrl || '').replace(/\/mcp\/?$/, '');
       const resolved = baseCfg.vpn_mode === 'user' ? await resolveVmUrl('') || current : await resolveVmUrl(current);
-      if (resolved && resolved !== current.replace(/\/$/, '')) {
-        resolvedCfg = { ...baseCfg, mcp_server_url: resolved };
-        setSapConnCfg(resolvedCfg);
-      }
+      if (resolved && resolved !== current.replace(/\/$/, '')) resolvedCfg = { ...baseCfg, mcp_server_url: resolved };
       mcpBase = (resolved || '').replace(/\/mcp\/?$/, '').replace(/\/$/, '').trim();
     }
+    const httpMsg = status => (status === 401 ? 'HTTP 401 — Wrong username, password or client (MANDT).'
+      : status === 403 ? 'HTTP 403 — User lacks ADT authorizations.'
+      : status === 404 ? 'HTTP 404 — ADT service not active (check SICF).' : null);
     try {
       if (mcpBase) {
         // Route through MCP server — server-side, bypasses CORS, uses VM's VPN access
         const r = await fetch(`${mcpBase}/sap-info`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...(await bridgeAuthHeaders(mcpBase)) },
-          body: JSON.stringify({
-            host:     resolvedCfg.host,
-            username: resolvedCfg.username,
-            password: resolvedCfg.password,
-            client:   resolvedCfg.client || '100',
-          }),
+          body: JSON.stringify({ host: resolvedCfg.host, username: resolvedCfg.username, password: resolvedCfg.password, client: resolvedCfg.client || '100' }),
           signal: AbortSignal.timeout(42000),
         }).then(res => res.json()).catch(e => ({ ok: false, error: e.message }));
-        if (r?.ok) {
-          const next = {
-            ok: true,
-            info: r.systemInfo || `Connected (${resolvedCfg.host})`,
-            capabilities: r.capabilities ?? [],
-            components:   r.components ?? [],
-            sid: r.debug?.sid ?? null,
-          };
-          setSapConnTest(next); lastConnTestRef.current = next;
-          try { localStorage.setItem(lsKey, JSON.stringify(next)); } catch {}
-        } else {
-          const status = r?.status;
-          const msg = status === 401 ? 'HTTP 401 — Wrong username, password or client (MANDT).'
-            : status === 403 ? 'HTTP 403 — User lacks ADT authorizations.'
-            : status === 404 ? 'HTTP 404 — ADT service not active (check SICF).'
-            : r?.error || `HTTP ${status || 'error'}`;
-          const next = { ok: false, message: msg };
-          setSapConnTest(next); lastConnTestRef.current = next;
-          try { localStorage.setItem(lsKey, JSON.stringify(next)); } catch {}
-        }
-      } else {
-        // Fallback: direct browser → SAP via sapLiveCheck (CORS-limited, no VPN)
-        const result = await sapLiveCheck(sapConnCfg);
-        if (result && !result.error) {
-          const next = {
-            ok: true,
-            info: result.systemInfo ?? result.description ?? 'Connected',
-            capabilities: result.capabilities ?? [],
-            components:   result.components ?? [],
-            sid: result.sid ?? null,
-          };
-          setSapConnTest(next); lastConnTestRef.current = next;
-          try { localStorage.setItem(lsKey, JSON.stringify(next)); } catch {}
-        } else {
-          const status = result?.error;
-          const msg = status === 401 ? 'HTTP 401 — Wrong username, password or client (MANDT).'
-            : status === 403 ? 'HTTP 403 — User lacks ADT authorizations.'
-            : status === 404 ? 'HTTP 404 — ADT service not active (check SICF).'
-            : status ? `HTTP ${status} — SAP returned an error.`
-            : result?.message ? `Proxy error: ${result.message}`
-            : 'Connection failed.';
-          const next = { ok: false, message: msg };
-          setSapConnTest(next); lastConnTestRef.current = next;
-          try { localStorage.setItem(lsKey, JSON.stringify(next)); } catch {}
-        }
+        if (r?.ok) return { resolvedCfg, result: { ok: true, info: r.systemInfo || `Connected (${resolvedCfg.host})`, capabilities: r.capabilities ?? [], components: r.components ?? [], sid: r.debug?.sid ?? null } };
+        return { resolvedCfg, result: { ok: false, message: httpMsg(r?.status) || r?.error || `HTTP ${r?.status || 'error'}` } };
       }
+      // Fallback: direct browser → SAP via sapLiveCheck (CORS-limited, no VPN)
+      const result = await sapLiveCheck(baseCfg);
+      if (result && !result.error) return { resolvedCfg, result: { ok: true, info: result.systemInfo ?? result.description ?? 'Connected', capabilities: result.capabilities ?? [], components: result.components ?? [], sid: result.sid ?? null } };
+      const status = result?.error;
+      return { resolvedCfg, result: { ok: false, message: httpMsg(status) || (status ? `HTTP ${status} — SAP returned an error.` : result?.message ? `Proxy error: ${result.message}` : 'Connection failed.') } };
     } catch (e) {
-      const next = { ok: false, message: e.message };
-      setSapConnTest(next); lastConnTestRef.current = next;
-      try { localStorage.setItem(lsKey, JSON.stringify(next)); } catch {}
+      return { resolvedCfg, result: { ok: false, message: e.message } };
     }
-    return lastConnTestRef.current;
+  }
+  async function testSapConnection(cfgOverride = null) {
+    // Only a settings object counts as an override (never a click event).
+    const baseCfg = (cfgOverride && typeof cfgOverride === 'object' && cfgOverride.host) ? cfgOverride : sapConnCfg;
+    if (!baseCfg || sapConnTest === 'testing') return null;
+    lastConnTestRef.current = null;
+    setSapConnTest('testing');
+    const { result: next, resolvedCfg } = await probeSap(baseCfg);
+    if (resolvedCfg !== baseCfg) setSapConnCfg(resolvedCfg);
+    resolvedCfgRef.current = resolvedCfg;
+    setSapConnTest(next); lastConnTestRef.current = next;
+    try { localStorage.setItem(`sap_test_${caseData.id}`, JSON.stringify(next)); } catch {}
+    return next;
   }
 
   useEffect(() => {
@@ -5128,8 +5380,11 @@ OUTPUT: Return ONLY the complete HTML document starting with <!DOCTYPE html>. No
       setShowGenModal(true);
       return;
     }
-    setGeneratingSpecs(true);
+    // Live SAP check required by the configuration: connect before clearing anything; without SAP nothing is generated.
+    let genSap;
     setAiError(null);
+    try { genSap = await requireSap(L('Spec generation', 'Generación de specs')); } catch (e) { setAiError(e.message); return; }
+    setGeneratingSpecs(true);
     // Keep the versions being replaced, to report what the new ones drop.
     const prevSpecs = { a: aiSpecA, b: aiSpecB, c: aiSpecC, d: aiSpecD };
     setAiSpecA('');
@@ -5171,8 +5426,9 @@ OUTPUT: Return ONLY the complete HTML document starting with <!DOCTYPE html>. No
       }
       const _specsStoredPP     = ssCtx.settings['mcp_adt_pipeline_policy'] ?? {};
       const _specsStage        = { use_mcp: true, include_mcp_rules: true, include_capabilities: false, ...(_specsStoredPP.stages?.specs ?? {}) };
-      const _allMcpServers     = await buildMcpConfig(freshMcpUrl);
-      const mcpServers         = _specsStage.use_mcp ? _allMcpServers : [];
+      const _allMcpServers     = genSap.live ? genSap.mcp : await buildMcpConfig(freshMcpUrl);
+      // The configuration's live check prevails over the pipeline stage's "use MCP".
+      const mcpServers         = genSap.live ? genSap.mcp : _specsStage.use_mcp ? _allMcpServers : [];
       const mcpNote = mcpServers.length ? ' You have live SAP access via tools — use sap_read_source to read existing ABAP objects before referencing or modifying them.' : '';
       const mcpRulesNote = ((mcpServers.length && _specsStage.include_mcp_rules && sapMcpRules) ? `\n\n${sapMcpRules}` : '')
         + (_specsStage.include_capabilities ? `\n\n${sapCapabilitiesNote(ssCtx.settings)}` : '');
@@ -5180,6 +5436,7 @@ OUTPUT: Return ONLY the complete HTML document starting with <!DOCTYPE html>. No
         const prompt = sanitizeForJson(rawPrompt);
         const sys = `You are an SAP functional consultant. Write a professional structured functional specification in markdown exactly following the section template.${sysLiveNote}${mcpNote}${mcpRulesNote}`;
         const allBlocks = [...abap.blocks, ...extraBlocks, ...docBlocks];
+        if (genSap.live) return liveSpecCall(genSap, sys, allBlocks.length > 0 ? [...allBlocks, { type: 'text', text: prompt }] : prompt, profileMaxTokens(ssCtx.settings, genProfile, 'max_tokens'));
         try {
           const content = allBlocks.length > 0 ? [...allBlocks, { type: 'text', text: prompt }] : prompt;
           return await callClaude({ feature: 'spec',  model: genModel, system: sys, messages: [{ role: 'user', content }], max_tokens: profileMaxTokens(ssCtx.settings, genProfile, 'max_tokens'), mcp_servers: mcpServers });
@@ -5266,6 +5523,8 @@ OUTPUT: Return ONLY the complete HTML document starting with <!DOCTYPE html>. No
         setGenLog(updatedLog);
         // In sequence: coverage of the new spec first, then the rest (prototype), then the review.
         if (pol.auto_steps.coverage_after_generation && (specC || specA) && inScope(requirements).length) { genCoverageP = handleCheckCoverage(specC ? 'c' : 'a', specC || specA); try { await genCoverageP; } catch (_) {} }
+        await markSapUse('generation', genSap);
+        if (pol.auto_steps.solution_review_after_generation && (specC || specA)) { try { await reviewSolutionInSap(specC ? 'c' : 'a', specC || specA); } catch (_) {} }
         logEvent('spec.generated', { entityType: 'case', entityId: caseData.id, entityName: caseData.title, metadata: { model: genModel } });
       } catch (e) {
         // Never lose a generated spec silently — the text is still on screen, so say it wasn't stored.
@@ -5348,18 +5607,21 @@ OUTPUT: Return ONLY the complete HTML document starting with <!DOCTYPE html>. No
     if (generatingSpecD) return;
     // Spec D is written from Spec C: generate C first.
     if (!aiSpecC) { setAiError(L('Spec D is written from Spec C — generate Spec C first.', 'La Spec D se redacta a partir de la Spec C — genere primero la Spec C.')); return; }
+    let dSap;
+    try { dSap = await requireSap(L('Spec D generation', 'Generación de la Spec D')); } catch (e) { setAiError(e.message); return; }
     setGeneratingSpecD(true);
     setAiSpecD('');
     try {
       const docBlocks = await buildDocumentBlocks();
       const pdfNames = (documents ?? []).filter(d => (d.file_name ?? '').toLowerCase().endsWith('.pdf') || (d.file_type ?? '').includes('pdf')).map(d => d.file_name);
       const pdfNote = pdfNames.length > 0 ? `\n\n[Reference PDFs attached: ${pdfNames.join(', ')}]` : '';
-      const mcpServersD = await buildMcpConfig();
+      const mcpServersD = dSap.live ? dSap.mcp : await buildMcpConfig();
       const mcpNoteD = mcpServersD.length ? ' You have live SAP access via tools — use sap_read_source to read existing ABAP objects before referencing or modifying them.' : '';
       const mcpRulesNoteD = mcpServersD.length && sapMcpRules ? `\n\n${sapMcpRules}` : '';
       const sys = `You are an SAP functional consultant. Write a professional structured functional specification in markdown exactly following the section template.${mcpNoteD}${mcpRulesNoteD}`;
       const callSpec = async (rawPrompt) => {
         const prompt = sanitizeForJson(rawPrompt);
+        if (dSap.live) return liveSpecCall(dSap, sys, docBlocks.length > 0 ? [...docBlocks, { type: 'text', text: prompt }] : prompt, profileMaxTokens(ssCtx.settings, activeProfile, 'max_tokens'));
         try {
           const content = docBlocks.length > 0 ? [...docBlocks, { type: 'text', text: prompt }] : prompt;
           return await callClaude({ feature: 'spec',  model: genModel, system: sys, messages: [{ role: 'user', content }], max_tokens: profileMaxTokens(ssCtx.settings, activeProfile, 'max_tokens'), mcp_servers: mcpServersD });
@@ -5435,6 +5697,9 @@ OUTPUT: Return ONLY the complete HTML document starting with <!DOCTYPE html>. No
       try { return JSON.parse(spec?.notes ?? '{}').activeProfile ?? null; } catch { return null; }
     })();
     if (!profile) return;
+    // Live SAP check required by the configuration: connect first; without SAP nothing is generated.
+    let retrySap;
+    try { retrySap = await requireSap(L('Spec generation (retry)', 'Generación de specs (reintento)')); } catch (e) { setAiError(e.message); return; }
     setGeneratingSpecs(true);
     // Pre-seed statuses so already-completed specs show 'done' during the retry run
     setSpecStatuses({
@@ -5449,13 +5714,14 @@ OUTPUT: Return ONLY the complete HTML document starting with <!DOCTYPE html>. No
     const pdfNote = pdfNames.length > 0 ? `\n\n[Reference PDFs attached: ${pdfNames.join(', ')}]` : '';
     const needsAbap = profile?.spec_a?.technical_objects || profile?.spec_c?.technical_objects;
     const abap = needsAbap ? await buildAbapStandardsForSpec() : { blocks: [], contextText: '' };
-    const mcpServersR = await buildMcpConfig();
+    const mcpServersR = retrySap.live ? retrySap.mcp : await buildMcpConfig();
     const mcpNoteR = mcpServersR.length ? ' You have live SAP access via tools — use sap_read_source to read existing ABAP objects before referencing or modifying them.' : '';
     const mcpRulesNoteR = mcpServersR.length && sapMcpRules ? `\n\n${sapMcpRules}` : '';
     const callSpec = async (rawPrompt, extraBlocks = []) => {
       const prompt = sanitizeForJson(rawPrompt);
       const sys = `You are an SAP functional consultant. Write a professional structured functional specification in markdown exactly following the section template.${mcpNoteR}${mcpRulesNoteR}`;
       const allBlocks = [...abap.blocks, ...extraBlocks, ...docBlocks];
+      if (retrySap.live) return liveSpecCall(retrySap, sys, allBlocks.length > 0 ? [...allBlocks, { type: 'text', text: prompt }] : prompt, profileMaxTokens(ssCtx.settings, profile, 'max_tokens'));
       try {
         const content = allBlocks.length > 0 ? [...allBlocks, { type: 'text', text: prompt }] : prompt;
         return await callClaude({ feature: 'spec',  model: genModel, system: sys, messages: [{ role: 'user', content }], max_tokens: profileMaxTokens(ssCtx.settings, profile, 'max_tokens'), mcp_servers: mcpServersR });
@@ -5616,6 +5882,7 @@ OUTPUT: Return ONLY the complete HTML document starting with <!DOCTYPE html>. No
     const gk = newSpecs.c ? 'c' : (newSpecs.a && !aiSpecC) ? 'a' : null;
     if (gk && inScope(requirements).length) {
       if (pol.auto_steps.coverage_after_generation) { try { await handleCheckCoverage(gk, newSpecs[gk]); } catch (_) {} }
+      if (pol.auto_steps.solution_review_after_generation && (gk === 'a' || gk === 'c')) { try { await reviewSolutionInSap(gk, newSpecs[gk]); } catch (_) {} }
       if (pol.auto_steps.review_after_generation) await handleGenerationReview({ key: gk, text: newSpecs[gk] }).catch(() => {});
     }
     setGeneratingSpecs(false);
@@ -6055,6 +6322,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
             )}
           </div>
         )}
+        <SapLinkToast link={sapLink} onClose={() => setSapLink(null)} L={L} />
         {showGenModal && (
           <GenerationProfileModal
             onConfirm={(profileKey, resolvedProfile) => { setShowGenModal(false); handleGenerateSpecs({ ...(pendingGenOpts ?? {}), genProfile: resolvedProfile }); }}
@@ -6662,6 +6930,26 @@ Respond with ONLY a valid JSON object, no markdown fences:
             {/* ── Node 5: Live SAP Connection ── */}
             {activeNode === 5 && (
               <div className="space-y-3">
+                {sapEnvChoice?.envs?.some(e => e.uses?.length) && (() => {
+                  // What each need of this case uses (project → SAP → Uses of the environments).
+                  const byId = id => sapEnvChoice.envs.find(e => e.id === id);
+                  const verifyEnv = byId(sapEnvChoice.activeId);
+                  const testEnv = sapEnvChoice.envs.find(e => e.uses?.includes('test_data')) ?? verifyEnv;
+                  const implEnv = sapEnvChoice.envs.find(e => e.uses?.includes('implementation'));
+                  const projVerify = sapEnvChoice.envs.find(e => e.uses?.includes('verify'));
+                  const lbl = e => (e ? `${e.name}${e.client ? ` · ${L('client', 'mandante')} ${e.client}` : ''}` : '—');
+                  return (
+                    <div className="border border-violet-200 dark:border-violet-800 bg-violet-50/50 dark:bg-violet-900/10 rounded-xl p-3 space-y-1 text-xs">
+                      <div className="font-semibold text-gray-500 uppercase tracking-wide">{L('SAP environments of this case by use', 'Ambientes SAP de este caso por uso')}</div>
+                      <div><span className="text-gray-500">{useLabel('verify', lang)}:</span> <b>{lbl(verifyEnv)}</b></div>
+                      <div><span className="text-gray-500">{useLabel('test_data', lang)}:</span> <b>{lbl(testEnv)}</b></div>
+                      {implEnv && <div><span className="text-gray-500">{useLabel('implementation', lang)}:</span> <b>{lbl(implEnv)}</b> <span className="text-gray-400">({L('unless the SAP tab of the case chooses another', 'salvo que la pestaña SAP del caso elija otro')})</span></div>}
+                      {sapEnvChoice.caseEnvId && projVerify && projVerify.id !== sapEnvChoice.caseEnvId && (
+                        <p className="text-amber-700 dark:text-amber-300">{L(`The project assigns ${projVerify.name} to analysis and checks, but this case chose its own environment (${byId(sapEnvChoice.caseEnvId)?.name}). Choose "Project default" below to follow the project.`, `El proyecto asigna ${projVerify.name} a análisis y verificación, pero este caso eligió su propio ambiente (${byId(sapEnvChoice.caseEnvId)?.name}). Elija «Predeterminado del proyecto» abajo para seguir al proyecto.`)}</p>
+                      )}
+                    </div>
+                  );
+                })()}
                 {sapEnvChoice?.envs?.length > 1 && (() => {
                   const envLabel = e => `${e.name}${e.client ? ` · ${L('client', 'mandante')} ${e.client}` : ''}`;
                   const projDefault = sapEnvChoice.envs.find(e => e.id === sapEnvChoice.projectEnvId) ?? sapEnvChoice.envs[0];
@@ -6673,7 +6961,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
                         <select value={sapEnvChoice.caseEnvId ?? ''} disabled={!canChange || sapEnvSaving || sapConnLoading}
                           onChange={e => changeCaseSapEnv(e.target.value)}
                           className="flex-1 text-sm border border-gray-200 dark:border-gray-600 rounded-lg px-2 py-1.5 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 disabled:opacity-60">
-                          <option value="">{L('Project default', 'Predeterminado del proyecto')}{projDefault ? ` — ${envLabel(projDefault)}` : ''}</option>
+                          <option value="">{L('Project default', 'Predeterminado del proyecto')}{(sapEnvChoice.envs.find(e => e.uses?.includes('verify')) ?? projDefault) ? ` — ${envLabel(sapEnvChoice.envs.find(e => e.uses?.includes('verify')) ?? projDefault)}` : ''}</option>
                           {sapEnvChoice.envs.map(e => <option key={e.id} value={e.id}>{envLabel(e)}</option>)}
                         </select>
                         {(sapEnvSaving || sapConnLoading) && <MiniSpin />}
@@ -7292,7 +7580,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
                               'Orden de lectura definido: el análisis los lee de arriba hacia abajo y un documento posterior prevalece sobre uno anterior (el cambio se anota, no se pregunta como ambigüedad).')
                           : L('Set the reading order with the arrows (e.g. the functional spec first, then the documents that update it). Without an order, differences between documents can become questions.',
                               'Define el orden de lectura con las flechas (p. ej. primero la EF y después los documentos que la actualizan). Sin orden, las diferencias entre documentos pueden convertirse en preguntas.')}</span>
-                        {(docOrder ?? []).length > 0 && !analysisLocked && (auth.isAdmin || isCaseOwner) && (
+                        {(docOrder ?? []).length > 0 && canEditReqs() && (
                           <button onClick={() => saveDocOrder([])} className="underline whitespace-nowrap">{L('Clear order', 'Quitar orden')}</button>
                         )}
                       </div>
@@ -7303,7 +7591,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
                       <div className="space-y-1.5">
                         {orderDocs(inputDocs).map((doc, idx, arr) => {
                           const st = docReadStatus(doc.file_name, doc.file_type);
-                          const canOrder = !analysisLocked && (auth.isAdmin || isCaseOwner) && arr.length > 1;
+                          const canOrder = canEditReqs() && arr.length > 1;
                           const move = dir => {
                             const ids = arr.map(d => d.id);
                             const j = idx + dir; if (j < 0 || j >= ids.length) return;
@@ -7503,6 +7791,9 @@ ${sapLiveSection.enabled !== false ? 'Note: the existence of SAP objects in the 
 ${sectionBlocks}`;
 
                   const system = 'You are an SAP functional consultant. Produce a clear, structured analysis in markdown. No code blocks. No preamble. Never say documents are missing — treat all provided blocks as the complete input.';
+                  // Live SAP check required by the configuration: connect BEFORE the analysis; without SAP it stops here.
+                  const wantSapLive = sapLiveSection.enabled !== false && sapLiveOn();
+                  const analyzeSap = wantSapLive ? await requireSap(L('Analysis — live SAP check', 'Análisis — verificación SAP en vivo')) : { live: false, mcp: [] };
                   const result = await callClaude({ feature: 'context_analyze', 
                     model: analysisModel, system,
                     messages: [{ role: 'user', content: docBlocks.length > 0 ? [...docBlocks, { type: 'text', text: prompt }] : prompt }],
@@ -7513,23 +7804,11 @@ ${sectionBlocks}`;
                   // and pipeline policy allows MCP at the analyze stage
                   const _analyzeStoredPP  = ssCtx.settings['mcp_adt_pipeline_policy'] ?? {};
                   const _analyzeStage     = { use_mcp: true, include_mcp_rules: false, ...(_analyzeStoredPP.stages?.analyze ?? {}) };
-                  // Live SAP check: make sure the case's SAP connection was tested in this session
-                  // (after a reload it hasn't been), so the step is never skipped silently.
-                  const wantSapLive = sapLiveSection.enabled !== false && _analyzeStage.use_mcp && (effectiveBaseCheck || caseLiveCheck === true) && caseLiveCheck !== false;
+                  // The live check was connected above (it stops the analysis when SAP is required and does not answer);
+                  // the configuration's live check prevails over the pipeline stage's "use MCP".
                   const sapHeading = (sapLiveSection.name && !/^SAP Objects in the System/i.test(sapLiveSection.name)) ? sapLiveSection.name : h_sap_objects;
                   let sapSkipReason = null;
-                  let connOk = sapConnTest?.ok === true;
-                  if (wantSapLive && !connOk) {
-                    if (!sapConnCfg) sapSkipReason = lang === 'es' ? 'no hay un ambiente SAP configurado para este caso o proyecto' : 'no SAP environment is set up for this case or project';
-                    else {
-                      const r = await testSapConnection();
-                      connOk = r?.ok === true;
-                      if (!connOk) sapSkipReason = (lang === 'es' ? 'la conexión SAP falló: ' : 'the SAP connection failed: ') + (r?.message ?? '');
-                    }
-                  }
-                  const _mcpForAnalyze    = wantSapLive && connOk ? await buildMcpConfig(undefined, { connOk }) : [];
-                  if (wantSapLive && connOk && !_mcpForAnalyze.length) sapSkipReason = lang === 'es' ? 'no se pudo preparar el acceso SAP del ambiente' : "the environment's SAP access could not be prepared";
-                  const mcpServers        = _analyzeStage.use_mcp ? _mcpForAnalyze : [];
+                  const mcpServers        = analyzeSap.mcp;
                   const _analyzeRulesNote = _analyzeStage.include_mcp_rules && sapMcpRules ? `\n\n${sapMcpRules}` : '';
                   let fullResult = result;
                   if (mcpServers.length > 0 && result) {
@@ -7546,6 +7825,7 @@ CLEAN CORE — release state. For every existing STANDARD object the solution wo
   SELECT OBJECT_TYPE, OBJECT_KEY, COMPATIBILITY_CONTRACT, RELEASE_STATE FROM ARS_W_API_STATE WHERE OBJECT_KEY = '<NAME>'
 (or tableContents on ARS_W_API_STATE). Contract C1 = use in ABAP Cloud / key-user extensibility, C0 = extend, C2 = remote API.
 FIRST make sure the source works: query it once for objects that are released in every S/4HANA system (e.g. OBJECT_KEY = 'CL_ABAP_CONTEXT_INFO' or 'XCO_CP' or 'I_PRODUCT', or SELECT a few rows with RELEASE_STATE = 'RELEASED'). Only if that control returns rows does "no row" for an object mean "Not released". If the control returns nothing, or the table cannot be read, the release state is "not verifiable" for every object — say so in one line under the table and never write "Not released" in that case. Never guess a release state.
+CLEAN CORE — level. Classify each component of the solution: A = only released APIs / extension points; B = also classic APIs (SAP Cloudification Repository classic list) and classic extension technologies (CMOD / SMOD exits, classic BAdIs, CI_ includes, appends); C = access to internal SAP objects that are neither released nor classic APIs (an internal function module or class called from an exit is C); D = modifications, implicit enhancements or writes to SAP tables. The solution's level is the most restrictive component; give the evidence of each and mark as preliminary what could not be verified. Release state alone does not decide the level.
 
 EXISTING EXTENSIONS — previous work. Look for extensions already made in this area (they may be the starting point of the requirement):
 - custom fields and extension objects: searchObject for YY1_* and ZZ1_* (data elements, append structures, CDS extensions) and keep only the ones related to the objects of this requirement;
@@ -7592,13 +7872,12 @@ A markdown table with columns: BAdI | ${lang === 'es' ? 'Punto de ampliación' :
 
 Analysis to process:
 ${result}`;
-                      const sapObjResult = await callClaude({ feature: 'sap_live_check', 
+                      const sapObjResult = await callSap(analyzeSap, { feature: 'sap_live_check', 
                         model: analysisModel,
                         system: 'You are an SAP consultant with live, read-only system access. Use the SAP tools to verify object existence, API release state (Clean Core) and existing extensions. Never change anything in the system. Be concise.',
                         messages: [{ role: 'user', content: sapObjPrompt }],
                         max_tokens: pol.max_tokens.live_check_objects,
-                        mcp_servers: mcpServers,
-                      }).catch(() => null);
+                      }).catch(e => { if (isSapRequiredError(e)) throw e; return null; });
                       if (sapObjResult) fullResult = result + '\n\n' + sapObjResult;
                       // Existing development of the case: objects already built for this requirement (e.g. by a
                       // previous consultant, in the case's package or transport) that the specification must
@@ -7640,17 +7919,20 @@ ${String(result).slice(0, 12000)}
 
 OBJECTS ALREADY CHECKED:
 ${String(sapObjResult).slice(0, 8000)}`;
-                        const exResult = await callClaude({ feature: 'sap_live_check', model: analysisModel,
+                        const exResult = await callSap(analyzeSap, { feature: 'sap_live_check', model: analysisModel,
                           system: 'You are an SAP consultant who finds the existing development of a case in a live system with read-only tools. Never change anything. Never invent an object: list only what the tools returned.',
-                          messages: [{ role: 'user', content: exPrompt }], max_tokens: pol.max_tokens.live_check_existing, mcp_servers: mcpServers }).catch(() => null);
+                          messages: [{ role: 'user', content: exPrompt }], max_tokens: pol.max_tokens.live_check_existing }).catch(e => { if (isSapRequiredError(e)) throw e; return null; });
                         fullResult += exResult ? `\n\n${exResult}` : `\n\n## ${exHeading}\n${lang === 'es' ? 'No se pudo completar la búsqueda del desarrollo existente (la consulta a SAP no devolvió resultado).' : 'The search for existing development could not be completed (the SAP query returned no result).'}`;
                       }
                       // Test data check: only when the environment (or this case) allows reading data.
                       if (sapObjResult && testDataOn()) {
-                        const maxRows = Math.min(200, Math.max(1, Number(sapConnCfg?.testDataMaxRows) || 50));
+                        // The test data is read in the project's environment for test data when it is another one.
+                        const dataSap = sapTestEnvCfg ? await requireSap(L('Analysis — test data', 'Análisis — datos de prueba'), { use: 'test_data' }) : analyzeSap;
+                        const dataCfg = sapTestEnvCfg ?? sapConnCfg;
+                        const maxRows = Math.min(200, Math.max(1, Number(dataCfg?.testDataMaxRows) || 50));
                         const ansQ = questions.filter(q => q.status === 'answered' && q.answer?.trim());
                         const testReqs = inScope(requirements).filter(r => r.kind === 'test_scenario' || /prueba|test|escenario|CT-\d/i.test(r.text));
-                        const dataPrompt = `Verify in the live SAP system (client ${sapConnCfg?.client ?? ''}) the TEST DATA this case relies on, with READ-ONLY queries.
+                        const dataPrompt = `Verify in the live SAP system (${dataCfg?.name ?? ''}, client ${dataCfg?.client ?? ''}) the TEST DATA this case relies on, with READ-ONLY queries.
 1. From the analysis, the test scenarios and the customer answers below, list the concrete data the case names: document numbers (freight units, orders, deliveries…), locations, business partners, customers, codes (zones, plants…), and the volumes it assumes.
 2. Check each one with the SAP query tools (runQuery with a SELECT, or tableContents), at most ${maxRows} rows per query (use the tool's row limit). Select only the columns you need; use COUNT(*) for volumes. Write keys in their internal format (e.g. numeric document numbers with leading zeros to the field length). Do not read personal data (names, e-mails, phones, bank data) unless the case is about them.
 3. Follow the relations the requirement needs (e.g. document → destination location → address → zone), stopping when the fact is confirmed or refuted.
@@ -7678,15 +7960,16 @@ ${ansQ.length ? `\nCUSTOMER ANSWERS:\n${ansQ.map(q => `- ${q.id}: ${q.text} → 
 
 OBJECTS ALREADY CHECKED:
 ${sapObjResult}`;
-                        const dataResult = await callClaude({ feature: 'sap_live_check', model: analysisModel,
+                        const dataResult = await callSap(dataSap, { feature: 'sap_live_check', model: analysisModel,
                           system: 'You are an SAP consultant verifying test data in a live system with read-only queries. Never change anything. Be precise and concise.',
-                          messages: [{ role: 'user', content: dataPrompt }], max_tokens: pol.max_tokens.live_check_data, mcp_servers: mcpServers }).catch(() => null);
+                          messages: [{ role: 'user', content: dataPrompt }], max_tokens: pol.max_tokens.live_check_data }).catch(e => { if (isSapRequiredError(e)) throw e; return null; });
                         supabase.rpc('log_sap_op', { p_case: caseData.id, p_kind: 'live_check' }).then(() => {}, () => {});
                         fullResult += dataResult ? `\n\n${dataResult}` : `\n\n## ${lang === 'es' ? 'Datos verificados en el sistema' : 'Verified system data'}\n${lang === 'es' ? 'No se pudo completar la verificación de datos de prueba (la consulta a SAP no devolvió resultado).' : 'The test data check could not be completed (the SAP query returned no result).'}`;
                       }
                       else if (!sapObjResult) sapSkipReason = lang === 'es' ? 'la consulta a SAP no devolvió resultado' : 'the SAP query returned no result';
-                    } catch (e) { sapSkipReason = e?.message || 'error'; }
+                    } catch (e) { if (isSapRequiredError(e)) throw e; sapSkipReason = e?.message || 'error'; }
                   }
+                  if (analyzeSap.live) await markSapUse('analysis', analyzeSap);
                   if (wantSapLive && sapSkipReason && result) {
                     fullResult = result + `\n\n## ${sapHeading}\n⚠ ${lang === 'es' ? 'Verificación en vivo no realizada' : 'Live check not run'}: ${sapSkipReason}. ${lang === 'es' ? 'Revise "Conexión SAP en Vivo" y vuelva a analizar.' : 'Check "Live SAP Connection" and analyze again.'}`;
                   }
@@ -7764,7 +8047,7 @@ ${sapObjResult}`;
                   </div>
 
                   <CaseChecksPanel issues={caseChecks} resolved={checksResolved} loading={checksLoading} L={L}
-                    canEdit={!analysisLocked && (auth.isAdmin || isCaseOwner)} needsProject={!caseData.project_id}
+                    canEdit={canEditReqs()} needsProject={!caseData.project_id}
                     onRecheck={() => runCaseChecksNow()} onResolve={setCheckResolved} onUnresolve={k => setCheckResolved(k, null)}
                     onRemoveDoc={deleteDocument ? async (i) => {
                       const doc = (documents ?? []).find(d => i.key.endsWith(d.id));
@@ -7816,6 +8099,8 @@ ${sapObjResult}`;
                       loading={qLoading} error={qError} warning={truncMsg('questions')} areas={pol.question_areas} canEdit={canEditReqs()} state={analysisState('questions')} L={L} lang={lang}
                       who={{ id: auth.user?.id ?? null, name: auth.profile?.full_name ?? null }} links={qLinks}
                       onSendLink={sendQuestionsLink} onCopyLink={copyQuestionsLink} onRevokeLink={revokeQuestionsLink} copiedId={qCopied}
+                    sendCard={qSend && <QuestionsSendCard key={`${qSend.area ?? 'all'}:${qSend.link?.id ?? 'new'}`} target={qSend} caseData={caseData} L={L} lang={lang} areas={pol.question_areas} settings={ssCtx.settings}
+                      senderName={auth.profile?.full_name ?? ''} ensureLink={createQuestionsLink} onClose={() => setQSend(null)} onDone={() => loadQuestionLinks()} />}
                       onVerifySap={() => verifyQuestionsInSap()} sapCheck={qVerify ?? notesRef.current?.questionsSapCheck ?? null} />
                   {/* Global review and next steps (runs after the questions) */}
                   <div id="global-review" className="bg-white border border-gray-200 rounded-xl p-4 space-y-3 scroll-mt-4">
@@ -7985,6 +8270,8 @@ ${sapObjResult}`;
                     loading={qLoading} error={qError} warning={truncMsg('questions')} areas={pol.question_areas} canEdit={canEditReqs()} state={analysisState('questions')} L={L} lang={lang}
                     who={{ id: auth.user?.id ?? null, name: auth.profile?.full_name ?? null }} links={qLinks}
                     onSendLink={sendQuestionsLink} onCopyLink={copyQuestionsLink} onRevokeLink={revokeQuestionsLink} copiedId={qCopied}
+                    sendCard={qSend && <QuestionsSendCard key={`${qSend.area ?? 'all'}:${qSend.link?.id ?? 'new'}`} target={qSend} caseData={caseData} L={L} lang={lang} areas={pol.question_areas} settings={ssCtx.settings}
+                      senderName={auth.profile?.full_name ?? ''} ensureLink={createQuestionsLink} onClose={() => setQSend(null)} onDone={() => loadQuestionLinks()} />}
                       onVerifySap={() => verifyQuestionsInSap()} sapCheck={qVerify ?? notesRef.current?.questionsSapCheck ?? null} />
               </div>
             )}
@@ -8449,6 +8736,27 @@ ${sapObjResult}`;
                                 onCheck={() => handleCheckCoverage(k)} onFix={() => handleFixGaps(k)}
                                 onAccept={(gk, reason) => setGapAccepted(k, gk, reason)} onUnaccept={gk => setGapAccepted(k, gk, null)} />
                               {reqError && <p className="mb-3 text-xs text-red-500">{reqError}</p>}
+                              {(() => {
+                                // What the spec was written with: live SAP or not (notes.sapUsage, markSapUse).
+                                const u = notesRef.current?.sapUsage ?? {};
+                                const g = u.generation, f = u.fix_gaps;
+                                const last = f?.at && (!g?.at || f.at > g.at) ? { ...f, what: L('Last correction', 'Última corrección') } : g ? { ...g, what: L('Generated', 'Generada') } : null;
+                                const fmt = iso => { try { return new Date(iso).toLocaleString(lang === 'es' ? 'es' : 'en', { dateStyle: 'short', timeStyle: 'short' }); } catch { return iso; } };
+                                const on = sapLiveOn();
+                                return (
+                                  <p className={`mb-2 text-[11px] flex items-center gap-1.5 ${last?.live ? 'text-green-700 dark:text-green-300' : on ? 'text-amber-700 dark:text-amber-300' : 'text-gray-500'}`}>
+                                    <span className={`inline-block w-1.5 h-1.5 rounded-full ${last?.live ? 'bg-green-500' : on ? 'bg-amber-500' : 'bg-gray-400'}`} />
+                                    {last?.live
+                                      ? L(`SAP: ${last.what.toLowerCase()} with the live check${last.env ? ` (${last.env})` : ''} · ${fmt(last.at)}${last.reconnects ? ` · ${last.reconnects} reconnection(s)` : ''}`, `SAP: ${last.what.toLowerCase()} con verificación en vivo${last.env ? ` (${last.env})` : ''} · ${fmt(last.at)}${last.reconnects ? ` · ${last.reconnects} reconexión(es)` : ''}`)
+                                      : on ? L('SAP: this spec was not written with the live check (written before it was required) — regenerate or correct it to check it in the system.', 'SAP: esta spec no se escribió con verificación en vivo (se escribió antes de exigirla) — regenérela o corríjala para comprobarla en el sistema.')
+                                        : L('SAP: live check off in the configuration — the spec is not checked in the system.', 'SAP: verificación en vivo desactivada en la configuración — la spec no se comprueba en el sistema.')}
+                                  </p>
+                                );
+                              })()}
+                              <SolutionReviewPanel review={solReview?.key === k ? solReview : null} running={solReviewRun} current={solReviewCurrent(k)}
+                                specLabel={`Spec ${k.toUpperCase()}`} canRun={canEditReqs()} L={L}
+                                onRun={() => reviewSolutionInSap(k, undefined, { manual: true })} onDismiss={canEditReqs() ? dismissSolFinding : null}
+                                fixing={reqLoading === 'fix'} onFix={canEditReqs() && spec?.status !== 'approved' ? extra => handleFixGaps(k, { extra }) : null} />
                               {truncMsg('coverage') && <p className="mb-3 text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1">{truncMsg('coverage')}</p>}
                             </>
                           );
@@ -8481,7 +8789,12 @@ ${sapObjResult}`;
                               }
                               if (covChanged) setReqCoverage(covNext);
                               if (grNext) setGenReview(grNext);
-                              try { await saveAiNotesPatch({ specA: newT.a, specC: newT.c, specD: newT.d, hoursOverrides: next, ...(covChanged ? { reqCoverage: covNext } : {}), ...(grNext ? { generationReview: grNext } : {}) }); } catch (_) {}
+                              let srNext = null;
+                              if (solReview?.specHash && solReview.key && oldT[solReview.key] && solReview.specHash === textHash(oldT[solReview.key]) && newT[solReview.key] !== oldT[solReview.key]) {
+                                srNext = { ...solReview, specHash: textHash(newT[solReview.key]) };
+                                setSolReview(srNext);
+                              }
+                              try { await saveAiNotesPatch({ specA: newT.a, specC: newT.c, specD: newT.d, hoursOverrides: next, ...(covChanged ? { reqCoverage: covNext } : {}), ...(grNext ? { generationReview: grNext } : {}), ...(srNext ? { solutionReview: srNext } : {}) }); } catch (_) {}
                               // The documents attached to the case follow the recalculated specs.
                               await saveAllSpecsAsDocuments(newT.a, aiSpecB, newT.c, newT.d, sapCheck, proposalCheck, { keepPrototype: true }).catch(() => {});
                             }} />
@@ -8655,6 +8968,7 @@ ${sapObjResult}`;
             )}
           </div>
         </div>
+        <SapLinkToast link={sapLink} onClose={() => setSapLink(null)} L={L} />
         {showGenModal && (
           <GenerationProfileModal
             onConfirm={(profileKey, resolvedProfile) => { setShowGenModal(false); handleGenerateSpecs({ ...(pendingGenOpts ?? {}), genProfile: resolvedProfile }); }}

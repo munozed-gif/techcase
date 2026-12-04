@@ -3269,12 +3269,28 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
           <p className="text-xs text-indigo-600">
             {t("cd.test_plan_desc")}
           </p>
-          <button
-            onClick={() => generateTestPlan(caseData.status)}
-            disabled={generatingTestPlan || testPlanSaved}
-            className="flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors">
-            {generatingTestPlan ? <><Spinner size={12} /> {t("case.generating")}</> : testPlanSaved ? <><Check size={12} className="mr-1 inline" />{t("case.test_plan_saved")}</> : <><Sparkles size={12} /> {t("case.gen_test_plan")}</>}
-          </button>
+          {(() => {
+            // A plan of this stage already exists (saved with the case): the button regenerates it, after a confirmation,
+            // instead of offering to generate it again as if there were none.
+            const sp0 = storedTestPlan(ssCtxCD.settings, caseData.id);
+            const hasPlan = !!sp0 && (sp0.phase ?? 'functional_test') === caseData.status;
+            if (!hasPlan) return (
+              <button
+                onClick={() => generateTestPlan(caseData.status)}
+                disabled={generatingTestPlan || testPlanSaved}
+                className="flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors">
+                {generatingTestPlan ? <><Spinner size={12} /> {t("case.generating")}</> : testPlanSaved ? <><Check size={12} className="mr-1 inline" />{t("case.test_plan_saved")}</> : <><Sparkles size={12} /> {t("case.gen_test_plan")}</>}
+              </button>
+            );
+            return (
+              <button
+                onClick={() => { if (window.confirm(lang === 'es' ? `Ya existe un plan de pruebas del ${new Date(sp0.at).toLocaleDateString()} (${(sp0.plan?.scenarios ?? []).length} escenarios). ¿Generar uno nuevo que lo reemplace?` : `A test plan of ${new Date(sp0.at).toLocaleDateString()} already exists (${(sp0.plan?.scenarios ?? []).length} scenarios). Generate a new one to replace it?`)) generateTestPlan(caseData.status); }}
+                disabled={generatingTestPlan}
+                className="flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg border border-indigo-300 text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 transition-colors">
+                {generatingTestPlan ? <><Spinner size={12} /> {t("case.generating")}</> : <><RefreshCw size={12} /> {lang === 'es' ? 'Regenerar plan de pruebas' : 'Regenerate test plan'}</>}
+              </button>
+            );
+          })()}
           {(() => {
             const sp = storedTestPlan(ssCtxCD.settings, caseData.id);
             if (!sp || !['functional_test', 'user_test'].includes(caseData.status)) return null;

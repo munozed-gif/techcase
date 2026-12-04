@@ -88,18 +88,19 @@ export function RequirementsChecklist({ requirements, onChange, onExtract, loadi
         open={open} onToggle={() => setOpen(o => !o)}
         actions={[
           canEdit && list.length > 0 && answeredCount > 0 && onApplyAnswers && { Icon: MessageSquareReply, title: L(`Apply the ${answeredCount} customer answers to the checklist (proposes what is now out of scope or changed)`, `Aplicar las ${answeredCount} respuestas del cliente al checklist (propone qué queda fuera de alcance o cambia)`), onClick: onApplyAnswers, loading: applying },
-          canEdit && list.length > 0 && onVerifySap && { Icon: Database, title: L('Check the requirements in the connected SAP system (read only)', 'Verificar los requerimientos en el sistema SAP conectado (solo lectura)'), onClick: onVerifySap, loading: sapCheck === 'running' },
+          canEdit && list.length > 0 && onVerifySap && { Icon: Database, title: L('Check the requirements in the connected SAP system (read only)', 'Verificar los requerimientos en el sistema SAP conectado (solo lectura)'), onClick: onVerifySap, loading: sapCheck === 'running' || !!sapCheck?.running },
           canEdit && { Icon: RefreshCw, title: list.length ? L('Extract again', 'Extraer de nuevo') : L('Extract requirements', 'Extraer requerimientos'), onClick: onExtract, loading, primary: true },
         ]} />
       {error && <p className="text-xs text-red-500">{error}</p>}
       {warning && <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1">{warning}</p>}
-      {sapCheck === 'running' && <p className="text-xs text-violet-700 flex items-center gap-1.5"><Database size={12} className="animate-pulse" />{L('Checking the requirements in the SAP system…', 'Verificando los requerimientos en el sistema SAP…')}</p>}
-      {sapCheck && sapCheck !== 'running' && (
+      {(sapCheck === 'running' || sapCheck?.running) && <p className="text-xs text-violet-700 flex items-center gap-1.5"><Database size={12} className="animate-pulse" />{L('Checking the requirements in the SAP system…', 'Verificando los requerimientos en el sistema SAP…')}{sapCheck?.total ? ` (${sapCheck.done}/${sapCheck.total})` : ''}</p>}
+      {sapCheck && sapCheck !== 'running' && !sapCheck.running && (
         <p className={`text-[11px] flex items-center gap-1.5 ${sapCheck.error ? 'text-red-500' : sapCheck.skipped ? 'text-amber-700' : 'text-gray-600'}`}><Database size={11} />
           {sapCheck.error ? L(`SAP check failed: ${sapCheck.error}`, `La verificación SAP falló: ${sapCheck.error}`)
             : sapCheck.skipped ? L(`SAP check skipped: ${sapCheck.skipped}`, `Verificación SAP omitida: ${sapCheck.skipped}`)
             : L(`Checked in SAP${sapCheck.env ? ` (${sapCheck.env})` : ''}: ${sapCheck.confirmed ?? 0} confirmed, ${sapCheck.corrected ?? 0} with corrections, ${sapCheck.not_verifiable ?? 0} not verifiable in the system`,
-                `Verificado en SAP${sapCheck.env ? ` (${sapCheck.env})` : ''}: ${sapCheck.confirmed ?? 0} confirmados, ${sapCheck.corrected ?? 0} con correcciones, ${sapCheck.not_verifiable ?? 0} no verificables en el sistema`)}</p>
+                `Verificado en SAP${sapCheck.env ? ` (${sapCheck.env})` : ''}: ${sapCheck.confirmed ?? 0} confirmados, ${sapCheck.corrected ?? 0} con correcciones, ${sapCheck.not_verifiable ?? 0} no verificables en el sistema`)}
+          {sapCheck.unchecked > 0 && <span className="text-amber-700">{L(` — ${sapCheck.unchecked} not checked (part of the answer was lost): run it again`, ` — ${sapCheck.unchecked} sin verificar (se perdió parte de la respuesta): ejecútela de nuevo`)}</span>}</p>
       )}
       {canEdit && sapProposals?.length > 0 && <AnswersProposals key={'sap:' + sapProposals.map(p => p.id).join()} proposals={sapProposals} requirements={list}
         onConfirm={onConfirmSapProposals} onDiscard={onDiscardSapProposals} L={L} discardLabel={L('Keep the current texts', 'Mantener los textos actuales')}
@@ -184,6 +185,7 @@ const STATUS_CLS = {
   covered: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   partial: 'bg-amber-50 text-amber-700 border-amber-200',
   missing: 'bg-red-50 text-red-700 border-red-200',
+  assumed: 'bg-violet-50 text-violet-700 border-violet-200',
 };
 
 // Question ids (Q-01…) a gap depends on: those cited in its note / location that the customer has not answered yet.
@@ -199,29 +201,31 @@ export function CoveragePanel({ stats, current, checked, onCheck, onFix, onAccep
   const open = openState ?? (checked && (stats.gaps.length > 0 || (ruleViolations ?? []).length > 0));
   const [filter, setFilter] = useState('gaps');
   // Regenerated questions are renumbered: the Q-xx the spec cites no longer match the list.
-  const rows = stats.rows.map(r => ({ ...r, waitQ: r.status === 'covered' || questionsStale ? [] : pendingQuestionIds(r, questions) }));
+  const rows = stats.rows.map(r => ({ ...r, waitQ: r.status === 'covered' || r.status === 'assumed' || questionsStale ? [] : pendingQuestionIds(r, questions) }));
   const n = {
     covered: rows.filter(r => r.status === 'covered').length,
     partial: rows.filter(r => r.status === 'partial').length,
     missing: rows.filter(r => r.status === 'missing').length,
-    accepted: rows.filter(r => r.status !== 'covered' && stats.accepted[r.id]).length,
+    assumed: rows.filter(r => r.status === 'assumed').length,
+    accepted: rows.filter(r => r.status !== 'covered' && r.status !== 'assumed' && stats.accepted[r.id]).length,
   };
   const waiting = rows.filter(r => r.waitQ.length && !stats.accepted[r.id]);
   const waitIds = [...new Set(waiting.flatMap(r => r.waitQ))].sort();
   const seg = (v, cls) => v > 0 && <div className={cls} style={{ width: `${(v / Math.max(1, stats.total)) * 100}%` }} />;
   const FILTERS = [
     ['gaps', L('Gaps', 'Brechas'), stats.gaps.length],
+    ['assumed', L('By assumption', 'Por supuesto'), n.assumed],
     ['wait', L('Waiting on the customer', 'Esperan al cliente'), waiting.length],
     ['partial', L('Partial', 'Parciales'), n.partial],
     ['missing', L('Missing', 'Faltan'), n.missing],
     ['covered', L('Covered', 'Cubiertos'), n.covered],
     ['all', L('All', 'Todos'), rows.length],
   ];
-  const shown = rows.filter(r => filter === 'all' ? true : filter === 'gaps' ? r.status !== 'covered'
+  const shown = rows.filter(r => filter === 'all' ? true : filter === 'gaps' ? r.status !== 'covered' && r.status !== 'assumed'
     : filter === 'wait' ? r.waitQ.length && !stats.accepted[r.id] : r.status === filter);
   const [reasonFor, setReasonFor] = useState(null);
   const [reason, setReason] = useState('');
-  const statusTxt = s => s === 'covered' ? L('covered', 'cubierto') : s === 'partial' ? L('partial', 'parcial') : L('missing', 'falta');
+  const statusTxt = s => s === 'covered' ? L('covered', 'cubierto') : s === 'partial' ? L('partial', 'parcial') : s === 'assumed' ? L('by assumption', 'por supuesto') : L('missing', 'falta');
   const tone = !checked || !current ? 'border-gray-200 bg-gray-50' : stats.ok ? 'border-emerald-200 bg-emerald-50/60' : 'border-red-200 bg-red-50/60';
   const acceptBox = key => reasonFor === key && (
     <div className="flex gap-1.5 mt-1">
@@ -250,7 +254,7 @@ export function CoveragePanel({ stats, current, checked, onCheck, onFix, onAccep
         <button onClick={() => setOpen(!open)} className="font-semibold text-gray-800 text-left flex-1">
           {!stats.total ? L('Requirements coverage — no requirements checklist yet', 'Cobertura de requerimientos — aún no hay checklist de requerimientos')
             : !checked ? `${L('Requirements coverage', 'Cobertura de requerimientos')}${specLabel ? ` · ${specLabel}` : ''} — ${L('not checked', 'sin verificar')}`
-            : `${L('Requirements coverage', 'Cobertura de requerimientos')}${specLabel ? ` · ${specLabel}` : ''}: ${stats.pct}% (${stats.covered}/${stats.total})${stats.openGaps.length ? ` · ${stats.openGaps.length} ${L('open gaps', 'brechas abiertas')}` : ''}${stats.openRules.length ? ` · ${stats.openRules.length} ${L('rule violations', 'reglas incumplidas')}` : ''}${!current ? ` · ${L('outdated: the spec changed', 'desactualizada: la spec cambió')}` : ''}`}
+            : `${L('Requirements coverage', 'Cobertura de requerimientos')}${specLabel ? ` · ${specLabel}` : ''}: ${stats.pct}% (${stats.covered}${stats.assumed ? ` + ${stats.assumed} ${L('by assumption', 'por supuesto')}` : ''}/${stats.total})${stats.openGaps.length ? ` · ${stats.openGaps.length} ${L('open gaps', 'brechas abiertas')}` : ''}${stats.openRules.length ? ` · ${stats.openRules.length} ${L('rule violations', 'reglas incumplidas')}` : ''}${!current ? ` · ${L('outdated: the spec changed', 'desactualizada: la spec cambió')}` : ''}`}
         </button>
         {checked && (
           <button onClick={() => setOpen(!open)} className="px-2.5 py-1 rounded-lg border border-gray-300 bg-white font-semibold text-gray-700 hover:bg-gray-50">
@@ -282,14 +286,15 @@ export function CoveragePanel({ stats, current, checked, onCheck, onFix, onAccep
       {checked && stats.total > 0 && (
         <div className="space-y-1.5">
           <div className="flex h-2 rounded-full overflow-hidden bg-gray-200">
-            {seg(n.covered, 'bg-emerald-500')}{seg(n.partial, 'bg-amber-400')}{seg(n.missing, 'bg-red-500')}
+            {seg(n.covered, 'bg-emerald-500')}{seg(n.assumed, 'bg-violet-400')}{seg(n.partial, 'bg-amber-400')}{seg(n.missing, 'bg-red-500')}
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-600">
             <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" />{L('Covered', 'Cubiertos')} <b>{n.covered}</b></span>
-            <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400" />{L('Partial', 'Parciales')} <b>{n.partial}</b></span>
+{n.assumed > 0 && <span className="inline-flex items-center gap-1" title={L('Left out or limited on purpose by an accepted assumption of an open question; it waits on the customer answer and is not a gap of the spec.', 'Excluido o limitado a propósito por un supuesto aceptado de una pregunta abierta; espera la respuesta del cliente y no es una brecha de la spec.')}><span className="w-2 h-2 rounded-full bg-violet-400" />{L('By assumption', 'Por supuesto')} <b>{n.assumed}</b></span>}
+                        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400" />{L('Partial', 'Parciales')} <b>{n.partial}</b></span>
             <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" />{L('Missing', 'Faltan')} <b>{n.missing}</b></span>
             {n.accepted > 0 && <span className="inline-flex items-center gap-1"><CheckCircle2 size={11} className="text-gray-500" />{L('Gaps accepted', 'Brechas aceptadas')} <b>{n.accepted}</b></span>}
-            <span className="inline-flex items-center gap-1 text-gray-400"><Info size={11} />{L('Only fully covered requirements count in the %; partial ones add nothing.', 'El % solo cuenta los requerimientos cubiertos del todo; los parciales no suman.')}</span>
+            <span className="inline-flex items-center gap-1 text-gray-400"><Info size={11} />{L('The % counts the fully covered requirements and those left out by an accepted assumption; partial ones add nothing.', 'El % cuenta los requerimientos cubiertos del todo y los excluidos por un supuesto aceptado; los parciales no suman.')}</span>
           </div>
           {waiting.length > 0 && (
             <div className="flex items-start gap-2 p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">
@@ -327,7 +332,7 @@ export function CoveragePanel({ stats, current, checked, onCheck, onFix, onAccep
             ))}
           </div>
           {!shown.length && <p className="text-[11px] text-gray-500 py-1">{L('Nothing here.', 'No hay nada aquí.')}</p>}
-          {[...shown].sort((a, b) => (a.status === 'covered') - (b.status === 'covered')).map(r => (
+          {[...shown].sort((a, b) => (['covered', 'assumed'].includes(a.status)) - (['covered', 'assumed'].includes(b.status))).map(r => (
             <div key={r.id} className="p-2 rounded-lg bg-white border border-gray-100">
               <div className="flex items-start gap-2">
                 <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold flex-shrink-0 ${STATUS_CLS[r.status] ?? STATUS_CLS.missing}`}>{statusTxt(r.status)}</span>
@@ -335,13 +340,19 @@ export function CoveragePanel({ stats, current, checked, onCheck, onFix, onAccep
                   <div><span className="font-mono text-gray-500">{r.id}</span> {r.text}</div>
                   {r.where && <div className="text-[11px] text-gray-500">{L('Where', 'Dónde')}: <QRefText text={r.where} /></div>}
                   {r.note && r.status !== 'covered' && <div className="text-[11px] text-gray-600"><QRefText text={r.note} /></div>}
+                  {r.status === 'assumed' && (r.via ?? []).length > 0 && (
+                    <div className="mt-0.5 inline-flex flex-wrap items-center gap-1 text-[10px] text-violet-700">
+                      {L('Out of scope by the assumption of', 'Fuera de alcance por el supuesto de')}:
+                      {r.via.map(q => <button type="button" key={q} onClick={() => openQuestion(q)} className="px-1 rounded bg-violet-50 border border-violet-200 font-mono hover:underline">{q}</button>)}
+                    </div>
+                  )}
                   {r.waitQ.length > 0 && (
                     <div className="mt-0.5 inline-flex flex-wrap items-center gap-1 text-[10px] text-amber-700">
                       <MessageCircleQuestion size={11} />{L('Waiting on the customer', 'Espera al cliente')}:
                       {r.waitQ.map(q => <button type="button" key={q} onClick={() => openQuestion(q)} className="px-1 rounded bg-amber-50 border border-amber-200 font-mono hover:underline">{q}</button>)}
                     </div>
                   )}
-                  {r.status !== 'covered' && acceptCtl(r.id)}
+                  {r.status !== 'covered' && r.status !== 'assumed' && acceptCtl(r.id)}
                 </div>
               </div>
             </div>

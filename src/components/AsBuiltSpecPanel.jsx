@@ -4,6 +4,8 @@ import { supabase } from "../lib/supabase.js";
 import { callClaude, logEvent, notify, notifyManagers } from "../lib/utils.js";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
 import { useT } from "../i18n/index.jsx";
+import { customerSafeSpec } from "../lib/customerSpec.js";
+import { specAnalysisPolicy } from "../lib/specAnalysisPolicy.js";
 
 // ── As-built spec update ─────────────────────────────────────────────────────
 // After development and tests, regenerate the approved spec documents with what was
@@ -138,7 +140,11 @@ Instructions:
           { label: 'SAP area', value: caseData.area_sap ?? '—' },
           { label: 'Generated', value: new Date().toLocaleDateString() },
         ];
-        const html = buildCaseDocHtml(`${d.title} — As-built v${version}`, 'SAP Consulting · As-built specification', meta, md);
+        // Customer documents (Specs C / D): no internal notes or Arena hours (lib/customerSpec.js).
+        const out = d.key === 'specC' || d.key === 'specD'
+          ? customerSafeSpec(md, { cleanCoreLevel: notesObj?.solutionReview?.clean_core?.level ?? null, policy: specAnalysisPolicy(settings).customer_export })
+          : md;
+        const html = buildCaseDocHtml(`${d.title} — As-built v${version}`, 'SAP Consulting · As-built specification', meta, out);
         const fileName = `AsBuilt_${d.prefix}_v${version}_${safeName}_${dateStr}.html`;
         await addDocument(new File([html], fileName, { type: 'text/html' }), `[As-built] ${d.label} v${version} (auto-generated)`);
         saved.push({ key: d.key, name: d.label, file_name: fileName });

@@ -86,15 +86,20 @@ export function coverageStats(reqs, cov, ruleViolations = [], gate = {}) {
   const list = inScope(reqs);
   const byId = Object.fromEntries((cov?.items ?? []).map(i => [i.id, i]));
   const accepted = cov?.accepted ?? {};
-  const rows = list.map(r => ({ ...r, status: byId[r.id]?.status ?? 'missing', where: byId[r.id]?.where ?? '', note: byId[r.id]?.note ?? '' }));
+  const rows = list.map(r => ({ ...r, status: byId[r.id]?.status ?? 'missing', where: byId[r.id]?.where ?? '', note: byId[r.id]?.note ?? '', via: byId[r.id]?.via ?? [] }));
   const covered = rows.filter(r => r.status === 'covered').length;
-  const gaps = rows.filter(r => r.status !== 'covered' && (partialIsGap || r.status !== 'partial'));
+  // 'assumed': left out or limited on purpose by an accepted assumption of an open question (the spec says so):
+  // not a gap of the spec — it waits on the customer's answer.
+  const assumed = rows.filter(r => r.status === 'assumed').length;
+  const gaps = rows.filter(r => r.status !== 'covered' && r.status !== 'assumed' && (partialIsGap || r.status !== 'partial'));
   const openGaps = gaps.filter(r => !accepted[r.id]);
   const openRules = (ruleViolations ?? []).filter(v => !accepted[`rule:${v.id}`]);
-  const gatePct = list.length ? Math.floor(((list.length - openGaps.length) / list.length) * 100) : 0;   // covered or gap accepted
+  const gatePct = list.length ? Math.floor(((list.length - openGaps.length) / list.length) * 100) : 0;   // covered, by assumption or gap accepted
   const coverageOk = list.length > 0 && (openGaps.length === 0 || gatePct >= minPct);
   return {
-    total: list.length, covered, pct: list.length ? Math.round((covered / list.length) * 100) : 0,
+    total: list.length, covered, assumed,
+    // % of requirements the spec resolves: fully covered, or handled by an accepted assumption.
+    pct: list.length ? Math.round(((covered + assumed) / list.length) * 100) : 0,
     rows, gaps, openGaps, openRules, accepted, gatePct, coverageOk,
     ok: coverageOk && openRules.length === 0,
   };

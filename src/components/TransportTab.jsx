@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { envForUse } from "../lib/sapEnvUses.js";
 import {
   AlertTriangle, ArrowDown, ArrowUp, Check, CheckCircle2,
   Copy, Eye, FileText, GripVertical, Link2, List,
@@ -613,7 +614,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
   // ── Run ───────────────────────────────────────────────────
   // Environment the case's transports live in (the one the SAP implementation writes to).
   const releaseEnv = (() => {
-    const caseEnvId = caseId ? ((settings['sap_case_impl_env'] ?? {})[caseId] ?? (settings['sap_case_env'] ?? {})[caseId]) : null;
+    const caseEnvId = caseId ? ((settings['sap_case_impl_env'] ?? {})[caseId] ?? envForUse(sapEnvironments, 'implementation')?.id ?? (settings['sap_case_env'] ?? {})[caseId]) : envForUse(sapEnvironments, 'implementation')?.id ?? null;
     const projEnvId = projectId ? (settings['sap_project_env'] ?? {})[projectId] : null;
     return sapEnvironments.find(e => e.id === caseEnvId)
       ?? sapEnvironments.find(e => e.id === projEnvId)

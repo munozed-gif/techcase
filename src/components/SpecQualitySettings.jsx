@@ -3,13 +3,49 @@
 import { useState, useEffect } from "react";
 import { Clock, ShieldCheck, ListTodo, ScanSearch, Plus, Trash2 } from "lucide-react";
 import { CardCarousel } from "./CardCarousel.jsx";
+import { supabase } from "../lib/supabase.js";
 import { DEFAULT_SPEC_HOURS, specHoursSettings } from "../lib/specHours.js";
 import { KIND_LABEL } from "../lib/specDiff.js";
 import { ProjectRulesEditor } from "./ProjectRulesEditor.jsx";
 import { DEV_PLAN_DEFAULTS, SPEC_NAMES, devPlanSettings } from "../lib/devPlanBase.js";
-import { SPEC_ANALYSIS_DEFAULTS, SIGNOFF_CONDITIONS, DOC_SUMMARY_DEFAULT_MODEL, DEFAULT_SAP_VERIFY_RULES, specAnalysisPolicy } from "../lib/specAnalysisPolicy.js";
+import { SPEC_ANALYSIS_DEFAULTS, SIGNOFF_CONDITIONS, DOC_SUMMARY_DEFAULT_MODEL, SAP_VERIFY_BASE_RULES, specAnalysisPolicy } from "../lib/specAnalysisPolicy.js";
 
 const KIND_ORDER = ['table', 'ddic', 'message', 'class', 'enhancement', 'function', 'program', 'report', 'service', 'fiori', 'integration', 'form', 'auth', 'config', 'transaction', 'other'];
+
+// Rules of the SAP checks of one project (system_settings.sap_verify_project_rules = { [projectId]: text }):
+// facts of the project's vertical / customer system (add-on tables, statuses, conventions).
+function ProjectVerifyRules({ ssCtx }) {
+  const cfg = ssCtx.settings?.sap_verify_project_rules ?? {};
+  const [projects, setProjects] = useState([]);
+  const [pid, setPid] = useState('');
+  const [text, setText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [done, setDone] = useState(false);
+  useEffect(() => { supabase.from('projects').select('id, name').order('name').then(({ data }) => setProjects(data ?? [])); }, []);
+  useEffect(() => { setText(pid ? String(cfg[pid] ?? '') : ''); }, [pid, JSON.stringify(cfg)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dirty = pid && text !== String(cfg[pid] ?? '');
+  async function save() {
+    setSaving(true);
+    const next = { ...cfg };
+    if (text.trim()) next[pid] = text.trim(); else delete next[pid];
+    await ssCtx.setSetting('sap_verify_project_rules', next);
+    setSaving(false); setDone(true); setTimeout(() => setDone(false), 2000);
+  }
+  return (
+    <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-2">
+      <p className="text-sm font-semibold text-gray-800">Reglas de verificación SAP por proyecto</p>
+      <p className="text-xs text-gray-500">Conocimiento del sistema de un proyecto que la IA debe usar al verificar requerimientos y preguntas: tablas propias de la vertical instalada, valores y estados, convenciones del cliente. Se suman a las reglas base y a las de todos los proyectos.</p>
+      <select value={pid} onChange={e => setPid(e.target.value)} className="px-2 py-1 border border-gray-200 rounded-lg text-xs bg-white">
+        <option value="">— Elegir proyecto —</option>
+        {projects.map(p => <option key={p.id} value={p.id}>{p.name}{cfg[p.id] ? ' ●' : ''}</option>)}
+      </select>
+      {pid && <>
+        <textarea rows={6} value={text} onChange={e => setText(e.target.value)} placeholder="- …" className="w-full px-2 py-1 border border-gray-200 rounded-lg text-xs font-mono" />
+        <button disabled={!dirty || saving} onClick={save} className="px-3 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-semibold disabled:opacity-40">{saving ? 'Guardando…' : done ? 'Guardado' : 'Guardar'}</button>
+      </>}
+    </div>
+  );
+}
 
 function HoursCatalog({ ssCtx }) {
   const saved = specHoursSettings(ssCtx.settings);
@@ -253,6 +289,8 @@ function AnalysisPolicySettings({ ssCtx }) {
           {Check({ sec: 'auto_steps', k: 'coverage_after_fix_gaps', label: 'Cobertura después de Corregir brechas', hint: 'Verifica la spec corregida.' })}
           {Check({ sec: 'auto_steps', k: 'review_after_fix_gaps', label: 'Revisión de la generación después de Corregir brechas', hint: 'Revisión de la spec corregida.' })}
           {Check({ sec: 'auto_steps', k: 'coverage_after_generation', label: 'Cobertura después de generar las specs', hint: 'También al reintentar las specs que fallaron.' })}
+          {Check({ sec: 'auto_steps', k: 'solution_review_after_generation', label: 'Revisión de la solución en SAP después de generar las specs', hint: 'Lee en el sistema SAP conectado (solo lectura) el código que la solución reutiliza, comprueba existencia, prerrequisitos de las pruebas, impacto y nivel Clean Core A/B/C/D por componente. Usa más tokens y tiempo; también se ejecuta a mano desde la spec.' })}
+          {Check({ sec: 'auto_steps', k: 'solution_review_after_fix_gaps', label: 'Revisión de la solución en SAP después de Corregir brechas', hint: 'Revisa en SAP la spec corregida (solo con la verificación en vivo activa).' })}
           {Check({ sec: 'auto_steps', k: 'review_after_generation', label: 'Revisión de la generación después de generar las specs', hint: 'También al reintentar las specs que fallaron.' })}
         </div>
       </div>
@@ -288,6 +326,7 @@ function AnalysisPolicySettings({ ssCtx }) {
           {Num({ sec: 'max_tokens', k: 'question_verify', label: 'Verificación de preguntas en SAP', hint: 'Respuesta de la IA al revisar las preguntas abiertas en el sistema SAP (lista JSON).', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'review', label: 'Revisión del compilado', hint: 'Estado, preguntas pendientes y próximos pasos.', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'coverage', label: 'Cobertura de requerimientos', hint: 'Verificación de la spec contra el checklist (lista JSON).', unit: 'tokens', step: 500 })}
+          {Num({ sec: 'max_tokens', k: 'solution_review', label: 'Revisión de la solución en SAP', hint: 'Comportamiento del código reutilizado, prerrequisitos, impacto y Clean Core (JSON).', unit: 'tokens', step: 500 })}
           {Num({ sec: 'max_tokens', k: 'generation_review', label: 'Revisión de la generación', hint: 'Revisión de las specs generadas.', unit: 'tokens', step: 500 })}
           {Num({ sec: 'apply_answers', k: 'max_tokens', label: 'Aplicar respuestas: tokens por parte', hint: 'Respuesta máxima de cada parte del checklist revisada.', unit: 'tokens', step: 500 })}
           {Num({ sec: 'apply_answers', k: 'batch_size', label: 'Aplicar respuestas: requerimientos por parte', hint: 'El checklist se revisa en partes de este tamaño.', unit: 'req.' })}
@@ -324,16 +363,39 @@ function AnalysisPolicySettings({ ssCtx }) {
         <div className="grid sm:grid-cols-2 gap-2">
           {Num({ sec: 'live_check', k: 'max_objects', label: 'Objetos buscados como máximo', hint: 'Nombres Z/Y del caso que se buscan en el sistema.', unit: 'objetos' })}
           {Num({ sec: 'live_check', k: 'source_chars', label: 'Caracteres del código existente', hint: 'Comienzo del código fuente encontrado que se envía a la IA.', unit: 'caract.', step: 500 })}
+          {Num({ sec: 'live_check', k: 'reconnect_attempts', label: 'Reintentos de conexión a SAP', hint: 'Con la verificación en vivo activa, todo paso que trabaja con SAP (analizar, verificar requerimientos y preguntas, generar, corregir brechas, revisar la solución) se conecta primero y se detiene si SAP no responde. Si la conexión se cae durante el paso, se reconecta este número de veces (esperas de 3, 8, 15 y 20 s) y continúa; si no vuelve, el paso se detiene sin seguir sin SAP.', unit: 'veces' })}
+          {Num({ sec: 'live_check', k: 'verify_batch', label: 'Requerimientos por llamada (verificación en SAP)', hint: 'El checklist se verifica en partes de este tamaño; con muchos requerimientos en una sola llamada la respuesta se corta y el resto queda sin verificar.', unit: 'req.' })}
         </div>
         {Check({ sec: 'live_check', k: 'existing_dev', label: 'Buscar el desarrollo existente del caso', hint: 'En la verificación en vivo, busca en SAP lo ya construido para el caso (órdenes cuyo texto nombra el caso, objetos del paquete del caso, textos con la referencia del caso), qué hace cada objeto y si sirve. La spec marca cada objeto como Nuevo, Modificar o Reutilizar y las horas se ajustan (Catálogo de horas → Objetos que ya existen en SAP).' })}
         {Check({ sec: 'live_check', k: 'badi_search', label: 'Buscar BAdIs liberadas', hint: 'En la verificación en vivo, busca las BAdIs y puntos de ampliación liberados (C0/C1) del área del requerimiento, con su interfaz y si sirven para el caso.' })}
-        <label className="block text-xs text-gray-700"><span className="font-semibold">Reglas de la verificación en SAP</span>
-          <span className="block text-gray-500">Se envían a la IA cuando verifica los requerimientos y las preguntas en el sistema SAP conectado (solo lectura): errores a evitar y qué revisar siempre. Aplican a todos los casos; se pueden ampliar con reglas de otras verticales o clientes. Vacío = sin reglas adicionales.</span>
-          <textarea rows={10} value={draft.live_check.verify_rules ?? ''} onChange={e => set('live_check', 'verify_rules', e.target.value)} className={`${txt} mt-1 font-mono`} />
-        </label>
-        {(draft.live_check.verify_rules ?? '') !== DEFAULT_SAP_VERIFY_RULES && (
-          <button type="button" onClick={() => set('live_check', 'verify_rules', DEFAULT_SAP_VERIFY_RULES)} className="text-xs text-violet-700 underline">Restaurar las reglas por defecto</button>
-        )}
+        <div className="space-y-1.5 border-t border-gray-100 pt-2">
+          <p className="text-xs font-semibold text-gray-700">Reglas de la verificación en SAP</p>
+          <p className="text-xs text-gray-500">Se envían a la IA cuando verifica los requerimientos y las preguntas en el sistema SAP conectado (solo lectura). Tres niveles: reglas base de SAP / ABAP (mantenidas por la plataforma), reglas de esta instalación (todos los proyectos) y reglas de cada proyecto (su vertical o el sistema del cliente).</p>
+          {Check({ sec: 'live_check', k: 'verify_base_rules', label: 'Usar las reglas base de SAP / ABAP', hint: 'Reglas genéricas aprendidas de corridas reales (métodos heredados, sy-subrc, includes de las exits, tablas propias de add-ons…). Se actualizan con la plataforma; no se editan aquí.' })}
+          <details className="text-xs"><summary className="cursor-pointer text-violet-700">Ver las reglas base</summary>
+            <pre className="mt-1 p-2 bg-gray-50 border border-gray-100 rounded-lg whitespace-pre-wrap font-mono text-[11px] text-gray-600">{SAP_VERIFY_BASE_RULES}</pre>
+          </details>
+          <label className="block text-xs text-gray-700"><span className="font-semibold">Reglas adicionales para todos los proyectos</span>
+            <span className="block text-gray-500">Se suman a las base. Una por línea, empezando con «- ». Vacío = ninguna.</span>
+            <textarea rows={4} value={draft.live_check.verify_rules ?? ''} onChange={e => set('live_check', 'verify_rules', e.target.value)} className={`${txt} mt-1 font-mono`} placeholder="- …" />
+          </label>
+          <p className="text-xs text-gray-500">Las reglas de cada proyecto se editan al final de esta página, en «Reglas de verificación SAP por proyecto».</p>
+        </div>
+        <div className="space-y-1.5 border-t border-gray-100 pt-2">
+          <p className="text-xs font-semibold text-gray-700">Clean Core</p>
+          <p className="text-xs text-gray-500">Nivel por componente: A = solo APIs liberadas; B = también APIs y tecnologías de extensión clásicas (CMOD, BAdIs clásicos, includes CI_); C = acceso a objetos internos de SAP; D = modificaciones, ampliaciones implícitas o escritura en tablas SAP. El nivel de la solución es el más restrictivo.</p>
+          <label className="block text-xs text-gray-700"><span className="font-semibold">Lista de APIs clásicas (Cloudification Repository)</span>
+            <span className="block text-gray-500">JSON de SAP con la clasificación de objetos; se usa para reconocer las APIs clásicas (nivel B). Vacío = no se consulta.</span>
+            <input value={draft.live_check.classic_api_url ?? ''} onChange={e => set('live_check', 'classic_api_url', e.target.value)} className={`${txt} mt-1 font-mono`} />
+          </label>
+        </div>
+      </div>
+
+      <div className={box}>
+        {head('Documentos para el cliente', 'Lo que se quita de las Specs C y D al guardarlas como documento o descargarlas (la spec interna no cambia).')}
+        {Check({ sec: 'customer_export', k: 'strip_preamble', label: 'Quitar las notas internas', hint: 'Texto del generador antes del primer título que habla de las instrucciones o la plantilla («Nota previa…») y el resumen interno de validación (puntaje, riesgo, observaciones).' })}
+        {Check({ sec: 'customer_export', k: 'hide_arena', label: 'Ocultar las horas Arena', hint: 'Columnas «Horas Arena» y la frase del ahorro calculado por la plataforma.' })}
+        {Check({ sec: 'customer_export', k: 'gate_estimate_on_clean_core', label: 'Sin estimación si el nivel Clean Core es C o D', hint: 'La sección de estimación se reemplaza por una nota (se entrega tras la aprobación del negocio) y se quitan las columnas de horas. El nivel sale de la revisión de la solución en SAP o, si no la hay, del texto de la spec.' })}
       </div>
 
       <div className={box}>
@@ -380,7 +442,7 @@ export function SettingsSpecQualityTab({ ssCtx }) {
       { id: 'rules', label: 'Reglas obligatorias del proyecto', Icon: ShieldCheck, content: <ProjectRulesEditor ssCtx={ssCtx} /> },
       { id: 'hours', label: 'Catálogo de horas', Icon: Clock, content: <HoursCatalog ssCtx={ssCtx} /> },
       { id: 'devplan', label: 'Plan de desarrollo', Icon: ListTodo, content: <DevPlanSettings ssCtx={ssCtx} /> },
-      { id: 'analysis', label: 'Análisis del contexto compilado', Icon: ScanSearch, content: <AnalysisPolicySettings ssCtx={ssCtx} /> },
+      { id: 'analysis', label: 'Análisis del contexto compilado', Icon: ScanSearch, content: <div className="space-y-3"><AnalysisPolicySettings ssCtx={ssCtx} /><ProjectVerifyRules ssCtx={ssCtx} /></div> },
     ]} />
   );
 }
