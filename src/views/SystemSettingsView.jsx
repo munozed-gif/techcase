@@ -2103,6 +2103,7 @@ function SettingsGenerationTab({ ssCtx }) {
     { value: "claude-haiku-5-5",          labelKey: "model.haiku55_label" },
     { value: "claude-sonnet-4-6",         labelKey: "model.sonnet46_label" },
     { value: "claude-sonnet-5-5",         labelKey: "model.sonnet55_label" },
+    { value: "claude-opus-5-5",           labelKey: "model.opus55_label" },
   ];
 
   useEffect(() => {
@@ -2119,6 +2120,9 @@ function SettingsGenerationTab({ ssCtx }) {
         analysis_model:   resolveModel("analysis_model",  "claude-haiku-5-5"),
         prototype_model:  resolveModel("prototype_model", "claude-haiku-5-5"),
         prototype_fallback_model: resolveModel("prototype_fallback_model", "claude-haiku-5-5"),
+        // Implementation and testing models live in the implementation policy (Settings → Implementation); shown here too.
+        implementation_model: (ssCtx.settings["sap_impl_policy"] ?? {}).implementation_model ?? '',
+        tech_test_model:      (ssCtx.settings["sap_impl_policy"] ?? {}).tech_test_model ?? '',
         default_profile: stored.default_profile ?? GENERATION_PROFILE_DEFAULTS.default_profile,
         context: { ...GENERATION_CONTEXT_DEFAULTS, ...storedCtx,
           prototype_fiori_auto: { ...GENERATION_CONTEXT_DEFAULTS.prototype_fiori_auto, ...(storedCtx.prototype_fiori_auto ?? {}) } },
@@ -2177,7 +2181,7 @@ function SettingsGenerationTab({ ssCtx }) {
   async function handleSave() {
     setSaving(true);
     try {
-      const { ai_model, analysis_model, prototype_model, prototype_fallback_model, context, ...genProfiles } = form;
+      const { ai_model, analysis_model, prototype_model, prototype_fallback_model, implementation_model, tech_test_model, context, ...genProfiles } = form;
       await Promise.all([
         ssCtx.setSetting("ai_model",            ai_model),
         ssCtx.setSetting("analysis_model",      analysis_model),
@@ -2185,6 +2189,7 @@ function SettingsGenerationTab({ ssCtx }) {
         ssCtx.setSetting("prototype_fallback_model", prototype_fallback_model),
         ssCtx.setSetting("generation_context",  context),
         ssCtx.setSetting("generation_profiles", genProfiles),
+        ssCtx.setSetting("sap_impl_policy", { ...(ssCtx.settings["sap_impl_policy"] ?? {}), implementation_model, tech_test_model }),
       ]);
       setToast(t("gen.saved"));
       setTimeout(() => setToast(null), 3000);
@@ -2223,6 +2228,17 @@ function SettingsGenerationTab({ ssCtx }) {
           </select>
           <p className="text-xs text-gray-400 mt-1">{t("sys.analysis_model_hint")}</p>
         </div>
+        {[["implementation_model", "sys.impl_model_label", "sys.impl_model_hint"], ["tech_test_model", "sys.test_model_label", "sys.test_model_hint"]].map(([k, lk, hk]) => (
+          <div key={k} className="mt-4">
+            <label className="block text-sm font-medium text-gray-700 mb-1">{t(lk)}</label>
+            <select value={form[k]} onChange={e => setForm(p => ({ ...p, [k]: e.target.value }))}
+              className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm">
+              <option value="">{t("sys.same_as_generation")}</option>
+              {AI_MODELS.map(m => <option key={m.value} value={m.value}>{t(m.labelKey)}</option>)}
+            </select>
+            <p className="text-xs text-gray-400 mt-1">{t(hk)}</p>
+          </div>
+        ))}
         <div className="mt-4">
           <label className="block text-sm font-medium text-gray-700 mb-1">{t("sys.prototype_model_label")}</label>
           <select value={form.prototype_model} onChange={e => setForm(p => ({ ...p, prototype_model: e.target.value }))}
