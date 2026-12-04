@@ -35,6 +35,8 @@ export default function SolutionReviewPanel({ review, running, current, specLabe
         )}
         {review?.skipped && <span className="text-[11px] text-amber-600">{L('Not run: ', 'No ejecutada: ')}{review.skipped}</span>}
         {review?.error && <span className="text-[11px] text-red-600">{review.error}</span>}
+        {review?.lastError && !running && <span className="text-[11px] text-red-600" title={review.lastErrorAt}>{L('The last run failed (the previous review is kept): ', 'La última ejecución falló (se conserva la revisión anterior): ')}{review.lastError}</span>}
+        {review?.truncated && <span className="text-[11px] text-amber-600">{L('answer cut off: the last finding may be missing', 'respuesta cortada: puede faltar el último hallazgo')}</span>}
         {canRun && (
           <button onClick={onRun} disabled={!!running} className="ml-auto flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg border border-violet-200 text-violet-700 hover:bg-violet-50 disabled:opacity-50 dark:border-violet-800 dark:text-violet-300">
             {running ? <Loader2 size={11} className="animate-spin" /> : <Server size={11} />}

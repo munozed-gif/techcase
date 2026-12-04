@@ -18,12 +18,12 @@ import { QuestionsPanel, linkQRefsHtml, onQRefClick } from "./SpecQuestions.jsx"
 import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
 import { askableQuestions, areaOf, qAreaName, DEFAULT_Q_AREAS } from "../lib/questions.js";
 import { specAnalysisPolicy, modificationRegex, docSummaryModel, truncatedNote, sapVerifyRulesText } from "../lib/specAnalysisPolicy.js";
-import { loadClassicApis, sapObjectNames, classicLookup, solutionReviewPrompt, parseSolutionReview, solutionReviewPromptBlock, solutionTestDataPrompt } from "../lib/solutionReview.js";
+import { loadClassicApis, sapObjectNames, classicLookup, solutionReviewPrompt, parseSolutionReview, solutionReviewPromptBlock, solutionTestDataPrompt, solutionReviewReformatPrompt } from "../lib/solutionReview.js";
 import { customerSafeSpec } from "../lib/customerSpec.js";
 import SolutionReviewPanel from "./SolutionReviewPanel.jsx";
 import SapLinkToast from "./SapLinkToast.jsx";
 import { pickEnv, envForUse, useLabel } from "../lib/sapEnvUses.js";
-import { SapRequiredError, isSapRequiredError, isSapConnError, SAP_DOWN_NOTE, saidSapDown, reconnectDelay, sleep } from "../lib/sapLive.js";
+import { SapRequiredError, isSapRequiredError, isSapConnError, SAP_DOWN_NOTE, saidSapDown, respText, reconnectDelay, sleep } from "../lib/sapLive.js";
 import { detectDocLang } from "../lib/docLang.js";
 import { SignoffPanel } from "./SpecSignoff.jsx";
 import { SpecDecisionCard } from "./SpecDecisionCard.jsx";
@@ -2352,6 +2352,12 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
     const md = text ?? specText(key);
     if (!key || !md) return null;
     const done = async r => { setSolReview(r); setSolReviewRun(null); try { await saveAiNotesPatch({ solutionReview: r }); } catch (_) {} return r; };
+    // A run that fails keeps the last good review (its findings and dismissals) and only records the error.
+    const failed = e => {
+      const prev = solReviewRef.current;
+      if (prev?.at && !prev.error && !prev.skipped) return done({ ...prev, lastError: e.message, lastErrorAt: new Date().toISOString() });
+      return done({ ...base, error: e.message });
+    };
     const base = { at: new Date().toISOString(), key, specHash: textHash(md) };
     // A manual run (button) always needs SAP; the automatic one only when the configuration asks for the live check.
     if (!sapLiveOn() && !manual) return null;   // automatic run with the live check off: nothing to do (an earlier review stays)
@@ -2371,7 +2377,19 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
       const raw = await callSap(sap, { feature: 'spec_solution_sap', model: analysisModel,
         system: 'You are a senior SAP technical architect with live, read-only access to the customer system. You validate a proposed solution against the real system before it is sent to the customer. Respond ONLY with a valid JSON object.',
         messages: [{ role: 'user', content: sanitizeForJson(prompt) }], max_tokens: pol.max_tokens.solution_review });
-      const parsed = parseSolutionReview(raw);
+      let parsed = parseSolutionReview(raw);
+      if (!parsed && respText(raw).trim() && !saidSapDown(raw)) {
+        // Not valid JSON (usually cut off by the token limit): the SAP reads are already in the text, so it is only
+        // reformatted — no new SAP query and nothing added that the text does not say.
+        setSolReviewRun({ step: L('Reading the review…', 'Leyendo la revisión…') });
+        try {
+          const fixed = await callClaude({ feature: 'spec_solution_sap', model: analysisModel,
+            system: 'You convert a written review into the requested JSON object. Respond ONLY with the JSON object.',
+            messages: [{ role: 'user', content: sanitizeForJson(solutionReviewReformatPrompt(respText(raw), specLang() === 'es' ? 'es' : 'en')) }],
+            max_tokens: pol.max_tokens.solution_review });
+          parsed = parseSolutionReview(fixed);
+        } catch (e) { if (e?.code === 'ai_limit_reached') throw e; }
+      }
       if (!parsed) throw new Error(L('The SAP review could not be read — run it again (or raise its token limit in Settings → Spec quality).', 'No se pudo leer la revisión en SAP — ejecútela de nuevo (o suba su límite de tokens en Configuración → Calidad de spec).'));
       await markSapUse('solution_review', sap);
       // Test data in the project's environment for test data (when it is another one and allows reading data).
@@ -2390,9 +2408,13 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
       const merged = testPart ? { ...parsed,
         summary: `${parsed.summary}\n\n${L(`Test data (${sapTestEnvCfg.name}):`, `Datos de prueba (${sapTestEnvCfg.name}):`)} ${testPart.summary}`,
         findings: [...parsed.findings, ...testPart.findings].sort((x, y) => ['critical', 'medium', 'minor'].indexOf(x.severity) - ['critical', 'medium', 'minor'].indexOf(y.severity)) } : parsed;
+      // Dismissals of the previous run are kept for the same finding (same object and area) when the spec did not change.
+      const prev = solReviewRef.current;
+      const dismissedOf = f => (prev?.findings ?? []).find(p => p.dismissed && p.object === f.object && p.area === f.area && (p.system_shows === f.system_shows || p.id === f.id))?.dismissed;
+      merged.findings = merged.findings.map(f => { const d = dismissedOf(f); return d ? { ...f, dismissed: { ...d, carried: true } } : f; });
       return done({ ...base, at: new Date().toISOString(), env: sap.env, client: sap.client, testEnv: testPart ? sapTestEnvCfg.name : null, reconnects: sap.reconnects, classicList: !!classicMap, ...merged });
     } catch (e) {
-      return done({ ...base, error: e.message });
+      return failed(e);
     }
   }
   const solReviewCurrent = (key = solReview?.key) => !!solReview?.at && !solReview.error && !solReview.skipped && !!key && solReview.key === key && solReview.specHash === textHash(specText(key) ?? '');

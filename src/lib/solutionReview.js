@@ -89,7 +89,7 @@ CASE: ${caseTitle}
 SPEC ${specKey.toUpperCase()}:
 ${md}
 
-Respond with ONLY a JSON object, no markdown fences, in ${lang === 'es' ? 'Spanish' : 'English'}:
+Respond with ONLY a JSON object, no markdown fences, in ${lang === 'es' ? 'Spanish' : 'English'}. Keep every field short (one or two sentences; evidence: the query and its result, not whole source listings) so the whole object fits in the answer:
 { "summary": "3–6 sentences: is the solution viable in this system, the main risks",
   "clean_core": { "level": "A" | "B" | "C" | "D", "components": [ { "name": "object", "level": "A" | "B" | "C" | "D", "basis": "why, with the query result", "certain": true | false } ] },
   "findings": [ { "id": "F-01", "severity": "critical" | "medium" | "minor", "area": "behaviour" | "blocking" | "existence" | "prerequisite" | "test" | "impact" | "clean_core" | "naming",
@@ -97,13 +97,42 @@ Respond with ONLY a JSON object, no markdown fences, in ${lang === 'es' ? 'Spani
 }
 
 /** Parses the AI answer (a JSON object, possibly with text or fences around it). */
+// Closes a JSON object cut off by the token limit: keeps everything up to the last complete value inside an
+// object / array and closes what is still open (a half-written last finding is dropped).
+function repairTruncated(s) {
+  const stack = [];
+  let inStr = false, esc = false, cut = -1, cutStack = null;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '{' || c === '[') stack.push(c === '{' ? '}' : ']');
+    else if (c === '}' || c === ']') {
+      stack.pop();
+      if (!stack.length) return null;          // the object is complete: not a truncation
+      cut = i + 1; cutStack = [...stack];
+    }
+  }
+  if (cut < 0) return null;
+  return s.slice(0, cut) + cutStack.reverse().join('');
+}
+
+/** The JSON object of an AI answer: fences / text around it tolerated; a truncated one is closed. */
+export function extractJsonObject(raw) {
+  const s = String(raw ?? '').replace(/```(?:json)?/gi, '');
+  const a = s.indexOf('{');
+  if (a < 0) return null;
+  const b = s.lastIndexOf('}');
+  if (b > a) { try { return { json: JSON.parse(s.slice(a, b + 1)), truncated: false }; } catch { /* repaired below */ } }
+  const fixed = repairTruncated(s.slice(a));
+  if (fixed) { try { return { json: JSON.parse(fixed), truncated: true }; } catch { /* unreadable */ } }
+  return null;
+}
+
 export function parseSolutionReview(raw) {
-  const s = String(raw ?? '');
-  const a = s.indexOf('{'), b = s.lastIndexOf('}');
-  if (a < 0 || b <= a) return null;
-  let j;
-  try { j = JSON.parse(s.slice(a, b + 1)); } catch { return null; }
-  if (!j || typeof j !== 'object') return null;
+  const got = extractJsonObject(raw);
+  const j = got?.json;
+  if (!j || typeof j !== 'object' || (!('findings' in j) && !('summary' in j) && !('clean_core' in j))) return null;
   const lv = x => (LEVEL_RANK[String(x ?? '').trim().toUpperCase()] ? String(x).trim().toUpperCase() : null);
   const components = (Array.isArray(j.clean_core?.components) ? j.clean_core.components : [])
     .filter(c => c?.name).map(c => ({ name: String(c.name), level: lv(c.level), basis: String(c.basis ?? ''), certain: c.certain !== false }));
@@ -117,7 +146,13 @@ export function parseSolutionReview(raw) {
     evidence: String(f.evidence ?? ''), fix: String(f.fix ?? ''),
   }));
   findings.sort((x, y) => SEVERITIES.indexOf(x.severity) - SEVERITIES.indexOf(y.severity));
-  return { summary: String(j.summary ?? ''), clean_core: { level: worst ?? lv(j.clean_core?.level), components }, findings };
+  return { summary: String(j.summary ?? ''), clean_core: { level: worst ?? lv(j.clean_core?.level), components }, findings, ...(got.truncated ? { truncated: true } : {}) };
+}
+
+/** Second chance when the review answer was not valid JSON: turn the text the AI wrote (from its SAP reads) into
+ *  the JSON, without new SAP queries and without adding anything that is not in the text. */
+export function solutionReviewReformatPrompt(raw, lang = 'es') {
+  return `The text below is a review of an SAP solution written from live read-only checks in the system, but it is not valid JSON (it may be cut off). Rewrite it as ONLY the JSON object below, in ${lang === 'es' ? 'Spanish' : 'English'}. Keep every finding and its evidence as written; add nothing that is not in the text; drop a finding that was cut off before its evidence. No markdown fences.\n{ "summary": "…", "clean_core": { "level": "A|B|C|D", "components": [ { "name": "…", "level": "A|B|C|D", "basis": "…", "certain": true } ] },\n  "findings": [ { "id": "F-01", "severity": "critical|medium|minor", "area": "${Object.keys(AREAS).join('|')}", "object": "…", "spec_says": "…", "system_shows": "…", "evidence": "…", "fix": "…" } ] }\n\nTEXT:\n${String(raw ?? '').slice(-80000)}`;
 }
 
 /** Block of the review findings for the "Fix gaps" / generation prompts. */
