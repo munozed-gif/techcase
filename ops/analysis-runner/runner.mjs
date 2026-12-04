@@ -16,7 +16,6 @@
 //   JOB_TIMEOUT_MIN      max minutes per case (default 45)
 //   POLL_SECONDS         seconds between queue checks when idle (default 30)
 //   CHROMIUM_PATH        optional Chromium binary
-import { chromium } from 'playwright';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync } from 'node:fs';
 import { hostname } from 'node:os';
@@ -25,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
-const KEY_FILE = join(HERE, 'runner.key');
+const KEY_FILE = process.env.RUNNER_KEY_FILE || join(HERE, 'runner.key');
 
 if (args.has('--new-key')) {
   if (existsSync(KEY_FILE)) { console.error(`${KEY_FILE} already exists — delete it first to create another key.`); process.exit(1); }
@@ -82,11 +81,18 @@ async function runJob(browser, job, session) {
   const started = Date.now();
   let lastBeat = 0, final = null;
   try {
+    // Protected preview deployments: a Vercel share link sets the access cookie first.
+    if (process.env.ARENA_APP_SHARE_URL) await page.goto(process.env.ARENA_APP_SHARE_URL, { waitUntil: 'domcontentloaded', timeout: 120_000 });
     await page.goto(`${APP}/?case=${job.case_id}&autorun=${job.id}`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
     while (Date.now() - started < JOB_TIMEOUT) {
       await sleep(10_000);
       if (Date.now() - lastBeat > 60_000) { await ops('heartbeat', { job: job.id }).catch(e => jlog(`heartbeat: ${e.message}`)); lastBeat = Date.now(); }
       const phase = await page.evaluate(() => window.__arenaAutorun?.phase ?? null).catch(() => null);
+      if (process.env.DEBUG_SHOTS) {
+        const n = Math.round((Date.now() - started) / 1000);
+        await page.screenshot({ path: join(LOG_DIR, `${job.id}-t${String(n).padStart(4, '0')}.png`) }).catch(() => {});
+        jlog(`debug t=${n}s phase=${phase} url=${page.url()}`);
+      }
       const { job: row } = await ops('status', { job: job.id }).catch(() => ({ job: null }));
       if (row && row.status !== 'running') { final = row; break; }
       if (phase === 'done' || phase === 'failed') {
@@ -117,6 +123,7 @@ async function runJob(browser, job, session) {
 
 async function main() {
   log(`runner "${RUNNER}" → ${APP} (${REF})`);
+  const { chromium } = await import('playwright');   // loaded here so --new-key works before npm install
   const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
   try {
     for (;;) {

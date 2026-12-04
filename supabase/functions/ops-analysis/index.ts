@@ -38,6 +38,18 @@ async function automationUser(db: any): Promise<string> {
   }
   // Admin: reads every case of the analysis and has no AI usage limit. Kept approved and active.
   await db.from("users").upsert({ id, email: AUTOMATION_EMAIL, full_name: AUTOMATION_NAME, role: "admin", is_active: true, verification_status: "approved", profile_complete: true }, { onConflict: "id" });
+  // The platform's own service account: the current published terms / privacy versions are recorded for it
+  // (context "automation"), so the sign-in gate does not stop the queued analyses.
+  const { data: docs } = await db.from("legal_documents").select("kind, version").eq("status", "published");
+  const cur = (k: string) => Math.max(0, ...(docs ?? []).filter((d: any) => d.kind === k).map((d: any) => d.version));
+  const t = cur("terms"), p = cur("privacy");
+  if (t || p) {
+    const { data: acc } = await db.from("legal_acceptances").select("terms_version, privacy_version").eq("user_id", id);
+    const has = (k: "terms_version" | "privacy_version") => Math.max(0, ...(acc ?? []).map((a: any) => a[k] ?? 0));
+    if (has("terms_version") < t || has("privacy_version") < p) {
+      await db.from("legal_acceptances").insert({ user_id: id, terms_version: t || null, privacy_version: p || null, context: "automation", user_agent: "ops-analysis (platform service account)" });
+    }
+  }
   return id;
 }
 

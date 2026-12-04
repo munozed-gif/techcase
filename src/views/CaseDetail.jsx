@@ -2684,6 +2684,11 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
     return r;
   })();
 
+  // Queued analysis: keep the Specification tab open (the carousel's first scroll would move it back).
+  useEffect(() => {
+    if (isAutorunCase(caseData.id) && activeTab !== "spec" && tabs.some(t => t.id === "spec")) setActiveTab("spec");
+  }, [activeTab, tabs.length, caseData.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // If the active tab was hidden by stage rules, fall back to first visible tab
   useEffect(() => {
     if (!stageRules.visible_tabs) return;
@@ -3335,6 +3340,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
 
         function onScroll() {
           if (carouselScrolling.current) return;
+          if (isAutorunCase(caseData.id)) return;   // queued analysis: stays on the Specification tab
           const el = carouselRef.current;
           if (!el) return;
           let closest = 0, minDist = Infinity;
