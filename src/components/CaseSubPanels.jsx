@@ -28,6 +28,7 @@ import SolutionReviewPanel from "./SolutionReviewPanel.jsx";
 import SapLinkToast from "./SapLinkToast.jsx";
 import { pickEnv, envForUse, useLabel } from "../lib/sapEnvUses.js";
 import { SapRequiredError, isSapRequiredError, isSapConnError, SAP_DOWN_NOTE, saidSapDown, respText, reconnectDelay, sleep } from "../lib/sapLive.js";
+import { pendingAutorun, markAutorunStarted, finishAutorun, reportAutorun } from "../lib/analysisAutorun.js";
 import { detectDocLang } from "../lib/docLang.js";
 import { SignoffPanel } from "./SpecSignoff.jsx";
 import { SpecDecisionCard } from "./SpecDecisionCard.jsx";
@@ -1900,25 +1901,64 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     questions: L('Questions for the customer', 'Preguntas para el cliente'),
   };
   // Run the analysis steps in order, each with the result of the previous one.
+  // Returns { ok, step }: the step where the sequence stopped (the queued analysis runner reports it).
   async function handleRunAllAnalysis() {
-    if (runningAll) return;
+    if (runningAll) return { ok: false, step: 'busy' };
     setRunningAll(true);
     try {
       // Analyze is defined in the summary node's render: show it so the ref holds the current closure.
+      // A case opened for the first time may still be restoring its step: wait (up to 20 s) until Analyze is ready.
       setActiveNode(6);
       await new Promise(r => setTimeout(r, 60));
-      const summary = await analyzeRef.current?.();
-      if (!summary) return;
+      for (let i = 0; i < 20 && !analyzeRef.current; i++) { setActiveNode(6); await new Promise(r => setTimeout(r, 1000)); }
+      if (!analyzeRef.current) return { ok: false, step: 'summary', error: L('The Analyze step did not load — open the case and try again.', 'El paso Analizar no cargó — abra el caso y vuelva a intentarlo.') };
+      const summary = await analyzeRef.current();
+      if (!summary) return { ok: false, step: 'summary' };
       let sc = null;
-      if (analysisStepOn('coverage')) { sc = await handleSapCheck({ summary }); if (!sc) return; }
-      if (analysisStepOn('validation') && sc) { const pc = await handleProposalValidation({ sapCheck: sc, summary }); if (!pc) return; }
+      if (analysisStepOn('coverage')) { sc = await handleSapCheck({ summary }); if (!sc) return { ok: false, step: 'coverage' }; }
+      if (analysisStepOn('validation') && sc) { const pc = await handleProposalValidation({ sapCheck: sc, summary }); if (!pc) return { ok: false, step: 'validation' }; }
       let reqs = requirements;
-      if (analysisStepOn('requirements')) { reqs = await handleExtractRequirements({ summary }); if (!reqs) return; }
+      if (analysisStepOn('requirements')) { reqs = await handleExtractRequirements({ summary }); if (!reqs) return { ok: false, step: 'requirements' }; }
       // Clean Core verification of the request (live SAP when configured; without SAP the sequence stops).
-      if (pol.auto_steps.clean_core_check) { const cc = await checkCleanCore({ summary, reqs }); if (cc === null) return; }
-      await handleExtractQuestions({ summary, reqs });
+      if (pol.auto_steps.clean_core_check) { const cc = await checkCleanCore({ summary, reqs }); if (cc === null) return { ok: false, step: 'clean_core' }; }
+      const qs = await handleExtractQuestions({ summary, reqs });
+      return qs ? { ok: true, step: 'questions' } : { ok: false, step: 'questions' };
+    } catch (e) {
+      return { ok: false, step: 'error', error: e?.message ?? String(e) };
     } finally { setRunningAll(false); }
   }
+
+  // ── Queued analysis (analysis_jobs): opened by the analysis runner with ?case=<id>&autorun=<job> ──
+  // Runs the same "Run all analysis" a consultant runs here and reports the result to the job.
+  const autorunStartedRef = useRef(false);
+  const autorunErrsRef = useRef({});
+  useEffect(() => {
+    const ar = pendingAutorun(caseData.id);
+    if (!ar || autorunStartedRef.current || specLoading) return;
+    if (effectiveBaseCheck && !sapConnInfo) {   // wait for the SAP environment of the case (a consultant opens that step; here it is loaded)
+      if (!sapConnLoading) loadSapConnInfo();
+      return;
+    }
+    autorunStartedRef.current = true;
+    markAutorunStarted();
+    (async () => {
+      await reportAutorun(ar.job, 'running', 'start');
+      const out = await handleRunAllAnalysis();
+      await sleep(800);   // let the last step's state settle
+      const n = notesRef.current ?? {};
+      const meta = n.analysisMeta ?? {};
+      const detail = {
+        steps: Object.fromEntries(ANALYSIS_ORDER.filter(analysisStepOn).map(s => [s, meta[s]?.at ?? null])),
+        requirements: Array.isArray(n.requirements) ? n.requirements.length : null,
+        questions: Array.isArray(n.questions) ? n.questions.filter(q => q.status !== 'discarded').length : null,
+        sap: n.sapUsage ?? null,
+      };
+      const errs = autorunErrsRef.current;
+      const error = out?.ok ? null : (out?.error || errs.summary || errs.step || errs.requirements || errs.questions || errs.sap || `Stopped at step: ${out?.step ?? '?'}`);
+      await reportAutorun(ar.job, out?.ok ? 'done' : 'failed', out?.step ?? null, error, detail);
+      finishAutorun(out?.ok ? 'done' : 'failed');
+    })();
+  }, [specLoading, sapConnInfo, sapConnLoading, effectiveBaseCheck, caseData.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // Status of every analysis step + "Run all analysis", shown on the pipeline nodes.
   function analysisStrip() {
     const steps = ANALYSIS_ORDER.filter(analysisStepOn);
@@ -2251,6 +2291,8 @@ Respond with ONLY a JSON array, no markdown fences:
   // step it reconnects (live_check.reconnect_attempts) and continues.
   const sapLiveOn = () => (effectiveBaseCheck || caseLiveCheck === true) && caseLiveCheck !== false;
   const [sapLink, setSapLink] = useState(null);   // { step, state: connecting | reconnecting | ok | failed, attempt, of, message, at }
+  // Latest step errors, read by the queued analysis when it reports a failure.
+  autorunErrsRef.current = { summary: requestSummaryError, step: aiError, requirements: reqError, questions: qError, sap: sapLink?.state === 'failed' ? sapLink.message : null };
   async function runConnTest() {
     // Another test may be running (testSapConnection returns null then): wait for it.
     for (let k = 0; k < 12; k++) {

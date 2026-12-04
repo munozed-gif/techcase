@@ -1,0 +1,8 @@
+{
+  "name": "arena-analysis-runner",
+  "private": true,
+  "type": "module",
+  "description": "Runs the queued case analyses of the Arena platform in a headless browser",
+  "scripts": { "start": "node runner.mjs", "once": "node runner.mjs --once", "new-key": "node runner.mjs --new-key" },
+  "dependencies": { "playwright": "1.49.1" }
+}

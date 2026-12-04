@@ -342,6 +342,7 @@ import {
 } from "./src/hooks/useSystemSettings.jsx";
 
 import { ThemeProvider } from "./src/context/ThemeContext.jsx";
+import { setAutorun } from "./src/lib/analysisAutorun.js";
 
 import {
   UpgradeModal,
@@ -840,6 +841,9 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const cid = params.get('case');
     if (!cid || !/^[0-9a-f-]{36}$/i.test(cid)) return;
+    // Queued analysis run by the analysis runner: the case runs "Run all analysis" when it opens.
+    const job = params.get('autorun');
+    if (job) { setAutorun(job, cid); params.delete('autorun'); }
     setPendingCaseId(cid);
     setActiveView('cases');
     params.delete('case');
