@@ -11,7 +11,7 @@
  */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.47.0";
 
-const LOGO = "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iODAiIGhlaWdodD0iODAiIHZpZXdCb3g9IjAgMCA4MCA4MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48ZGVmcz48cmFkaWFsR3JhZGllbnQgaWQ9Im9nIiBjeD0iMzYlIiBjeT0iMzMlIiByPSI3OCUiPjxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM0RjZFRjciLz48c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMwRDFGM0MiLz48L3JhZGlhbEdyYWRpZW50PjwvZGVmcz48Y2lyY2xlIGN4PSI0MCIgY3k9IjQwIiByPSIzOSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNEY2RUY3IiBzdHJva2Utb3BhY2l0eT0iMC4xOCIgc3Ryb2tlLXdpZHRoPSIxIi8+PGNpcmNsZSBjeD0iNDAiIGN5PSI0MCIgcj0iMjgiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzRGNkVGNyIgc3Ryb2tlLW9wYWNpdHk9IjAuMzUiIHN0cm9rZS13aWR0aD0iMSIvPjxjaXJjbGUgY3g9IjQwIiBjeT0iNDAiIHI9IjEzIiBmaWxsPSJ1cmwoI29nKSIvPjx0ZXh0IHg9IjQwIiB5PSI0NiIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC1mYW1pbHk9IkFyaWFsLHNhbnMtc2VyaWYiIGZvbnQtd2VpZ2h0PSI4MDAiIGZvbnQtc2l6ZT0iMTYiIGZpbGw9IiNmZmZmZmYiPkE8L3RleHQ+PGNpcmNsZSBjeD0iNDAiIGN5PSIxLjUiIHI9IjMiIGZpbGw9IiM0RjZFRjciLz48Y2lyY2xlIGN4PSIxMyIgY3k9IjY0IiByPSIyLjIiIGZpbGw9IiM4MThjZjgiIG9wYWNpdHk9IjAuOCIvPjxjaXJjbGUgY3g9IjY4IiBjeT0iMTgiIHI9IjIuNSIgZmlsbD0iIzYzNjZmMSIvPjwvc3ZnPg==";
+const LOGO = Deno.env.get("EMAIL_LOGO_URL") ?? "https://www.arenasolutionsplatform.com/email/arena-logo.png";   // PNG on the sending domain (data: / SVG images are blocked or flagged by mail clients)
 
 function buildEmailHtml(title: string, bodyHtml: string, ctaText = "", ctaUrl = ""): string {
   const cta = ctaText && ctaUrl
@@ -45,10 +45,21 @@ function buildEmailHtml(title: string, bodyHtml: string, ctaText = "", ctaUrl = 
 </td></tr></table></body></html>`;
 }
 
+// Sender of the platform e-mails: Settings → E-mail (system_settings.email_config: from_email, from_name, reply_to),
+// else the RESEND_FROM_* secrets. A real reply-to mailbox and a sender that is not "no-reply" help deliverability.
+async function senderConfig(db: any) {
+  let cfg: Record<string, string> = {};
+  try { const { data } = await db.from("system_settings").select("value").eq("key", "email_config").maybeSingle(); cfg = data?.value ?? {}; } catch { /* secrets below */ }
+  const fromEmail = String(cfg.from_email || Deno.env.get("RESEND_FROM_EMAIL") || "notificaciones@arenasolutionsplatform.com").trim();
+  const fromName = String(cfg.from_name || Deno.env.get("RESEND_FROM_NAME") || "Arena Solutions Platform").trim();
+  const replyTo = String(cfg.reply_to || Deno.env.get("RESEND_REPLY_TO") || "").trim();
+  return { from: `${fromName} <${fromEmail}>`, replyTo: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(replyTo) ? replyTo : null };
+}
+
 Deno.serve(async () => {
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
   const apiKey = Deno.env.get("RESEND_API_KEY");
-  const from = `${Deno.env.get("RESEND_FROM_NAME") ?? "Arena Solutions Platform"} <${Deno.env.get("RESEND_FROM_EMAIL") ?? "noreply@arenasolutionsplatform.com"}>`;
+  const { from, replyTo } = await senderConfig(db);
 
   const { data: rows, error } = await db.rpc("email_outbox_claim", { p_limit: 25 });
   if (error) return new Response(JSON.stringify({ error: error.message }), { status: 500 });
@@ -61,7 +72,7 @@ Deno.serve(async () => {
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          from, to: [r.to_email], subject: r.subject,
+          from, to: [r.to_email], subject: r.subject, ...(replyTo ? { reply_to: replyTo } : {}),
           // html_full: a complete e-mail built in the app (e.g. prospect invitations); otherwise the SLA template.
           html: r.html_full || buildEmailHtml(r.title ?? r.subject, r.body_html, r.cta_text ?? "", r.cta_url ?? ""),
           ...(r.headers && typeof r.headers === "object" ? { headers: r.headers } : {}),

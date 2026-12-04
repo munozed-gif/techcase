@@ -37,10 +37,27 @@ async function notifyCaseParticipants(caseId, excludeUserId, title, body, opts =
   } catch (_) {}
 }
 // ── Email helpers ─────────────────────────────────────────────
-const LOGO_DATA_URI = "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iODAiIGhlaWdodD0iODAiIHZpZXdCb3g9IjAgMCA4MCA4MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48ZGVmcz48cmFkaWFsR3JhZGllbnQgaWQ9Im9nIiBjeD0iMzYlIiBjeT0iMzMlIiByPSI3OCUiPjxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM0RjZFRjciLz48c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMwRDFGM0MiLz48L3JhZGlhbEdyYWRpZW50PjwvZGVmcz48Y2lyY2xlIGN4PSI0MCIgY3k9IjQwIiByPSIzOSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNEY2RUY3IiBzdHJva2Utb3BhY2l0eT0iMC4xOCIgc3Ryb2tlLXdpZHRoPSIxIi8+PGNpcmNsZSBjeD0iNDAiIGN5PSI0MCIgcj0iMjgiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzRGNkVGNyIgc3Ryb2tlLW9wYWNpdHk9IjAuMzUiIHN0cm9rZS13aWR0aD0iMSIvPjxjaXJjbGUgY3g9IjQwIiBjeT0iNDAiIHI9IjEzIiBmaWxsPSJ1cmwoI29nKSIvPjx0ZXh0IHg9IjQwIiB5PSI0NiIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC1mYW1pbHk9IkFyaWFsLHNhbnMtc2VyaWYiIGZvbnQtd2VpZ2h0PSI4MDAiIGZvbnQtc2l6ZT0iMTYiIGZpbGw9IiNmZmZmZmYiPkE8L3RleHQ+PGNpcmNsZSBjeD0iNDAiIGN5PSIxLjUiIHI9IjMiIGZpbGw9IiM0RjZFRjciLz48Y2lyY2xlIGN4PSIxMyIgY3k9IjY0IiByPSIyLjIiIGZpbGw9IiM4MThjZjgiIG9wYWNpdHk9IjAuOCIvPjxjaXJjbGUgY3g9IjY4IiBjeT0iMTgiIHI9IjIuNSIgZmlsbD0iIzYzNjZmMSIvPjwvc3ZnPg==";
+// Logo of the e-mails: PNG on the sending domain (data: URIs and SVG are blocked or flagged by mail clients such as Gmail and Outlook).
+const LOGO_DATA_URI = "https://www.arenasolutionsplatform.com/email/arena-logo.png";
 // brandUrl: the logo and the name link to that page (e.g. the landing), logoSrc replaces the inline logo with a hosted
 // image (inline SVG images are hidden by several mail clients) and websiteLabel shows the site under the name.
+// Links in e-mails always point to the platform's own domain (the sending domain): a link to a *.vercel.app or
+// localhost address while the sender is @arenasolutionsplatform.com is a spam signal and breaks for the recipient.
+// Only for the production database; preview builds keep their own address.
+const CANONICAL_ORIGIN = 'https://www.arenasolutionsplatform.com';
+function publicAppOrigin() {
+  if (typeof window === 'undefined') return CANONICAL_ORIGIN;
+  const prod = String(import.meta.env?.VITE_SUPABASE_URL ?? '').includes('xwiduokkkoaxrhfyuwye');
+  return prod && /vercel\.app$|localhost|127\.0\.0\.1/.test(window.location.hostname) ? CANONICAL_ORIGIN : window.location.origin;
+}
+function canonicalLinks(v) {
+  if (typeof v !== 'string' || typeof window === 'undefined') return v;
+  const o = window.location.origin, c = publicAppOrigin();
+  return o === c ? v : v.split(o).join(c);
+}
+
 function buildEmailHtml({ title, preheader = '', bodyHtml, ctaText, ctaUrl, footerNote = '', platformName = 'Arena Solutions Platform', bottomNote = '', brandUrl = '', logoSrc = '', websiteLabel = '' }) {
+  bodyHtml = canonicalLinks(bodyHtml); ctaUrl = canonicalLinks(ctaUrl); brandUrl = canonicalLinks(brandUrl);
   const cta = ctaText && ctaUrl
     ? `<table width="100%" cellpadding="0" cellspacing="0" style="margin:28px 0 20px">
          <tr><td align="center">
@@ -105,6 +122,7 @@ ${preheaderHtml}
 }
 
 async function sendEmail(toEmail, subject, html) {
+  html = canonicalLinks(html);
   if (!toEmail) return;
   try {
     await supabase.functions.invoke("send-email", { body: { to: toEmail, subject, html } });
@@ -315,4 +333,4 @@ function resolveNavigation(n) {
   return null;
 }
 
-export { notify, notifyManagers, notifyCaseParticipants, callClaude, setAiContext, logEvent, clearAuditConfigCache, buildEmailHtml, sendEmail, sendEmailToUser, sendEmailToManagers, resolveNavigation };
+export { notify, notifyManagers, notifyCaseParticipants, callClaude, setAiContext, logEvent, clearAuditConfigCache, buildEmailHtml, publicAppOrigin, canonicalLinks, sendEmail, sendEmailToUser, sendEmailToManagers, resolveNavigation };

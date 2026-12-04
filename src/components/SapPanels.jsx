@@ -23,7 +23,7 @@ import { useAuth } from "../hooks/useAuth.jsx";
 import { useDbConnections, useProjectDbConnections } from "../hooks/useCoreHooks.js";
 import { usePlanConfig, useSystemSettings, usePermissions } from "../hooks/useSystemSettings.jsx";
 import { resolvePolicies, caseValidationScope, isProtectedSapEnv, sapNamingProblems, resolveGate } from "../lib/validationPolicies.js";
-import { callClaude, logEvent, notify, notifyManagers, sendEmail, buildEmailHtml } from "../lib/utils.js";
+import { callClaude, logEvent, notify, notifyManagers, sendEmail, buildEmailHtml, publicAppOrigin } from "../lib/utils.js";
 import { generateScenarioTestPlan, createScenarioActivities, checklistFromPlan, storedTestPlan } from "../lib/functionalTestPlan.js";
 import { buildMarkdownHtmlDoc } from "../lib/markdownDoc.js";
 import { Badge, Spinner } from "../components/ProfileComponents.jsx";
@@ -10297,7 +10297,7 @@ Answer ONLY with JSON:
     try {
       const d = await saveDraft();
       const { title, html } = reportEmail();
-      const { data, error } = await supabase.rpc('tech_report_send_test', { p_id: d.id, p_subject: title, p_html: html, p_app_url: window.location.origin });
+      const { data, error } = await supabase.rpc('tech_report_send_test', { p_id: d.id, p_subject: title, p_html: html, p_app_url: publicAppOrigin() });
       if (error) throw error;
       setMsg(L(`Test e-mail queued to ${data.email}. It usually arrives within a minute.`, `Correo de prueba en cola para ${data.email}. Suele llegar en un minuto.`));
       loadReports();
@@ -10319,7 +10319,7 @@ Answer ONLY with JSON:
         if (!window.confirm(L('There is no functional test plan by scenarios (the Functional Test gate warns about it). Send anyway?', 'No hay plan de pruebas funcionales por escenarios (el gate de Prueba funcional lo advierte). ¿Enviar de todos modos?'))) { setBusy(null); return; }
       }
       const toFunctional = toFunctionalOk(draft.content) ? 'functional_test' : null;
-      const { data, error } = await supabase.rpc('tech_report_send_v2', { p_id: d.id, p_recipients: recipients, p_subject: title, p_html: html, p_app_url: window.location.origin, p_standby: standby,
+      const { data, error } = await supabase.rpc('tech_report_send_v2', { p_id: d.id, p_recipients: recipients, p_subject: title, p_html: html, p_app_url: publicAppOrigin(), p_standby: standby,
         p_comment: toFunctional ? L('Technical tests report sent to the customer. The case moves to Functional Test; the results are recorded on the report page.', 'Informe de pruebas técnicas enviado al cliente. El caso pasa a Prueba funcional; los resultados se registran en la página del informe.') : comment,
         p_to_status: toFunctional });
       if (error) throw error;
