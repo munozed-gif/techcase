@@ -64,7 +64,28 @@ export const INVITE_BLOCKS = [
   { key: "cta",        en: "Call to action", es: "Botón de acción",
     guide: "One closing line that invites to press the button to sign up. Do not offer a demo or a meeting. The button itself is added by the platform.",
     roles: { client: "on", consultant: "on", headhunter: "on", seller: "on", partner: "on" } },
+  { key: "signature",  en: "Sender (signature)", es: "Remitente (firma)",
+    fixed: true, autoOn: true, guide: "Added by the platform: the sender's signature (name, title, company). No sign-off from the AI.",
+    roles: { client: "on", consultant: "on", headhunter: "on", seller: "on", partner: "on" } },
 ];
+
+// Legal company behind the Arena Solutions Platform brand (also in the legal footer of every e-mail).
+export const LEGAL_COMPANY = "Solution Factory LLC";
+// Default signature of the invitations: a person, the title in the company and the brand they created.
+export const defaultSender = (es = true) => es
+  ? `Eduardo Muñoz\nFundador y CEO · ${LEGAL_COMPANY}\nCreadores de Arena Solutions Platform`
+  : `Eduardo Muñoz\nFounder & CEO · ${LEGAL_COMPANY}\nCreators of Arena Solutions Platform`;
+
+// Signature block HTML: first line (name) bold, the others smaller.
+export function signatureHtml(sender) {
+  const lines = String(sender ?? "").split("\n").map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return "";
+  const [name, ...rest] = lines;
+  return `<table cellpadding="0" cellspacing="0" style="margin:22px 0 6px;border-left:3px solid #4F6EF7"><tr><td style="padding:2px 0 2px 12px;font-family:'Plus Jakarta Sans',Arial,sans-serif">`
+    + `<p style="margin:0;color:#f1f5f9;font-size:14px;font-weight:700;line-height:1.5">${esc(name)}</p>`
+    + rest.map(l => `<p style="margin:0;color:#94a3b8;font-size:13px;line-height:1.5">${esc(l)}</p>`).join("")
+    + `</td></tr></table>`;
+}
 
 export const blocksForRole = role => INVITE_BLOCKS.filter(b => b.roles[role]);
 
@@ -126,7 +147,7 @@ export function defaultTemplate(role, settings, es = true) {
     blocks: blocksForRole(role).map(b => ({ key: b.key, on: b.roles[role] === "on" })),
     tone: "formal",
     lang: es ? "es" : "en",
-    sender: "",
+    sender: defaultSender(es),
     extra: "",
     facts: defaultFacts(role, settings, es),
     subjects: [], subject: "", preheader: "", sections: [], ctaText: es ? r?.ctaEs : r?.ctaEn,
@@ -144,7 +165,7 @@ AUDIENCE: ${es ? r.audienceEs : r.audienceEn}
 GOAL: that the reader will ${es ? r.goalEs : r.goalEn}.
 LANGUAGE: ${es ? "Spanish (neutral Latin American)" : "English"}.
 TONE: ${tpl.tone === "cercano" || tpl.tone === "friendly" ? "close and friendly, still professional" : "formal and professional"}.
-${tpl.sender ? `SENDER (signs the e-mail): ${tpl.sender}\n` : ""}
+${tpl.sender ? `SENDER (the e-mail is written by this person; the platform adds the signature, so do not write a sign-off or signature): ${tpl.sender.replace(/\n+/g, " · ")}\n` : ""}
 FACTS — the ONLY source of figures, percentages, commissions and claims. Never invent a number, a customer name, a certification or a promise that is not here:
 ${tpl.facts || "(none)"}
 ${tpl.extra ? `\nADDITIONAL INSTRUCTIONS FROM THE SENDER:\n${tpl.extra}\n` : ""}
@@ -173,16 +194,30 @@ export function videoBlockHtml(es, utm = "") {
 }
 
 // The body: the AI sections in their order, with the fixed blocks (video) placed where they are in the block list.
+// The signature goes after the button when it is the last block, else where it is in the list.
 export function inviteBodyHtml(tpl, es, sample = {}) {
   const sections = tpl.sections ?? [];
-  const order = (tpl.blocks ?? []).map(b => b.key);
-  const videoOn = (tpl.blocks ?? []).some(b => b.key === "video" && b.on);
-  if (!videoOn) return sectionsToHtml(sections, sample);
-  const vi = order.indexOf("video");
-  let at = sections.findIndex(s => order.indexOf(s.key) > vi);
-  if (at < 0) at = sections.length;
-  return sectionsToHtml(sections.slice(0, at), sample) + videoBlockHtml(es, inviteUtm(tpl.role, "video")) + sectionsToHtml(sections.slice(at), sample);
+  const blocks = tpl.blocks ?? [];
+  const order = blocks.map(b => b.key);
+  const fixed = [];
+  if (blocks.some(b => b.key === "video" && b.on)) fixed.push(["video", videoBlockHtml(es, inviteUtm(tpl.role, "video"))]);
+  if (signatureInBody(tpl)) fixed.push(["signature", signatureHtml(tpl.sender)]);
+  fixed.sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+  let html = "", from = 0;
+  for (const [key, block] of fixed) {
+    const ki = order.indexOf(key);
+    let at = sections.findIndex((s, i) => i >= from && order.indexOf(s.key) > ki);
+    if (at < 0) at = sections.length;
+    html += sectionsToHtml(sections.slice(from, at), sample) + block;
+    from = at;
+  }
+  return html + sectionsToHtml(sections.slice(from), sample);
 }
+const signatureOn = tpl => (tpl.blocks ?? []).some(b => b.key === "signature" && b.on) && !!String(tpl.sender ?? "").trim();
+const signatureLast = tpl => { const on = (tpl.blocks ?? []).filter(b => b.on); return on[on.length - 1]?.key === "signature"; };
+const signatureInBody = tpl => signatureOn(tpl) && !signatureLast(tpl);
+/** Signature placed after the button (the signature is the last block). */
+export const inviteAfterCtaHtml = tpl => (signatureOn(tpl) && signatureLast(tpl) ? signatureHtml(tpl.sender) : "");
 
 export function sectionsToHtml(sections, sample = {}) {
   const fill = t => String(t ?? "").replace(/\{nombre\}/g, sample.nombre ?? "{nombre}").replace(/\{empresa\}/g, sample.empresa ?? "{empresa}");

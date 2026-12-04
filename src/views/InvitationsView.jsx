@@ -10,7 +10,7 @@ import { callClaude } from "../lib/utils.js";
 import { InviteRecipients, buildInviteEmail } from "../components/InviteRecipients.jsx";
 import { InviteResults } from "../components/InviteResults.jsx";
 import { ProspectContacts } from "../components/ProspectContacts.jsx";
-import { INVITE_ROLES, INVITE_BLOCKS, blocksForRole, defaultFacts, defaultTemplate, buildInvitePrompt } from "../lib/prospectInvites.js";
+import { INVITE_ROLES, INVITE_BLOCKS, blocksForRole, defaultFacts, defaultTemplate, defaultSender, buildInvitePrompt } from "../lib/prospectInvites.js";
 
 const KEY = "prospect_invite_templates";
 const inp = "w-full border border-gray-200 dark:border-white/15 rounded-lg px-2.5 py-1.5 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-400";
@@ -31,8 +31,9 @@ export function InvitationsView({ auth }) {
     if (!stored) return d;
     const keys = new Set((stored.blocks ?? []).map(b => b.key));
     const blocks = [...(stored.blocks ?? []).filter(b => blocksForRole(role).some(x => x.key === b.key)),
-      ...d.blocks.filter(b => !keys.has(b.key)).map(b => ({ ...b, on: false }))];
-    return { ...d, ...stored, blocks };
+      ...d.blocks.filter(b => !keys.has(b.key)).map(b => ({ ...b, on: !!INVITE_BLOCKS.find(x => x.key === b.key)?.autoOn }))];
+    // The signature block shows the default sender until one is written.
+    return { ...d, ...stored, blocks, sender: String(stored.sender ?? "").trim() ? stored.sender : d.sender };
   }, [role, stored]); // eslint-disable-line react-hooks/exhaustive-deps
   const [tpl, setTpl] = useState(initial);
   const [dirty, setDirty] = useState(false);
@@ -135,11 +136,21 @@ export function InvitationsView({ auth }) {
             <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">{L("Content blocks", "Bloques de contenido")}</p>
             <ul className="space-y-1">
               {tpl.blocks.map((b, i) => (
-                <li key={b.key} className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 ${b.on ? "border-blue-200 dark:border-blue-800 bg-blue-50/40 dark:bg-blue-900/10" : "border-gray-100 dark:border-white/10"}`}>
+                <li key={b.key} className={`flex flex-wrap items-center gap-2 rounded-lg border px-2 py-1.5 ${b.on ? "border-blue-200 dark:border-blue-800 bg-blue-50/40 dark:bg-blue-900/10" : "border-gray-100 dark:border-white/10"}`}>
                   <input type="checkbox" checked={b.on} onChange={e => set({ blocks: tpl.blocks.map((x, k) => k === i ? { ...x, on: e.target.checked } : x) })} className="accent-blue-600" />
                   <span className={`flex-1 text-xs ${b.on ? "text-gray-800 dark:text-white/85" : "text-gray-400"}`}>{blockLabel(b.key)}</span>
                   <button type="button" onClick={() => moveBlock(i, -1)} disabled={i === 0} className="text-gray-400 hover:text-gray-700 disabled:opacity-30"><ArrowUp size={13} /></button>
                   <button type="button" onClick={() => moveBlock(i, 1)} disabled={i === tpl.blocks.length - 1} className="text-gray-400 hover:text-gray-700 disabled:opacity-30"><ArrowDown size={13} /></button>
+                  {b.key === "signature" && b.on && (
+                    <div className="basis-full w-full">
+                      <textarea value={tpl.sender} onChange={e => set({ sender: e.target.value })} rows={3}
+                        placeholder={L("Name\nTitle · Company\nTagline", "Nombre\nCargo · Empresa\nLema")} className={`${inp} text-xs`} />
+                      <div className="flex items-center justify-between mt-0.5">
+                        <span className="text-[10px] text-gray-400">{L("One line each; last block = after the button.", "Una línea por renglón; si es el último bloque va después del botón.")}</span>
+                        <button type="button" onClick={() => set({ sender: defaultSender(tpl.lang !== "en") })} className="text-[10px] text-blue-600 dark:text-blue-400 flex items-center gap-0.5"><RotateCcw size={9} />{L("Default", "Por defecto")}</button>
+                      </div>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -160,9 +171,6 @@ export function InvitationsView({ auth }) {
                 </select>
               </label>
             </div>
-            <label className="block text-xs text-gray-600 dark:text-white/60">{L("Sender (signature)", "Remitente (firma)")}
-              <input value={tpl.sender} onChange={e => set({ sender: e.target.value })} placeholder={L("e.g. Name — Arena Solutions", "p. ej. Nombre — Arena Solutions")} className={`${inp} mt-1`} />
-            </label>
             <label className="block text-xs text-gray-600 dark:text-white/60">{L("Additional instructions", "Instrucciones adicionales")}
               <textarea value={tpl.extra} onChange={e => set({ extra: e.target.value })} rows={2} placeholder={L("e.g. mention we work in Central America", "p. ej. menciona que trabajamos en Centroamérica")} className={`${inp} mt-1`} />
             </label>

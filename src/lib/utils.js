@@ -56,7 +56,7 @@ function canonicalLinks(v) {
   return o === c ? v : v.split(o).join(c);
 }
 
-function buildEmailHtml({ title, preheader = '', bodyHtml, ctaText, ctaUrl, footerNote = '', platformName = 'Arena Solutions Platform', bottomNote = '', brandUrl = '', logoSrc = '', websiteLabel = '' }) {
+function buildEmailHtml({ title, preheader = '', bodyHtml, ctaText, ctaUrl, footerNote = '', platformName = 'Arena Solutions Platform', bottomNote = '', brandUrl = '', logoSrc = '', websiteLabel = '', afterCtaHtml = '' }) {
   bodyHtml = canonicalLinks(bodyHtml); ctaUrl = canonicalLinks(ctaUrl); brandUrl = canonicalLinks(brandUrl);
   const cta = ctaText && ctaUrl
     ? `<table width="100%" cellpadding="0" cellspacing="0" style="margin:28px 0 20px">
@@ -106,6 +106,7 @@ ${preheaderHtml}
         <h1 style="margin:0 0 20px;font-size:22px;font-weight:800;color:#f1f5f9;line-height:1.3;letter-spacing:-0.02em;font-family:'Plus Jakarta Sans',Arial,sans-serif">${title}</h1>
         <div style="font-size:15px;line-height:1.7;color:#94a3b8;font-family:'Plus Jakarta Sans',Arial,sans-serif">${bodyHtml}</div>
         ${cta}
+        ${afterCtaHtml}
         ${footer}
       </td></tr>
       <tr><td style="background:#080d16;border-top:1px solid rgba(79,110,247,0.15);padding:16px 36px;text-align:center">

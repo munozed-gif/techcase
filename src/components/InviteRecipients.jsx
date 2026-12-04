@@ -4,7 +4,7 @@ import { CheckCircle2, FileUp, Loader2, RefreshCw, Send, Settings2, Trash2, User
 import { supabase } from "../lib/supabase.js";
 import { ProspectSearch } from "./ProspectContacts.jsx";
 import { buildEmailHtml } from "../lib/utils.js";
-import { INVITE_ROLES, INVITE_STATUS, SKIP_REASONS, parseRecipients, inviteBodyHtml, inviteUtm } from "../lib/prospectInvites.js";
+import { INVITE_ROLES, INVITE_STATUS, SKIP_REASONS, parseRecipients, inviteBodyHtml, inviteAfterCtaHtml, inviteUtm } from "../lib/prospectInvites.js";
 
 const POLICY = "prospect_invite_policy";
 const inp = "w-full border border-gray-200 dark:border-white/15 rounded-lg px-2.5 py-1.5 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-400";
@@ -25,6 +25,7 @@ export function buildInviteEmail(tpl, role, es) {
     bodyHtml: inviteBodyHtml({ ...tpl, role }, es),
     ctaText: tpl.ctaText || (es ? r?.ctaEs : r?.ctaEn),
     ctaUrl: "{{invite_url}}",
+    afterCtaHtml: inviteAfterCtaHtml(tpl),
     footerNote: L("You receive this invitation because we think the platform can help you.", "Recibes esta invitación porque creemos que la plataforma te puede ayudar.")
       + ` <a href="{{unsubscribe_url}}" style="color:#64748b;text-decoration:underline">${L("Do not send me more invitations", "No quiero recibir más invitaciones")}</a>`,
     // Logo and name link to the landing page; the site address under them ({{site_url}} / {{site_host}} are filled when sending).
