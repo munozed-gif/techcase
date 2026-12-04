@@ -7,6 +7,7 @@ import { useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Copy, ExternalLink, Loader2, Lock, Mail, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
 import { CLEAN_CORE_LEVELS } from "../lib/specAnalysisPolicy.js";
 import { CC_LEVEL_CLS_APP, cleanCoreReport } from "../lib/cleanCoreCheck.js";
+import { usePersistedOpen, SectionHeader } from "./SpecRequirements.jsx";
 
 export function RecipientsLine({ recipients, sentAt, L, lang }) {
   const list = (recipients ?? []).filter(r => r?.email && (r.sent_at || sentAt));
@@ -23,7 +24,7 @@ export function RecipientsLine({ recipients, sentAt, L, lang }) {
 }
 
 export default function CleanCoreCheckPanel({ check, running, error, onRun, canEdit, links = [], onSend, onRevoke, sendCard, committed = true, isAdmin = false, L, lang }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = usePersistedOpen('genctx2_cleancore_open', false);
   const [copied, setCopied] = useState(null);
   const [view, setView] = useState('full');
   const es = lang === 'es';
@@ -48,33 +49,27 @@ export default function CleanCoreCheckPanel({ check, running, error, onRun, canE
 
   return (
     <div id="clean-core-check" className="bg-white border border-gray-200 rounded-xl p-4 space-y-3 scroll-mt-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => setOpen(o => !o)} className="flex items-center gap-2 flex-1 min-w-0 text-left">
-          {open ? <ChevronDown size={15} className="text-gray-400" /> : <ChevronRight size={15} className="text-gray-400" />}
-          <ShieldCheck size={16} className="text-emerald-600" />
-          <span className="text-sm font-semibold text-gray-800 truncate">{L('Clean Core verification of the request', 'Verificación Clean Core de la solicitud')}</span>
-          {check?.level && badge(check.level)}
-          {check?.possible && <span className="text-[10px] text-amber-700">{L('possibly', 'posible')} {check.possible}</span>}
-          {check?.at && <span className="text-[11px] text-gray-400 hidden sm:inline">{fmt(check.at)}{check.env ? ` · ${check.env}` : ''}{check.live ? '' : ` · ${L('without live SAP', 'sin SAP en vivo')}`}</span>}
-        </button>
-        {canEdit && (
-          <button type="button" onClick={onRun} disabled={!!running} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#1A4B8C] hover:bg-blue-900 disabled:opacity-50">
-            {running ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}{check ? L('Verify again', 'Verificar de nuevo') : L('Verify', 'Verificar')}
-          </button>
-        )}
-        {check && onSend && (committed ? sendBtn('full', true) : <>{sendBtn('limited', true)}{isAdmin && sendBtn('full', false)}</>)}
-      </div>
+      <SectionHeader Icon={ShieldCheck} title={L('Clean Core verification of the request', 'Verificación Clean Core de la solicitud')}
+        detail={check?.at ? `${fmt(check.at)}${check.env ? ` · ${check.env}` : ''}${check.live ? '' : ` · ${L('without live SAP', 'sin SAP en vivo')}`}` : null}
+        pill={running ? L('Verifying…', 'Verificando…') : !check ? L('Not run', 'Sin ejecutar')
+          : `${L('Level', 'Nivel')} ${check.level}${check.possible ? ` (${L('possibly', 'posible')} ${check.possible})` : ''} · ${check.complies === 'yes' ? L('meets', 'cumple') : check.complies === 'no' ? L('does not meet', 'no cumple') : L('not stated', 'sin requisito')}`}
+        pillTone={running ? 'running' : !check ? 'muted' : check.complies === 'no' ? 'warn' : 'ok'}
+        open={open} onToggle={() => setOpen(o => !o)}
+        actions={[canEdit && { Icon: RefreshCw, title: check ? L('Verify again', 'Verificar de nuevo') : L('Verify', 'Verificar'), onClick: onRun, loading: !!running, primary: true }]} />
       {running && <p className="text-xs text-blue-600 flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" />{running.step ?? L('Verifying…', 'Verificando…')}</p>}
       {error && <p className="text-xs text-red-500">{error}</p>}
-      {check && onSend && !committed && (
+      {open && check && onSend && (
+        <div className="flex flex-wrap justify-end gap-2">{committed ? sendBtn('full', true) : <>{sendBtn('limited', true)}{isAdmin && sendBtn('full', false)}</>}</div>
+      )}
+      {open && check && onSend && !committed && (
         <p className="text-[11px] text-amber-700 flex items-start gap-1"><Lock size={11} className="mt-0.5 flex-shrink-0" />{L('Evaluation only: the customer receives the limited version (result, level and alternatives without how to build them; no ABAP / Basis questions).', 'Solo evaluación: el cliente recibe la versión limitada (resultado, nivel y alternativas sin cómo construirlas; sin preguntas ABAP / Basis).')}
           {!limitedOk && ` ${L('This verification has no customer version yet: verify again.', 'Esta verificación aún no tiene la versión para el cliente: verifique de nuevo.')}`}</p>
       )}
-      {!check && !running && !error && (
+      {open && !check && !running && !error && (
         <p className="text-xs text-gray-400 italic">{L('Runs after the requirements checklist: what the customer asks about Clean Core, the A/B/C/D level of the solution in the SAP system, and the alternatives. The customer receives it in a short report to accept.',
           'Se ejecuta después del checklist: lo que el cliente pide sobre Clean Core, el nivel A/B/C/D de la solución en el sistema SAP y las alternativas. El cliente lo recibe en un pequeño informe que debe aceptar.')}</p>
       )}
-      {sendCard}
+      {open && sendCard}
 
       {open && check && (
         <div className="space-y-3">
