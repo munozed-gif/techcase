@@ -645,7 +645,7 @@ function mixedLangNote(docLang, userLang, docFields, userFields) {
 }
 
 function jsonLangNote(lang) {
-  const langName = lang && lang !== 'en' ? LANG_NAMES[lang] ?? null : null;
+  const langName = lang ? (lang === 'en' ? 'English' : LANG_NAMES[lang] ?? null) : null;
   return langName
     ? `\n\nOUTPUT LANGUAGE: Write every human-readable text value (summaries, descriptions, transactions' descriptions, gaps, strengths, concerns, recommendations, purposes) in ${langName}. Keep JSON keys, SAP codes/object names and enum values (e.g. "full", "partial", "none", "low", "medium", "high", true/false) exactly as specified, in English.`
     : '';
@@ -1356,6 +1356,11 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   const [qSend, setQSend] = useState(null);       // send card: { area, link, count }
   const [signoff, setSignoff] = useState(null);
   const docLangRef = useRef(null);                          // language of the customer documents (notes.docLang)
+  // Language fixed by the consultant (notes.docLangFixed): wins over the detection, which a long reference document
+  // in another language (e.g. a vendor guide in English) can tip.
+  const docLangFixedRef = useRef(null);
+  const [docLangFixed, setDocLangFixedState] = useState(null);
+  const [docLangDetected, setDocLangDetected] = useState(null);
   // Specs and questions for the customer are written in the customer's language; analysis stays in the user's.
   // Detected language of the documents, else Settings → AI → default document language, else the interface.
   const specLang = () => docLanguageFor(docLangRef.current, ssCtx.settings, lang);
@@ -1582,6 +1587,13 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     const pos = d => { const i = order.indexOf(d.id); return i < 0 ? 1e6 + new Date(d.created_at ?? 0).getTime() / 1e6 : i; };
     return [...list].sort((a, b) => pos(a) - pos(b));
   }
+  async function saveDocLangFixed(v) {
+    const val = v || null;
+    docLangFixedRef.current = val;
+    setDocLangFixedState(val);
+    docLangRef.current = val ?? docLangDetected ?? docLangRef.current;
+    try { await saveAiNotesPatch({ docLangFixed: val, docLang: docLangRef.current }); } catch (_) {}
+  }
   async function saveDocOrder(ids) {
     docOrderRef.current = ids; setDocOrderState(ids);
     try { await saveAiNotesPatch({ docOrder: ids }); } catch (e) { alert(e.message); }
@@ -1688,7 +1700,8 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     docScenariosRef.current = scenarios;
     setScenarioCount(scenarios);
     const dl = detectDocLang(langSample);
-    if (dl && dl !== docLangRef.current) { docLangRef.current = dl; saveAiNotesPatch({ docLang: dl }).catch(() => {}); }
+    if (dl) setDocLangDetected(dl);
+    if (dl && !docLangFixedRef.current && dl !== docLangRef.current) { docLangRef.current = dl; saveAiNotesPatch({ docLang: dl }).catch(() => {}); }
     if (ordered) {
       blocks.unshift({ type: 'text', text: `READING ORDER AND PRECEDENCE — the customer documents below are in the reading order the consultant set:\n${docs.map((d, i) => `${i + 1}. ${d.file_name}`).join('\n')}\nRead them in that order. When a later document changes, contradicts or completes an earlier one (e.g. a meeting, an e-mail or a transcript after the functional specification), the LATER document PREVAILS: use its version as the current requirement and add a short note of the change with its source, e.g. "(actualizado por <document>; antes: <old value>)". Such a difference is NOT a contradiction, an ambiguity, an open question or a pending point — do not ask the customer about it and do not mark it for review. Only differences between documents with no clear order, or within the same document, can be contradictions.` });
     }
@@ -4019,6 +4032,7 @@ ${mdToHtml(markdownContent)}
           setSolReview(nd.solutionReview?.at ? nd.solutionReview : null);
           setSignoff(nd.signoff ?? null);
           if (nd.docLang) docLangRef.current = nd.docLang;
+          if (nd.docLangFixed) { docLangFixedRef.current = nd.docLangFixed; docLangRef.current = nd.docLangFixed; setDocLangFixedState(nd.docLangFixed); }
           if (Array.isArray(nd.docOrder)) { docOrderRef.current = nd.docOrder; setDocOrderState(nd.docOrder); }
           setAnswersAppliedAt(nd.answersAppliedAt ?? null);
           setHoursOverrides(nd.hoursOverrides ?? {});
@@ -7572,6 +7586,16 @@ Respond with ONLY a valid JSON object, no markdown fences:
                   <div className="bg-blue-50 border border-blue-200 rounded-xl p-4">
                     <h3 className="text-sm font-semibold text-blue-800 mb-1">{L('Case Documents', 'Documentos del caso')}</h3>
                     <p className="text-xs text-blue-500 mb-1">{L('Files attached directly to this case', 'Archivos adjuntos directamente al caso')}</p>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-blue-700 dark:text-blue-300 mb-2">
+                      <span>{L('Language of the specs and questions for the customer:', 'Idioma de las specs y preguntas para el cliente:')}</span>
+                      <select value={docLangFixed ?? ''} disabled={!canEditReqs()} onChange={e => saveDocLangFixed(e.target.value)}
+                        className="text-[11px] rounded border border-blue-200 dark:border-blue-800 bg-white dark:bg-gray-800 px-1 py-0.5">
+                        <option value="">{L('Automatic', 'Automático')}{docLangDetected ? ` (${L('detected', 'detectado')}: ${docLangDetected})` : ''}</option>
+                        <option value="es">Español</option>
+                        <option value="en">English</option>
+                        <option value="pt">Português</option>
+                      </select>
+                    </div>
                     {inputDocs.length > 1 && (
                       <div className="flex items-start gap-2 text-[11px] text-blue-700 dark:text-blue-300 mb-3">
                         <ListChecks size={12} className="mt-0.5 flex-shrink-0" />
