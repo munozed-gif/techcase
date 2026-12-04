@@ -80,6 +80,7 @@ import { generateScenarioTestPlan, createScenarioActivities, applyResultsToPlan,
 
 // ── HTML document builder for AI-generated markdown docs ──────────────────────
 import { buildMarkdownHtmlDoc } from "../lib/markdownDoc.js";
+import { isAutorunCase } from "../lib/analysisAutorun.js";
 
 // ── Stable doc-tab helpers (defined outside CaseDetail so refs never change) ──
 function DocSectionHeader({ Icon, iconClass, label, count, accent, children }) {
@@ -244,7 +245,8 @@ function CaseDetail({ caseData: caseDataProp, auth, onStatusChange, onDelete, on
   // Transition gate modal
   const [gateModal, setGateModal] = useState(null); // { toStatus, toLabel, blockers: [...], warnings: [...] }
 
-  const [activeTab, setActiveTab]   = useState("detail");
+  // A queued analysis (analysis runner) opens the case on its Specification tab, where "Run all analysis" runs.
+  const [activeTab, setActiveTab]   = useState(() => isAutorunCase(caseData.id) ? "spec" : "detail");
   const carouselRef = useRef(null);
   const carouselScrolling = useRef(false);
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);

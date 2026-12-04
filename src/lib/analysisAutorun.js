@@ -1,0 +1,62 @@
+// Queued case analysis (analysis_jobs) run by the analysis runner (ops/analysis-runner): the runner opens the
+// platform with ?case=<id>&autorun=<job>, the case opens on its Specification tab and runs "Run all analysis" —
+// the same code a consultant runs — and reports the result to the job. Also: enqueue / cancel from the platform.
+import { supabase } from './supabase.js';
+
+const KEY = 'arena_autorun';
+
+function read() {
+  try { return JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch { return null; }
+}
+function write(v) {
+  try { v ? sessionStorage.setItem(KEY, JSON.stringify(v)) : sessionStorage.removeItem(KEY); } catch { /* private mode */ }
+  if (typeof window !== 'undefined') window.__arenaAutorun = v ?? null;
+}
+
+/** Deep link: keep the job for the case that is about to open. */
+export function setAutorun(job, caseId) {
+  if (!/^[0-9a-f-]{36}$/i.test(String(job)) || !/^[0-9a-f-]{36}$/i.test(String(caseId))) return;
+  write({ job, case: caseId, phase: 'pending', at: new Date().toISOString() });
+}
+/** The job waiting for this case (not started yet), or null. */
+export function pendingAutorun(caseId) {
+  const v = read();
+  return v && v.case === caseId && v.phase === 'pending' ? v : null;
+}
+export const isAutorunCase = caseId => { const v = read(); return !!v && v.case === caseId; };
+export function markAutorunStarted() { const v = read(); if (v) write({ ...v, phase: 'running' }); }
+/** The runner watches window.__arenaAutorun.phase (done | failed). */
+export function finishAutorun(phase) { const v = read(); if (v) write({ ...v, phase, finished: new Date().toISOString() }); }
+
+export async function reportAutorun(job, status, step = null, error = null, detail = null) {
+  try {
+    await supabase.rpc('analysis_job_report', { p_job: job, p_status: status, p_step: step, p_error: error, p_detail: detail });
+  } catch { /* the runner closes the job on timeout */ }
+}
+
+/** Platform: queue the analysis of these cases (skips cases already queued or running). */
+export async function enqueueAnalysis(caseIds) {
+  const { data, error } = await supabase.rpc('analysis_jobs_enqueue', { p_cases: caseIds, p_via: 'platform' });
+  if (error) throw error;
+  return data ?? [];
+}
+export async function cancelAnalysisJobs(jobIds) {
+  const { data, error } = await supabase.rpc('analysis_jobs_cancel', { p_jobs: jobIds });
+  if (error) throw error;
+  return data ?? 0;
+}
+/** Latest job of each case: { [caseId]: job }. */
+export async function latestAnalysisJobs(caseIds) {
+  if (!caseIds?.length) return {};
+  const { data } = await supabase.from('analysis_jobs').select('*').in('case_id', caseIds).order('created_at', { ascending: false }).limit(500);
+  const out = {};
+  for (const j of data ?? []) if (!out[j.case_id]) out[j.case_id] = j;
+  return out;
+}
+/** The runner is online when it was seen in the last few minutes. */
+export async function analysisRunnerStatus() {
+  const { data } = await supabase.from('system_settings').select('value').eq('key', 'analysis_runner_status').maybeSingle();
+  const v = data?.value ?? null;
+  const online = !!v?.last_seen && (Date.now() - new Date(v.last_seen).getTime()) < 3 * 60 * 1000;
+  return { ...(v ?? {}), online };
+}

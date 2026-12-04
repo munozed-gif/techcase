@@ -28,6 +28,7 @@ import { ProjectSapEnvPanel, ProjectOwnSapPanel } from "../components/SapPanels.
 import { TransportTab } from "../components/TransportTab.jsx";
 import { SpecGenPipelineCarousel } from "../components/SpecGenPipelineCarousel.jsx";
 import { ApplyTemplateModal, SaveTemplateModal, BUILT_IN_PROJECT_TEMPLATES } from "./CaseTemplates.jsx";
+import BatchAnalysisModal from "../components/BatchAnalysisModal.jsx";
 import {
   LIFECYCLE_PRESETS, SAP_AREAS, INDUSTRY_AREAS, ROLE_COLORS, PROJECT_TYPES,
   PRIORITY_COLORS, STATUS_COLORS, GATE_CONDITIONS,
@@ -1797,6 +1798,7 @@ function ProjectDetail({ project, auth, onBack, onUpdate, onClose, clients = [],
   const importFileRef = useRef(null);
   // Project templates
   const [showTemplateModal, setShowTemplateModal] = useState(false);
+  const [showBatchAnalysis, setShowBatchAnalysis] = useState(false);
   const [showSaveTmplModal, setShowSaveTmplModal] = useState(false);
   // Share link
   const [shareCopied, setShareCopied] = useState(false);
@@ -2953,6 +2955,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
         {/* Cases */}
         {tab.id === "cases" && (
           <div>
+            {showBatchAnalysis && <BatchAnalysisModal cases={projCases} onClose={() => setShowBatchAnalysis(false)} />}
             <div className="flex items-center justify-between mb-4">
               <span className="text-sm font-semibold text-gray-900">
                 {t(projCases.length !== 1 ? "proj.cases_in_many" : "proj.cases_in_one").replace("{n}", projCases.length)}
@@ -2975,6 +2978,12 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                     <button onClick={() => setShowSaveTmplModal(true)}
                       className="text-sm border border-gray-200 text-gray-600 hover:bg-gray-50 rounded-xl px-4 py-2 flex items-center gap-1.5 transition-colors">
                       <Copy size={13} /> Save as Template
+                    </button>
+                  )}
+                  {projCases.length > 0 && (
+                    <button onClick={() => setShowBatchAnalysis(true)} title={lang === 'es' ? 'Ejecutar el análisis completo de varios casos (cola del ejecutor de análisis)' : 'Run the full analysis of several cases (analysis runner queue)'}
+                      className="text-sm border border-indigo-200 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 dark:border-indigo-800 dark:text-indigo-300 dark:bg-indigo-900/20 font-semibold rounded-xl px-4 py-2 flex items-center gap-1.5 transition-colors">
+                      <Cpu size={13} /> {lang === 'es' ? 'Analizar casos' : 'Analyze cases'}
                     </button>
                   )}
                   <button onClick={() => setShowCreateCase(true)}
