@@ -17,12 +17,15 @@ export function cleanCoreCheckPrompt({ caseTitle, description, summary, requirem
 
 Do this:
 1. REQUEST — what the customer documents ask or imply about Clean Core: a required level, "no modifications", "only released APIs", an extension technology they name (CMOD exit, BAdI, append, CI_ include, implicit enhancement, Z table…). Quote the source. If they say nothing, say so ("requested": "").
-2. COMPONENTS — the components of the solution the request describes (each enhancement, include, append, index, class / method, function module, table it reads or writes). ${live ? 'Check each one in the system: it exists or must be created (TADIR, DD02L, MODSAP / MODACT, TFDIR, SEOCLASS, DD12L), its release state (ARS_W_API_STATE) and, for SAP objects, the CLASSIC API LIST below.' : 'There is no live SAP access: classify from the documents and mark every component certain=false.'}
+2. COMPONENTS — only what the solution creates, changes or calls (objects used only for regression tests or for context go in the summary, not here). The components of the solution the request describes (each enhancement, include, append, index, class / method, function module, table it reads or writes). ${live ? 'Check each one in the system: it exists or must be created (TADIR, DD02L, MODSAP / MODACT, TFDIR, SEOCLASS, DD12L), its release state (ARS_W_API_STATE) and, for SAP objects, the CLASSIC API LIST below.' : 'There is no live SAP access: classify from the documents and mark every component certain=false.'}
 3. LEVEL of each component and of the solution:
 ${levels}
+The customer reads each "basis": keep it about that component only (no notes about other components or other enhancements), and do not write that a check was not done — if a check could not be done the component is certain=false.
 A customer include (CI_*), an append and a secondary index in the customer namespace (Z* / Y*) on an SAP table are extensions created without an access key: B. A CMOD / SMOD exit is B. Calling an internal SAP function module / class that is neither released nor a classic API is C even inside an exit. D only with evidence of a modification (SMODILOG / ADIRACCESS, a change to an SAP object), an implicit enhancement or a direct write to an SAP table. The solution's level is the most restrictive CERTAIN component; "possible" is a worse level a not-certain component could reach.
 4. COMPLIES — whether the level meets what the customer asked: "yes", "no", or "not_stated" when they asked nothing.
 5. ALTERNATIVES — other ways to meet the same need with a better (or different) Clean Core level: released BAdIs / APIs / CDS / RAP of the same area (look them up${live ? ' in ARS_W_API_STATE / the enhancement spots of the area' : ''}), side-by-side extensions, standard configuration. For each: what it is, its level, what it changes for the customer (pros / cons) — no hours or prices.
+   - When the solution does not meet the requested level, give at least TWO viable alternatives; never leave as the only one an option you yourself consider possibly unviable.
+   - When the level comes from a PARTNER / ADD-ON object (a /XXX/ namespace of a vendor, e.g. a vendor's sample or internal class), always include the vendor route: ask the vendor to deliver or confirm as released and supported an API / BAdI for the same need (level B subject to the vendor's written confirmation and an ATC Clean Core check), and say what of the solution stays the same.
 ${rules ? `\n${rules}` : ''}${classic?.length ? `\nCLASSIC API LIST — SAP Cloudification Repository entries for SAP names of the request (state "classicAPI" = usable at level B):\n${classic.join('\n')}\n` : ''}
 ${live ? 'Verify, never guess: base each component\'s "basis" on what a tool returned (tool, object or query → result). An authorization error means "not verifiable" (certain=false). Never create, change, activate, lock or release anything.' : ''}
 
@@ -70,6 +73,11 @@ export function cleanCoreReport(cc) {
   const { at, env, client, live, requested, requested_level, level, possible, complies, summary, conclusion, components, alternatives } = cc;
   return { at, env, client, live, requested, requested_level, level, possible, complies, summary, conclusion, components, alternatives };
 }
+
+// Same content (keys in any order — jsonb reorders them; undefined / null treated alike).
+const stable = v => (Array.isArray(v) ? v.map(stable) : v && typeof v === 'object'
+  ? Object.fromEntries(Object.keys(v).filter(k => v[k] !== undefined && v[k] !== null).sort().map(k => [k, stable(v[k])])) : v);
+export const sameReport = (a, b) => JSON.stringify(stable(a ?? null)) === JSON.stringify(stable(b ?? null));
 
 export const CC_LEVEL_CLS = {
   A: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
