@@ -27,6 +27,7 @@ export default function SolutionReviewPanel({ review, running, current, specLabe
           {L('Solution review in SAP', 'Revisión de la solución en SAP')} · {specLabel}
         </button>
         {level && <span title={(CLEAN_CORE_LEVELS[level] ?? [])[L(0, 1)]} className={`text-[10px] font-bold text-white rounded px-1.5 py-0.5 ${LEVEL_CLS[level] ?? 'bg-gray-500'}`}>Clean Core {level}</span>}
+        {review?.clean_core?.possible && <span title={L('An uncertain component (an inference, not a query result) would put the solution at this level: confirm it with the ATC Clean Core check.', 'Un componente incierto (inferido, no leído del sistema) llevaría la solución a este nivel: confírmelo con el ATC Clean Core.')} className="text-[10px] font-semibold text-amber-700 border border-amber-300 rounded px-1.5 py-0.5">{L('possible', 'posible')} {review.clean_core.possible} {L('to confirm', 'por confirmar')}</span>}
         {review?.at && !review.error && !review.skipped && (
           <span className="text-[11px] text-gray-500">
             {n('critical') ? <b className="text-red-600">{n('critical')} {sev.critical}</b> : null}{n('critical') ? ' · ' : ''}{n('medium')} {sev.medium} · {n('minor')} {sev.minor}
