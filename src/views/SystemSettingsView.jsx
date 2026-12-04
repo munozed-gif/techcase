@@ -5998,7 +5998,7 @@ function AutoApproveDomainsSection({ settings, setSetting }) {
 function SettingsSMTPTab({ ssCtx }) {
   const { settings, setSetting } = ssCtx;
   const stored = settings["email_config"] ?? {};
-  const EMPTY = { from_email: "noreply@arenasolutionsplatform.com", from_name: "Arena Solutions Platform", test_to: "" };
+  const EMPTY = { from_email: "notificaciones@arenasolutionsplatform.com", from_name: "Arena Solutions Platform", reply_to: "", test_to: "" };
   const [form, setForm] = useState({ ...EMPTY, ...stored });
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -6045,7 +6045,7 @@ function SettingsSMTPTab({ ssCtx }) {
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label className="block text-xs font-medium text-gray-700 mb-1">From Email</label>
-          <input value={form.from_email} onChange={f("from_email")} placeholder="noreply@arenasolutionsplatform.com"
+          <input value={form.from_email} onChange={f("from_email")} placeholder="notificaciones@arenasolutionsplatform.com"
             className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
         </div>
         <div>
@@ -6055,6 +6055,12 @@ function SettingsSMTPTab({ ssCtx }) {
         </div>
       </div>
 
+      <div>
+        <label className="block text-xs font-medium text-gray-700 mb-1">Reply-To (a real mailbox)</label>
+        <input value={form.reply_to ?? ""} onChange={f("reply_to")} placeholder="soporte@arenasolutionsplatform.com"
+          className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        <p className="text-[11px] text-gray-500 mt-1">Deliverability: avoid a "no-reply" sender and give a reply-to mailbox that exists, so recipients and their servers see a two-way address. The sender must be on the domain verified in Resend (SPF, DKIM, DMARC). Used by every platform e-mail (queue, direct sends and sign-in e-mails).</p>
+      </div>
       <div>
         <label className="block text-xs font-medium text-gray-700 mb-1">Test Recipient Email</label>
         <input value={form.test_to} onChange={f("test_to")} placeholder="you@gmail.com"
