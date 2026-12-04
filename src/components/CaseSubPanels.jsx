@@ -1382,12 +1382,12 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   const commit = serviceCommitment({ manual: commitManual, stageCommits, commitConfigured, hasPlan });
   const canSetCommit = !!(auth.isAdmin || auth.isManager);
   const [commitBusy, setCommitBusy] = useState(false);
-  async function setCommitMode(mode) {
+  async function setCommitMode(mode, { edit = false } = {}) {
     let note = '';
     if (mode) {
-      const r = window.prompt(mode === 'committed'
+      const r = window.prompt(edit ? L('Edit the note:', 'Editar la nota:') : mode === 'committed'
         ? L('Why is it committed? (e.g. "customer assigned it by e-mail on 05/12")', '¿Por qué está comprometido? (p. ej. «el cliente lo asignó por correo el 05/12»)')
-        : L('Why evaluation only? (e.g. "the customer only asked to evaluate Clean Core")', '¿Por qué solo evaluación? (p. ej. «el cliente solo pidió evaluar Clean Core»)'), '');
+        : L('Why evaluation only? (e.g. "the customer only asked to evaluate Clean Core")', '¿Por qué solo evaluación? (p. ej. «el cliente solo pidió evaluar Clean Core»)'), edit ? (commitManual?.note ?? '') : '');
       if (r === null) return;
       note = r.trim();
     }
@@ -1403,17 +1403,18 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     const [en, es] = COMMITMENT_REASONS[commit.reason] ?? ['', ''];
     const m = commit.manual;
     return (
-      <div className={`rounded-xl border px-3 py-2 text-xs flex flex-wrap items-center gap-2 ${commit.committed ? 'border-emerald-200 bg-emerald-50/50 dark:border-emerald-800/40 dark:bg-emerald-900/10' : 'border-amber-200 bg-amber-50/60 dark:border-amber-800/40 dark:bg-amber-900/10'}`}>
+      <div className={`rounded-xl border px-3 py-2 text-xs flex flex-wrap items-start gap-x-3 gap-y-1.5 ${commit.committed ? 'border-emerald-200 bg-emerald-50/50 dark:border-emerald-800/40 dark:bg-emerald-900/10' : 'border-amber-200 bg-amber-50/60 dark:border-amber-800/40 dark:bg-amber-900/10'}`}>
         <span className={`font-semibold ${commit.committed ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
           {commit.committed ? L('Service committed', 'Servicio comprometido') : L('Evaluation only', 'Solo evaluación')}</span>
-        <span className="text-gray-600 dark:text-gray-300 flex-1 min-w-0">{L(en, es)}{m?.note ? ` — ${m.note}` : ''}{m?.by_name ? ` (${m.by_name}, ${new Date(m.at).toLocaleDateString(lang === 'es' ? 'es' : 'en')})` : ''}
+        <span className="text-gray-600 dark:text-gray-300 flex-1 min-w-[220px]">{L(en, es)}{m?.note ? ` — ${m.note}` : ''}{m?.by_name ? ` (${m.by_name}, ${new Date(m.at).toLocaleDateString(lang === 'es' ? 'es' : 'en')})` : ''}
           {!commit.committed && <span className="block text-gray-500">{auth.isAdmin
             ? L('Only the compiled context is open; as admin you can still generate (recorded). Customer reports go in their limited version.', 'Solo está abierto el contexto compilado; como admin puede generar igual (queda registrado). Los informes al cliente van en su versión limitada.')
             : L('Only the compiled context can be done: generating specs and estimating need the commitment. Customer reports go in their limited version.', 'Solo se puede hacer el contexto compilado: generar specs y estimar requieren el compromiso. Los informes al cliente van en su versión limitada.')}</span>}
         </span>
         {canSetCommit && (
-          <span className="flex items-center gap-1.5">
+          <span className="flex flex-wrap items-center gap-1.5">
             {commitBusy && <LoaderCommit size={12} className="animate-spin text-gray-400" />}
+            {m && <button type="button" disabled={commitBusy} onClick={() => setCommitMode(m.mode, { edit: true })} className="rounded-lg border border-gray-300 dark:border-gray-600 px-2 py-0.5 font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700">{L('Edit note', 'Editar nota')}</button>}
             {m?.mode !== 'evaluation' && <button type="button" disabled={commitBusy} onClick={() => setCommitMode('evaluation')} className="rounded-lg border border-amber-300 px-2 py-0.5 font-semibold text-amber-700 hover:bg-amber-50">{L('Mark evaluation only', 'Marcar solo evaluación')}</button>}
             {m?.mode !== 'committed' && <button type="button" disabled={commitBusy} onClick={() => setCommitMode('committed')} className="rounded-lg border border-emerald-300 px-2 py-0.5 font-semibold text-emerald-700 hover:bg-emerald-50">{L('Mark committed', 'Marcar comprometido')}</button>}
             {m && <button type="button" disabled={commitBusy} onClick={() => setCommitMode(null)} className="text-gray-500 hover:underline">{L('Automatic', 'Automático')}</button>}
