@@ -19,7 +19,7 @@ import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
 import { askableQuestions, areaOf, qAreaName, DEFAULT_Q_AREAS } from "../lib/questions.js";
 import { specAnalysisPolicy, modificationRegex, docSummaryModel, truncatedNote, sapVerifyRulesText } from "../lib/specAnalysisPolicy.js";
 import { CLEAN_CORE_LEVELS } from "../lib/specAnalysisPolicy.js";
-import { cleanCoreCheckPrompt, parseCleanCoreCheck, cleanCoreReport } from "../lib/cleanCoreCheck.js";
+import { cleanCoreCheckPrompt, parseCleanCoreCheck, cleanCoreReport, sameReport } from "../lib/cleanCoreCheck.js";
 import CleanCoreCheckPanel from "./CleanCoreCheckPanel.jsx";
 import { loadClassicApis, sapObjectNames, classicLookup, solutionReviewPrompt, parseSolutionReview, solutionReviewPromptBlock, solutionTestDataPrompt, solutionReviewReformatPrompt } from "../lib/solutionReview.js";
 import { customerSafeSpec } from "../lib/customerSpec.js";
@@ -8231,7 +8231,7 @@ ${sapObjResult}`;
                   {(pol.auto_steps.clean_core_check || ccCheck) && (
                     <CleanCoreCheckPanel check={ccCheck} running={ccRun} error={ccError} onRun={() => checkCleanCore()} canEdit={canEditReqs()}
                       links={ccLinks} onRevoke={revokeCleanCoreLink} L={L} lang={lang}
-                      onSend={canEditReqs() ? () => setCcSend({ link: ccLinks.find(l => l.status === 'pending' && l.report?.at === ccCheck?.at) ?? null }) : null}
+                      onSend={canEditReqs() ? () => setCcSend({ link: ccLinks.find(l => l.status === 'pending' && sameReport(l.report, cleanCoreReport(ccCheck))) ?? null }) : null}
                       sendCard={ccSend && <QuestionsSendCard key={`cc:${ccSend.link?.id ?? 'new'}`} target={{ area: null, link: ccSend.link, count: askableQuestions(questions).length }}
                         caseData={caseData} L={L} lang={lang} areas={pol.question_areas} settings={ssCtx.settings} senderName={auth.profile?.full_name ?? ''}
                         ensureLink={() => createCleanCoreLink()} onClose={() => setCcSend(null)} onDone={() => loadCleanCoreLinks()}
