@@ -13,7 +13,8 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // target: { area, link?, count } — link: an existing pending link (else it is created by ensureLink()).
-export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, senderName, ensureLink, onClose, onDone }) {
+// variant (optional): the same card for another kind of link — { table, path, rpc, title, subtitle, note, Icon, buildEmail(link) → { title, html } }.
+export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, senderName, ensureLink, onClose, onDone, variant = null }) {
   const caseId = caseData.id;
   const [link, setLink] = useState(target.link ?? null);
   const [people, setPeople] = useState([]);
@@ -64,7 +65,7 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
       // Shown in the language of whoever copies / sends it now.
       if (link.platform?.lang !== lang) {
         const platform = { ...(link.platform ?? {}), lang };
-        await supabase.from('spec_question_links').update({ platform }).eq('id', link.id);
+        await supabase.from(variant?.table ?? 'spec_question_links').update({ platform }).eq('id', link.id);
         const next = { ...link, platform }; setLink(next); return next;
       }
       return link;
@@ -73,7 +74,7 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
     setLink(l);
     return l;
   }
-  const urlOf = l => `${window.location.origin}/questions/${l.token}`;
+  const urlOf = l => `${window.location.origin}/${variant?.path ?? 'questions'}/${l.token}`;
 
   async function copy() {
     setBusy('copy'); setErr(null); setMsg(null);
@@ -87,6 +88,7 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
   }
 
   function email(l) {
+    if (variant?.buildEmail) return variant.buildEmail(l);
     const title = L(`Questions about your requirement — ${caseData.title ?? ''}`, `Preguntas sobre su requerimiento — ${caseData.title ?? ''}`);
     const until = l.expires_at ? new Date(l.expires_at).toLocaleDateString(lang === 'es' ? 'es' : 'en') : null;
     const html = buildEmailHtml({
@@ -113,7 +115,7 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
     try {
       const l = await getLink();
       const { title, html } = email(l);
-      const { data, error } = await supabase.rpc('spec_questions_send', { p_link: l.id, p_recipients: recipients, p_subject: title, p_html: html, p_app_url: window.location.origin, p_lang: lang });
+      const { data, error } = await supabase.rpc(variant?.rpc ?? 'spec_questions_send', { p_link: l.id, p_recipients: recipients, p_subject: title, p_html: html, p_app_url: window.location.origin, p_lang: lang });
       if (error) throw error;
       setMsg(L(`E-mail queued for ${data.emails} recipient(s). It usually arrives within a minute.`, `Correo en cola para ${data.emails} destinatario(s). Suele llegar en un minuto.`)
         + (data.skipped ? L(` ${data.skipped} skipped: already sent in the last 10 minutes.`, ` ${data.skipped} omitido(s): ya se envió en los últimos 10 minutos.`) : ''));
@@ -134,11 +136,11 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
   return (
     <div className="rounded-xl border border-blue-200 dark:border-blue-500/30 bg-blue-50/40 dark:bg-blue-500/[0.06] p-3 space-y-3">
         <div className="flex items-start gap-2">
-          <span className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-300 flex items-center justify-center flex-shrink-0"><HelpCircle size={16} /></span>
+          <span className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-300 flex items-center justify-center flex-shrink-0">{variant?.Icon ? <variant.Icon size={16} /> : <HelpCircle size={16} />}</span>
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-gray-800 dark:text-white">{L('Send the questions', 'Enviar las preguntas')}</p>
+            <p className="text-sm font-semibold text-gray-800 dark:text-white">{variant?.title ?? L('Send the questions', 'Enviar las preguntas')}</p>
             <p className="text-[11px] text-gray-500 dark:text-white/50">
-              {count} {L('unanswered questions', 'preguntas sin responder')}{areaLabel ? ` · ${areaLabel}` : ` · ${L('all areas', 'todas las áreas')}`}
+              {variant?.subtitle ?? <>{count} {L('unanswered questions', 'preguntas sin responder')}</>}{variant ? '' : areaLabel ? ` · ${areaLabel}` : ` · ${L('all areas', 'todas las áreas')}`}
               {link ? ` · ${L('link created', 'enlace creado')} ${new Date(link.created_at).toLocaleDateString()}` : ''}
             </p>
           </div>
@@ -178,7 +180,7 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
             <input readOnly value={urlOf(link)} onFocus={e => e.target.select()} className="flex-1 min-w-0 bg-transparent text-[11px] text-gray-600 dark:text-white/70 outline-none" />
           </div>
         )}
-        <p className="text-[11px] text-gray-400">{L('The page opens in your language. The customer users of the case also see the questions in My reviews.', 'La página se abre en su idioma. Los usuarios del cliente en el caso también ven las preguntas en Mis revisiones.')}</p>
+        <p className="text-[11px] text-gray-400">{variant?.note ?? L('The page opens in your language. The customer users of the case also see the questions in My reviews.', 'La página se abre en su idioma. Los usuarios del cliente en el caso también ven las preguntas en Mis revisiones.')}</p>
         {err && <p className="text-xs text-red-500">{err}</p>}
         {msg && <p className="text-xs text-emerald-600 dark:text-emerald-300">{msg}</p>}
 
