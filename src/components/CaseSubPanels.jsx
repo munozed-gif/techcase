@@ -5,7 +5,7 @@ import { Ico } from "./Ico.jsx";
 import { BRAND_MARK_HTML } from "../lib/brand.js";
 import { useState, useEffect, useRef, Fragment } from "react";
 import DOMPurify from "dompurify";
-import { ClipboardCheck } from "lucide-react";
+import { ClipboardCheck, ShieldCheck } from "lucide-react";
 import { diffSpecs, KIND_LABEL } from "../lib/specDiff.js";
 import { applySpecHours, replaceEstimateSection, countMatrixScenarios, readObjects, computeEstimate, docLanguageFor } from "../lib/specHours.js";
 import { activeRules, rulesPromptBlock, checkRules } from "../lib/projectRules.js";
@@ -18,6 +18,9 @@ import { QuestionsPanel, linkQRefsHtml, onQRefClick } from "./SpecQuestions.jsx"
 import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
 import { askableQuestions, areaOf, qAreaName, DEFAULT_Q_AREAS } from "../lib/questions.js";
 import { specAnalysisPolicy, modificationRegex, docSummaryModel, truncatedNote, sapVerifyRulesText } from "../lib/specAnalysisPolicy.js";
+import { CLEAN_CORE_LEVELS } from "../lib/specAnalysisPolicy.js";
+import { cleanCoreCheckPrompt, parseCleanCoreCheck, cleanCoreReport } from "../lib/cleanCoreCheck.js";
+import CleanCoreCheckPanel from "./CleanCoreCheckPanel.jsx";
 import { loadClassicApis, sapObjectNames, classicLookup, solutionReviewPrompt, parseSolutionReview, solutionReviewPromptBlock, solutionTestDataPrompt, solutionReviewReformatPrompt } from "../lib/solutionReview.js";
 import { customerSafeSpec } from "../lib/customerSpec.js";
 import SolutionReviewPanel from "./SolutionReviewPanel.jsx";
@@ -1853,6 +1856,8 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
       if (analysisStepOn('validation') && sc) { const pc = await handleProposalValidation({ sapCheck: sc, summary }); if (!pc) return; }
       let reqs = requirements;
       if (analysisStepOn('requirements')) { reqs = await handleExtractRequirements({ summary }); if (!reqs) return; }
+      // Clean Core verification of the request (live SAP when configured; without SAP the sequence stops).
+      if (pol.auto_steps.clean_core_check) { const cc = await checkCleanCore({ summary, reqs }); if (cc === null) return; }
       await handleExtractQuestions({ summary, reqs });
     } finally { setRunningAll(false); }
   }
@@ -2459,6 +2464,106 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
     const key = gateSpecKey();
     if (apply.size && pol.auto_steps.coverage_after_answers && key && specText(key)) await handleCheckCoverage(key, undefined, next);
   }
+  // ── Clean Core verification of the request (between the checklist and the questions) ──
+  // What the customer asks about Clean Core, the level the requested solution reaches in the connected SAP
+  // system (per component, with the basis), whether it complies and the alternatives. With the live check on
+  // it never runs without SAP (stops the sequence); the result is sent to the customer by link
+  // (clean_core_links), who accepts it and then gets the pending questions.
+  const [ccCheck, setCcCheck] = useState(null);       // notes.cleanCoreCheck
+  const [ccRun, setCcRun] = useState(null);           // null | { step }
+  const [ccError, setCcError] = useState(null);
+  const [ccLinks, setCcLinks] = useState([]);
+  async function loadCleanCoreLinks() {
+    const { data } = await supabase.from('clean_core_links').select('*').eq('case_id', caseData.id).order('created_at', { ascending: false });
+    setCcLinks(data ?? []);
+    return data ?? [];
+  }
+  useEffect(() => { if (!specLoading) loadCleanCoreLinks().catch(() => {}); }, [specLoading, caseData.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function checkCleanCore(opts = {}) {
+    const summaryIn = opts.summary !== undefined ? opts.summary : requestSummary;
+    const reqs = opts.reqs ?? requirements;
+    setCcRun({ step: L('Connecting to SAP…', 'Conectando a SAP…') }); setCcError(null);
+    try {
+      const sap = await requireSap(L('Clean Core verification', 'Verificación Clean Core'));
+      const inS = inScope(reqs ?? []).map(r => `- ${r.id}: ${String(r.text ?? '').slice(0, 300)}${r.verified?.verdict === 'confirmed' ? ` [SAP: ${String(r.verified.answer ?? '').slice(0, 200)}]` : ''}`);
+      setCcRun({ step: L('Classic API list…', 'Lista de APIs clásicas…') });
+      const classicMap = await loadClassicApis(pol.live_check.classic_api_url).catch(() => null);
+      const classic = classicLookup(classicMap, sapObjectNames(`${summaryIn ?? ''}\n${inS.join('\n')}`)).slice(0, 120);
+      const outLang = specLang();
+      const prompt = cleanCoreCheckPrompt({ caseTitle: caseData.title, description: caseData.description, summary: summaryIn, requirements: inS,
+        rules: sap.live ? sapVerifyRulesText(pol, ssCtx.settings, caseData.project_id) : '', classic, live: sap.live, lang: outLang });
+      setCcRun({ step: sap.live ? L('Verifying in SAP…', 'Verificando en SAP…') : L('Analyzing the documents…', 'Analizando los documentos…') });
+      const raw = await callSap(sap, { feature: 'spec_clean_core', model: analysisModel,
+        system: 'You are a senior SAP technical architect and Clean Core expert. Respond ONLY with a valid JSON object.',
+        messages: [{ role: 'user', content: sanitizeForJson(prompt) }], max_tokens: pol.max_tokens.clean_core_check });
+      let parsed = parseCleanCoreCheck(raw, { env: sap.env ?? null, client: sap.client ?? null, live: !!sap.live });
+      if (!parsed && respText(raw).trim() && !saidSapDown(raw)) {
+        // Cut off or not JSON: reformat the text already written (no new SAP query).
+        const fixed = await callClaude({ feature: 'spec_clean_core', model: analysisModel,
+          system: 'You convert a written Clean Core analysis into the requested JSON object, adding nothing it does not say. Respond ONLY with the JSON object.',
+          messages: [{ role: 'user', content: sanitizeForJson(`${prompt.slice(prompt.indexOf('Respond with ONLY'))}\n\nANALYSIS:\n${respText(raw).slice(0, 60000)}`) }],
+          max_tokens: pol.max_tokens.clean_core_check }).catch(e => { if (e?.code === 'ai_limit_reached') throw e; return null; });
+        parsed = fixed ? parseCleanCoreCheck(fixed, { env: sap.env ?? null, client: sap.client ?? null, live: !!sap.live }) : null;
+      }
+      if (!parsed) throw new Error(L('The Clean Core verification could not be read — run it again.', 'No se pudo leer la verificación Clean Core — ejecútela de nuevo.'));
+      parsed.reconnects = sap.reconnects ?? 0;
+      setCcCheck(parsed);
+      await saveAiNotesPatch({ cleanCoreCheck: parsed });
+      if (sap.live) await markSapUse('clean_core', sap);
+      setCcRun(null);
+      return parsed;
+    } catch (e) {
+      setCcError(e.message); setCcRun(null);
+      return isSapRequiredError(e) ? null : false;   // null: SAP required and down → the sequence stops
+    }
+  }
+  // Link for the customer: a snapshot of the result plus the open questions (opened for them on acceptance).
+  async function createCleanCoreLink() {
+    if (!ccCheck) throw new Error(L('Run the Clean Core verification first.', 'Ejecute primero la verificación Clean Core.'));
+    const list = askableQuestions(questions);
+    const { data, error } = await supabase.from('clean_core_links').insert({
+      case_id: caseData.id, case_title: caseData.title ?? '', report: cleanCoreReport(ccCheck),
+      pending_questions: list.map(q => ({ id: q.id, kind: q.kind, area: areaOf(q, pol.question_areas), text: q.text, sources: q.sources, assumption: q.assumption })),
+      platform: { name: ssCtx.settings['platform_name'] || 'Arena Solution Platform', tagline: ssCtx.settings['platform_tagline'] || 'SAP Solutions', lang,
+        area_labels: Object.fromEntries([...new Set(list.map(q => areaOf(q, pol.question_areas)))].map(a => [a, [qAreaName(a, 'en', pol.question_areas), qAreaName(a, 'es', pol.question_areas)]])) },
+    }).select().single();
+    if (error) throw error;
+    loadCleanCoreLinks();
+    return data;
+  }
+  const [ccSend, setCcSend] = useState(null);   // { link } | {} — send card open
+  // E-mail with the result already shown (level, compliance, summary) and the link to the report to accept.
+  function cleanCoreEmail(l) {
+    const r = l.report ?? {};
+    const esc = x => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const lvName = CLEAN_CORE_LEVELS[r.level]?.[lang === 'es' ? 1 : 0] ?? '';
+    const color = { A: '#059669', B: '#2563eb', C: '#d97706', D: '#dc2626' }[r.level] ?? '#334155';
+    const comp = r.complies === 'yes' ? L('It meets the Clean Core level you requested.', 'Cumple el nivel Clean Core que ustedes solicitaron.')
+      : r.complies === 'no' ? L('It does not reach the Clean Core level you requested; the report explains why and the alternatives.', 'No alcanza el nivel Clean Core que ustedes solicitaron; el informe explica por qué y las alternativas.') : '';
+    const nq = (l.pending_questions ?? []).length;
+    const title = L(`Clean Core verification — ${caseData.title ?? ''}`, `Verificación Clean Core — ${caseData.title ?? ''}`);
+    const until = l.expires_at ? new Date(l.expires_at).toLocaleDateString(lang === 'es' ? 'es' : 'en') : null;
+    const html = buildEmailHtml({
+      title, preheader: L(`Result: Clean Core level ${r.level}`, `Resultado: nivel Clean Core ${r.level}`),
+      bodyHtml: `<p>${L('Hello', 'Hola')} {{name}},</p>`
+        + `<p>${L(`We verified the Clean Core side of the requirement <b>${esc(caseData.title)}</b>${r.live ? ' in your SAP system' : ''}. Result:`, `Verificamos el aspecto Clean Core del requerimiento <b>${esc(caseData.title)}</b>${r.live ? ' en su sistema SAP' : ''}. Resultado:`)}</p>`
+        + `<table role="presentation" style="border-collapse:collapse;margin:8px 0 12px"><tr><td style="background:${color};color:#fff;font-weight:700;font-size:22px;width:44px;height:44px;text-align:center;border-radius:10px">${esc(r.level)}</td>`
+        + `<td style="padding-left:12px;font-size:14px"><b>${L('Level', 'Nivel')} ${esc(r.level)}</b> — ${esc(lvName)}${comp ? `<br><span style="color:#475569">${esc(comp)}</span>` : ''}</td></tr></table>`
+        + (r.summary ? `<p style="color:#334155">${esc(r.summary)}</p>` : '')
+        + (r.alternatives?.length ? `<p>${L(`The report lists ${r.alternatives.length} alternative(s) with their level; you can ask us to estimate them.`, `El informe incluye ${r.alternatives.length} alternativa(s) con su nivel; puede pedirnos su estimación.`)}</p>` : '')
+        + `<p>${L('Please open the report, check the justification and accept the result.', 'Por favor abra el informe, revise la justificación y acepte el resultado.')}${nq ? ' ' + L(`After accepting you will get access to the ${nq} pending question(s) of the requirement.`, `Al aceptarlo tendrá acceso a las ${nq} pregunta(s) pendientes del requerimiento.`) : ''}</p>`
+        + (until ? `<p style="color:#64748b;font-size:13px">${L(`The link is valid until ${until}.`, `El enlace es válido hasta el ${until}.`)}</p>` : ''),
+      ctaText: L('See the report and accept', 'Ver el informe y aceptar'), ctaUrl: '{{link_url}}',
+      platformName: ssCtx.settings?.platform_name || 'Arena Solutions Platform',
+      bottomNote: L(`Sent by ${auth.profile?.full_name || 'the project team'} for the case "${caseData.title ?? ''}".`, `Enviado por ${auth.profile?.full_name || 'el equipo del proyecto'} para el caso "${caseData.title ?? ''}".`),
+    });
+    return { title, html };
+  }
+  async function revokeCleanCoreLink(l) {
+    if (!window.confirm(L('Revoke this link? The customer will not be able to open it.', '¿Revocar este enlace? El cliente ya no podrá abrirlo.'))) return;
+    await supabase.from('clean_core_links').update({ status: 'revoked' }).eq('id', l.id);
+    await loadCleanCoreLinks();
+  }
   // ── Questions checked in the connected SAP system ──────────
   // The questions step has no system access; this step gives the open questions to the AI with the
   // case's live SAP tools (read only). A question the system answers is recorded as answered (via
@@ -2542,7 +2647,10 @@ SAP customer exits (SMOD / CMOD): the components an enhancement lists (MODSAP: f
 The documents have a READING ORDER (see the note above them): a difference that a later document resolves is an update, not a contradiction — never turn it into a question.` : ''}
 
 Case: ${caseData.title}
-Description: ${caseData.description ?? ''}${analysisCustomerContent ? `\nCustomer Proposal / Notes:\n${analysisCustomerContent}` : ''}${summaryIn ? `\nRequest Summary (pre-analysis):\n${summaryIn}` : ''}${(reqs ?? []).length ? `\nRequirements checklist${reqs.some(r => r.verified) ? ' (with what was already checked in the connected SAP system — do not ask the customer about a fact the system confirmed; a system correction still pending is a fact of the system, not a question)' : ''}:\n${reqs.filter(r => !r.outOfScope).map(r => `- ${r.id}: ${r.text}${r.verified?.verdict === 'confirmed' ? `\n  [SAP confirmed: ${r.verified.answer}]` : r.verified?.verdict === 'corrected' && !r.verified.decided ? `\n  [SAP contradicts: ${r.verified.answer} → system-correct text: ${r.verified.proposedText}]` : ''}`).join('\n')}` : ''}${answeredBlock()}
+Description: ${caseData.description ?? ''}${analysisCustomerContent ? `\nCustomer Proposal / Notes:\n${analysisCustomerContent}` : ''}${summaryIn ? `\nRequest Summary (pre-analysis):\n${summaryIn}` : ''}${(reqs ?? []).length ? `\nRequirements checklist${reqs.some(r => r.verified) ? ' (with what was already checked in the connected SAP system — do not ask the customer about a fact the system confirmed; a system correction still pending is a fact of the system, not a question)' : ''}:\n${reqs.filter(r => !r.outOfScope).map(r => `- ${r.id}: ${r.text}${r.verified?.verdict === 'confirmed' ? `\n  [SAP confirmed: ${r.verified.answer}]` : r.verified?.verdict === 'corrected' && !r.verified.decided ? `\n  [SAP contradicts: ${r.verified.answer} → system-correct text: ${r.verified.proposedText}]` : ''}`).join('\n')}` : ''}${answeredBlock()}${(() => {
+  const cc = notesRef.current?.cleanCoreCheck;
+  return cc?.level ? `\nCLEAN CORE: already verified${cc.live ? ' in the SAP system' : ''} and sent to the customer in its own report (level ${cc.level}${cc.possible ? `, possibly ${cc.possible}` : ''}; ${cc.alternatives?.length ?? 0} alternatives). Do not ask about the Clean Core level, the extension technology or the alternatives.` : '';
+})()}
 
 Respond with ONLY a JSON array (empty if there is nothing to ask), no markdown fences:
 [{ "kind": "contradiction" | "ambiguity" | "missing", "area": ${pol.question_areas.map(a => `"${a.key}"`).join(' | ')}, "text": "the question for the customer, clear and self-contained", "sources": "document / section of each side", "affects": ["REQ-03"], "assumption": "what the spec assumes if not answered" }]
@@ -4030,6 +4138,7 @@ ${mdToHtml(markdownContent)}
           setGlobalReview(nd.globalReview?.md ? nd.globalReview : null);
           setGenReview(nd.generationReview?.md ? nd.generationReview : null);
           setSolReview(nd.solutionReview?.at ? nd.solutionReview : null);
+          setCcCheck(nd.cleanCoreCheck?.at ? nd.cleanCoreCheck : null);
           setSignoff(nd.signoff ?? null);
           if (nd.docLang) docLangRef.current = nd.docLang;
           if (nd.docLangFixed) { docLangFixedRef.current = nd.docLangFixed; docLangRef.current = nd.docLangFixed; setDocLangFixedState(nd.docLangFixed); }
@@ -8118,6 +8227,20 @@ ${sapObjResult}`;
                     proposals={answerProposals} onConfirmProposals={confirmAnswerProposals} onDiscardProposals={() => setAnswerProposals(null)}
                     onVerifySap={() => verifyRequirementsInSap()} sapCheck={rVerify ?? notesRef.current?.requirementsSapCheck ?? null}
                     sapProposals={sapReqProposals} onConfirmSapProposals={decideSapProposals} onDiscardSapProposals={() => decideSapProposals([])} />
+                  {/* Clean Core verification of the request: result, justification, alternatives; sent to the customer to accept */}
+                  {(pol.auto_steps.clean_core_check || ccCheck) && (
+                    <CleanCoreCheckPanel check={ccCheck} running={ccRun} error={ccError} onRun={() => checkCleanCore()} canEdit={canEditReqs()}
+                      links={ccLinks} onRevoke={revokeCleanCoreLink} L={L} lang={lang}
+                      onSend={canEditReqs() ? () => setCcSend({ link: ccLinks.find(l => l.status === 'pending' && l.report?.at === ccCheck?.at) ?? null }) : null}
+                      sendCard={ccSend && <QuestionsSendCard key={`cc:${ccSend.link?.id ?? 'new'}`} target={{ area: null, link: ccSend.link, count: askableQuestions(questions).length }}
+                        caseData={caseData} L={L} lang={lang} areas={pol.question_areas} settings={ssCtx.settings} senderName={auth.profile?.full_name ?? ''}
+                        ensureLink={() => createCleanCoreLink()} onClose={() => setCcSend(null)} onDone={() => loadCleanCoreLinks()}
+                        variant={{ table: 'clean_core_links', path: 'clean-core', rpc: 'clean_core_send', Icon: ShieldCheck, buildEmail: cleanCoreEmail,
+                          title: L('Send the Clean Core result', 'Enviar el resultado Clean Core'),
+                          subtitle: L(`Level ${ccCheck?.level ?? '?'} · ${askableQuestions(questions).length} pending questions opened on acceptance`, `Nivel ${ccCheck?.level ?? '?'} · ${askableQuestions(questions).length} preguntas pendientes se abren al aceptar`),
+                          note: L('The e-mail shows the result; the link opens the report with the justification and the alternatives, where the customer accepts it and can ask for the estimate of the alternatives. On acceptance they get the pending questions.',
+                            'El correo ya muestra el resultado; el enlace abre el informe con la justificación y las alternativas, donde el cliente lo acepta y puede pedir la estimación de las alternativas. Al aceptar recibe las preguntas pendientes.') }} />} />
+                  )}
                   {/* Questions for the customer (also its own node) */}
                   <QuestionsPanel questions={questions} onChange={saveQuestions} onExtract={() => handleExtractQuestions()}
                       loading={qLoading} error={qError} warning={truncMsg('questions')} areas={pol.question_areas} canEdit={canEditReqs()} state={analysisState('questions')} L={L} lang={lang}

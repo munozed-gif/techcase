@@ -1,0 +1,85 @@
+// Clean Core verification of the request (compiled context, between the requirements checklist and the
+// questions for the customer): what the customer asks about Clean Core, the level the requested solution
+// reaches in the connected SAP system (per component, with the basis), whether it complies, and the
+// alternatives with their level. Stored in notes.cleanCoreCheck; sent to the customer by link
+// (clean_core_links, /clean-core/:token), who accepts it and gets the pending questions.
+import { CLEAN_CORE_LEVELS } from "./specAnalysisPolicy.js";
+import { extractJsonObject } from "./solutionReview.js";
+
+const LEVELS = ['A', 'B', 'C', 'D'];
+const lvl = v => (LEVELS.includes(String(v ?? '').trim().toUpperCase()) ? String(v).trim().toUpperCase() : null);
+const worst = list => list.reduce((w, l) => (l && (!w || LEVELS.indexOf(l) > LEVELS.indexOf(w)) ? l : w), null);
+const str = (v, n = 2000) => String(v ?? '').trim().slice(0, n);
+
+export function cleanCoreCheckPrompt({ caseTitle, description, summary, requirements, rules, classic, live, lang }) {
+  const levels = Object.entries(CLEAN_CORE_LEVELS).map(([k, [en]]) => `${k} = ${en}`).join('\n');
+  return `${live ? "You have READ-ONLY access to the customer's SAP system through the SAP tools. " : ''}Verify the CLEAN CORE side of this SAP request before the questions for the customer are prepared. The result is sent to the customer in a short report they must accept, so it must be exact, justified and understandable by a customer IT manager.
+
+Do this:
+1. REQUEST — what the customer documents ask or imply about Clean Core: a required level, "no modifications", "only released APIs", an extension technology they name (CMOD exit, BAdI, append, CI_ include, implicit enhancement, Z table…). Quote the source. If they say nothing, say so ("requested": "").
+2. COMPONENTS — the components of the solution the request describes (each enhancement, include, append, index, class / method, function module, table it reads or writes). ${live ? 'Check each one in the system: it exists or must be created (TADIR, DD02L, MODSAP / MODACT, TFDIR, SEOCLASS, DD12L), its release state (ARS_W_API_STATE) and, for SAP objects, the CLASSIC API LIST below.' : 'There is no live SAP access: classify from the documents and mark every component certain=false.'}
+3. LEVEL of each component and of the solution:
+${levels}
+A customer include (CI_*), an append and a secondary index in the customer namespace (Z* / Y*) on an SAP table are extensions created without an access key: B. A CMOD / SMOD exit is B. Calling an internal SAP function module / class that is neither released nor a classic API is C even inside an exit. D only with evidence of a modification (SMODILOG / ADIRACCESS, a change to an SAP object), an implicit enhancement or a direct write to an SAP table. The solution's level is the most restrictive CERTAIN component; "possible" is a worse level a not-certain component could reach.
+4. COMPLIES — whether the level meets what the customer asked: "yes", "no", or "not_stated" when they asked nothing.
+5. ALTERNATIVES — other ways to meet the same need with a better (or different) Clean Core level: released BAdIs / APIs / CDS / RAP of the same area (look them up${live ? ' in ARS_W_API_STATE / the enhancement spots of the area' : ''}), side-by-side extensions, standard configuration. For each: what it is, its level, what it changes for the customer (pros / cons) — no hours or prices.
+${rules ? `\n${rules}` : ''}${classic?.length ? `\nCLASSIC API LIST — SAP Cloudification Repository entries for SAP names of the request (state "classicAPI" = usable at level B):\n${classic.join('\n')}\n` : ''}
+${live ? 'Verify, never guess: base each component\'s "basis" on what a tool returned (tool, object or query → result). An authorization error means "not verifiable" (certain=false). Never create, change, activate, lock or release anything.' : ''}
+
+CASE: ${caseTitle}
+${description ? `Description: ${String(description).slice(0, 1500)}\n` : ''}${summary ? `Request summary:\n${String(summary).slice(0, 6000)}\n` : ''}${requirements?.length ? `Requirements checklist:\n${requirements.join('\n')}\n` : ''}
+Respond with ONLY a JSON object, no markdown fences, in ${lang === 'es' ? 'Spanish' : lang === 'pt' ? 'Portuguese' : 'English'}. Short fields (one or two sentences):
+{ "requested": "what the customer asks about Clean Core, with its source (empty if nothing)", "requested_level": "A" | "B" | "C" | "D" | "",
+  "level": "A" | "B" | "C" | "D", "possible": "" | "A" | "B" | "C" | "D", "complies": "yes" | "no" | "not_stated",
+  "summary": "3–5 sentences for the customer: the level, why, and what it means for upgrades",
+  "components": [ { "name": "object", "type": "exit | include | append | index | class | function | table | badi | other", "action": "create | change | use", "level": "A" | "B" | "C" | "D", "basis": "why, with the query result", "certain": true | false } ],
+  "alternatives": [ { "id": "ALT-1", "title": "short name", "level": "A" | "B" | "C" | "D", "description": "what it is", "pros": "…", "cons": "…" } ],
+  "conclusion": "one sentence the customer accepts" }`;
+}
+
+/** Normalized notes.cleanCoreCheck from the AI answer (null when it cannot be read). */
+export function parseCleanCoreCheck(raw, extra = {}) {
+  const got = extractJsonObject(raw);
+  const j = got?.json;
+  if (!j || typeof j !== 'object') return null;
+  const components = (Array.isArray(j.components) ? j.components : []).filter(c => c && str(c.name)).slice(0, 40).map(c => ({
+    name: str(c.name, 200), type: str(c.type, 40), action: str(c.action, 20), level: lvl(c.level), basis: str(c.basis, 1200), certain: c.certain !== false,
+  }));
+  const alternatives = (Array.isArray(j.alternatives) ? j.alternatives : []).filter(a => a && str(a.title)).slice(0, 8).map((a, i) => ({
+    id: str(a.id, 20) || `ALT-${i + 1}`, title: str(a.title, 200), level: lvl(a.level), description: str(a.description, 1500), pros: str(a.pros, 800), cons: str(a.cons, 800),
+  }));
+  const certain = worst(components.filter(c => c.certain).map(c => c.level));
+  const level = certain ?? lvl(j.level);
+  const unc = worst(components.filter(c => !c.certain).map(c => c.level));
+  const possibleRaw = worst([lvl(j.possible), unc]);
+  const possible = possibleRaw && level && LEVELS.indexOf(possibleRaw) > LEVELS.indexOf(level) ? possibleRaw : null;
+  if (!level) return null;
+  const reqLevel = lvl(j.requested_level);
+  let complies = ['yes', 'no', 'not_stated'].includes(j.complies) ? j.complies : 'not_stated';
+  if (reqLevel) complies = LEVELS.indexOf(level) <= LEVELS.indexOf(reqLevel) ? 'yes' : 'no';
+  return {
+    at: new Date().toISOString(), ...extra,
+    requested: str(j.requested, 1500), requested_level: reqLevel, level, possible, complies,
+    summary: str(j.summary, 2500), conclusion: str(j.conclusion, 600), components, alternatives, truncated: !!got.truncated,
+  };
+}
+
+/** The snapshot sent to the customer (no internal fields). */
+export function cleanCoreReport(cc) {
+  if (!cc) return null;
+  const { at, env, client, live, requested, requested_level, level, possible, complies, summary, conclusion, components, alternatives } = cc;
+  return { at, env, client, live, requested, requested_level, level, possible, complies, summary, conclusion, components, alternatives };
+}
+
+export const CC_LEVEL_CLS = {
+  A: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
+  B: 'bg-blue-500/15 text-blue-300 border-blue-500/40',
+  C: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
+  D: 'bg-red-500/15 text-red-300 border-red-500/40',
+};
+export const CC_LEVEL_CLS_APP = {
+  A: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  B: 'bg-blue-50 text-blue-700 border-blue-200',
+  C: 'bg-amber-50 text-amber-700 border-amber-200',
+  D: 'bg-red-50 text-red-700 border-red-200',
+};

@@ -146,6 +146,7 @@ import CustomerSpecReviewView from "./src/views/CustomerSpecReviewView.jsx";
 import HHInviteView from "./src/views/HHInviteView.jsx";
 import ProspectInviteView from "./src/views/ProspectInviteView.jsx";
 import TechReportView from "./src/views/TechReportView.jsx";
+import CleanCoreReportView from "./src/views/CleanCoreReportView.jsx";
 import { DeviceAppearance } from "./src/components/DeviceAppearance.jsx";
 import ProposalReviewView, { ProposalPreviewPage } from "./src/views/ProposalReviewView.jsx";
 import { LegalPage, LegalGate, LegalFooter } from "./src/components/Legal.jsx";
@@ -736,6 +737,8 @@ const _prospectInviteMatch = typeof window !== 'undefined' && window.location.pa
 const _unsubscribeMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/unsubscribe\/([a-f0-9]+)\/?$/);
 // Intercept /tech-report/:token — technical tests report for the customer (decision on the alternatives)
 const _techReportMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/tech-report\/([0-9a-f-]{36})\/?$/);
+// Intercept /clean-core/:token — Clean Core report of the request for the customer (accept, ask for estimates)
+const _cleanCoreMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/clean-core\/([0-9a-f-]{36})\/?$/);
 // /landing and /video — always the public landing (also for visitors who signed in before on this browser, who get
 // the login at /); /video scrolls to the promotional video and plays it. Linked from the invitation e-mails.
 const _landingMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/(landing|video)\/?$/);
@@ -914,6 +917,7 @@ export default function App() {
   if (_prospectInviteMatch) return devA(withLegal(<ProspectInviteView token={_prospectInviteMatch[1]} />));
   if (_unsubscribeMatch) return devA(withLegal(<ProspectInviteView token={_unsubscribeMatch[1]} unsubscribe />));
   if (_techReportMatch) return withLegal(<TechReportView token={_techReportMatch[1]} />);
+  if (_cleanCoreMatch) return withLegal(<CleanCoreReportView token={_cleanCoreMatch[1]} />);
   if (_landingMatch) return (
     <SystemSettingsProvider>
       <LandingView focusVideo={_landingMatch[1] === 'video'} onSignIn={() => {

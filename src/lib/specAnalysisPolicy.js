@@ -61,7 +61,7 @@ export const SPEC_ANALYSIS_DEFAULTS = {
     conditions: Object.fromEntries(Object.keys(SIGNOFF_CONDITIONS).map(k => [k, SIGNOFF_WARN_BY_DEFAULT.has(k) ? 'warn' : 'required'])),   // 'required' | 'warn'
   },
   auto_steps: {
-    review_after_questions: true, verify_requirements_in_sap: true, verify_questions_in_sap: true, coverage_after_answers: true,
+    review_after_questions: true, verify_requirements_in_sap: true, clean_core_check: true, verify_questions_in_sap: true, coverage_after_answers: true,
     coverage_after_fix_gaps: true, review_after_fix_gaps: true,
     coverage_after_generation: true, review_after_generation: true,
     solution_review_after_generation: true,    // SAP review of the generated solution (behaviour, prerequisites, impact, Clean Core); only with the live check on
@@ -81,7 +81,7 @@ export const SPEC_ANALYSIS_DEFAULTS = {
   },
   max_tokens: {
     summary: 3000, sap_coverage: 4000, validation: 4000, live_check_objects: 8000, live_check_data: 4000, live_check_existing: 6000,
-    requirements: 24000, questions: 8000, question_verify: 8000, requirement_verify: 12000, review: 8000, coverage: 8000, generation_review: 8000, solution_review: 24000,
+    requirements: 24000, questions: 8000, question_verify: 8000, requirement_verify: 12000, review: 8000, coverage: 8000, generation_review: 8000, solution_review: 24000, clean_core_check: 12000,
   },
   apply_answers: { batch_size: 15, max_tokens: 16000 },
   review_spec_chars: 30000,
