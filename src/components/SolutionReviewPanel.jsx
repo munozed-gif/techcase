@@ -1,6 +1,6 @@
 // Result of the SAP review of the solution (lib/solutionReview.js), shown under the coverage of Specs A / C.
 import { useState } from "react";
-import { Server, Loader2, AlertTriangle, ChevronDown, ChevronRight, X } from "lucide-react";
+import { Server, Loader2, AlertTriangle, ChevronDown, ChevronRight, X, Wrench } from "lucide-react";
 import { AREAS } from "../lib/solutionReview.js";
 import { CLEAN_CORE_LEVELS } from "../lib/specAnalysisPolicy.js";
 
@@ -11,8 +11,9 @@ const SEV_CLS = {
 };
 const LEVEL_CLS = { A: 'bg-green-600', B: 'bg-blue-600', C: 'bg-amber-500', D: 'bg-red-600' };
 
-export default function SolutionReviewPanel({ review, running, current, specLabel, canRun, onRun, onDismiss, L }) {
+export default function SolutionReviewPanel({ review, running, current, specLabel, canRun, onRun, onDismiss, onFix, fixing, L }) {
   const [open, setOpen] = useState(false);
+  const [extra, setExtra] = useState('');
   const [showCc, setShowCc] = useState(false);
   const progress = running && typeof running === 'object' ? running : null;
   const live = (review?.findings ?? []).filter(f => !f.dismissed);
@@ -83,7 +84,17 @@ export default function SolutionReviewPanel({ review, running, current, specLabe
               </div>
             </div>
           ))}
-          {review?.at && live.length > 0 && <p className="text-[11px] text-gray-500">{L('"Fix gaps" includes these findings when it rewrites the spec.', '«Corregir brechas» incluye estos hallazgos al reescribir la spec.')}</p>}
+          {review?.at && live.length > 0 && !onFix && <p className="text-[11px] text-gray-500">{L('"Fix gaps" includes these findings when it rewrites the spec.', '«Corregir brechas» incluye estos hallazgos al reescribir la spec.')}</p>}
+          {review?.at && !review.error && onFix && (live.length > 0 || extra.trim()) && (
+            <div className="rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-900/10 p-2 space-y-1.5">
+              <p className="text-[11px] text-gray-600 dark:text-gray-300">{L('Rewrites the spec with these findings (the ones not dismissed), the open coverage gaps and the instructions below; then the coverage and this review run again.', 'Reescribe la spec con estos hallazgos (los no descartados), las brechas abiertas de cobertura y las instrucciones de abajo; luego se vuelven a ejecutar la cobertura y esta revisión.')}</p>
+              <textarea value={extra} onChange={e => setExtra(e.target.value)} rows={3} placeholder={L('Additional instructions (optional): e.g. findings of an external review, customer decisions…', 'Instrucciones adicionales (opcional): p. ej. hallazgos de un informe externo, decisiones del cliente…')}
+                className="w-full text-[11px] rounded border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 p-1.5" />
+              <button onClick={() => onFix(extra)} disabled={!!fixing || !!running} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1A4B8C] text-white text-[11px] font-semibold hover:bg-blue-900 disabled:opacity-50">
+                {fixing ? <Loader2 size={11} className="animate-spin" /> : <Wrench size={11} />}{fixing ? L('Fixing the spec…', 'Corrigiendo la spec…') : L('Fix the spec with these findings', 'Corregir la spec con estos hallazgos')}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

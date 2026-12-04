@@ -2857,9 +2857,9 @@ Respond with ONLY a JSON array, no markdown fences:
     return { stats: coverageStats(requirements, cov, violations, covGate), checked: !!cov?.at, current: !!cov?.at && cov.specHash === textHash(md), violations };
   }
   // Regenerate the spec closing its open gaps and rule violations, then check it again.
-  async function handleFixGaps(key) {
+  async function handleFixGaps(key, { extra = '' } = {}) {
     const md = specText(key);
-    const { stats } = coverageFor(key);
+    const { stats, checked } = coverageFor(key);
     if (!md) return;
     // An approved spec is not rewritten: the approved text would no longer be the one in force. Accept the gaps
     // with a reason, or reopen the spec as a new version first.
@@ -2873,11 +2873,11 @@ Respond with ONLY a JSON array, no markdown fences:
       // Live SAP check required by the configuration: the corrected spec is written with the SAP tools
       // (what it adds about the system is read there); without SAP it stops and the spec stays as it is.
       const fixSap = await requireSap(L('Fix gaps', 'Corregir brechas'));
-      const gaps = stats.openGaps.map(g => `- ${g.id}: ${g.text}${g.note ? ` — missing: ${g.note}` : ''}`);
+      const gaps = (checked ? stats.openGaps : []).map(g => `- ${g.id}: ${g.text}${g.note ? ` — missing: ${g.note}` : ''}`);
       const rules = stats.openRules.map(v => `- ${v.text} — ${v.detail}`);
       const docBlocks = await buildAllDocBlocks();
       const prompt = `Below is the current specification. A coverage review found these gaps. Return the COMPLETE corrected specification (same sections, same format, same language) that closes every gap: specify each missing or partial requirement from the attached customer documents, add the objects the project rules require (marked "(regla del proyecto)") to the technical objects table, and keep everything else that is correct. Keep the Complexity column and do not write hours. Update the "Trazabilidad de requerimientos" section. If a requirement truly cannot be resolved from the documents, list it under Assumptions / Next Steps as an open question with its id.
-${gaps.length ? `\nREQUIREMENT GAPS:\n${gaps.join('\n')}` : ''}${rules.length ? `\nPROJECT RULE VIOLATIONS:\n${rules.join('\n')}` : ''}${solReview?.key === key ? solutionReviewPromptBlock(solReview) : ''}${requirementsPromptBlock(requirements)}${questionsPromptBlock(questions)}${specDecision ? `\n${decisionContextBlock(specDecision)}\nA requirement or answer that contradicts the customer decision is not closed by going back to a rejected approach: keep the chosen alternative and list the conflict as an open point.` : ''}${rulesPromptBlock(activeRules(ssCtx.settings, caseData.project_id))}
+${gaps.length ? `\nREQUIREMENT GAPS:\n${gaps.join('\n')}` : ''}${rules.length ? `\nPROJECT RULE VIOLATIONS:\n${rules.join('\n')}` : ''}${solReview?.key === key ? solutionReviewPromptBlock(solReview) : ''}${requirementsPromptBlock(requirements)}${questionsPromptBlock(questions)}${specDecision ? `\n${decisionContextBlock(specDecision)}\nA requirement or answer that contradicts the customer decision is not closed by going back to a rejected approach: keep the chosen alternative and list the conflict as an open point.` : ''}${extra.trim() ? `\nADDITIONAL INSTRUCTIONS FROM THE TEAM (e.g. findings of an external review or decisions already taken) — apply them; anything about the system they state must be checked in SAP before it is written:\n${extra.trim().slice(0, 8000)}` : ''}${rulesPromptBlock(activeRules(ssCtx.settings, caseData.project_id))}
 
 CURRENT SPECIFICATION:
 ${md}`;
@@ -8755,7 +8755,8 @@ ${sapObjResult}`;
                               })()}
                               <SolutionReviewPanel review={solReview?.key === k ? solReview : null} running={solReviewRun} current={solReviewCurrent(k)}
                                 specLabel={`Spec ${k.toUpperCase()}`} canRun={canEditReqs()} L={L}
-                                onRun={() => reviewSolutionInSap(k, undefined, { manual: true })} onDismiss={canEditReqs() ? dismissSolFinding : null} />
+                                onRun={() => reviewSolutionInSap(k, undefined, { manual: true })} onDismiss={canEditReqs() ? dismissSolFinding : null}
+                                fixing={reqLoading === 'fix'} onFix={canEditReqs() && spec?.status !== 'approved' ? extra => handleFixGaps(k, { extra }) : null} />
                               {truncMsg('coverage') && <p className="mb-3 text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1">{truncMsg('coverage')}</p>}
                             </>
                           );
