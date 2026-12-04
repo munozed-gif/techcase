@@ -360,7 +360,7 @@ function renderMarkdown(md) {
     return esc(s)
       .replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')
       .replace(/\*(.+?)\*/g,'<em>$1</em>')
-      .replace(/`(.+?)`/g,'<code style="background:var(--ad-inner,#f3f4f6);padding:0.1em 0.4em;border-radius:3px;font-size:0.85em;font-family:monospace">$1</code>');
+      .replace(/`(.+?)`/g,'<code class="md-code">$1</code>');
   }
 
   function renderSapScreen(content) {
