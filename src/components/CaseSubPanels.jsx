@@ -1932,7 +1932,10 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   useEffect(() => {
     const ar = pendingAutorun(caseData.id);
     if (!ar || autorunStartedRef.current || specLoading) return;
-    if (effectiveBaseCheck && !sapConnInfo) return;   // wait for the SAP environment of the case
+    if (effectiveBaseCheck && !sapConnInfo) {   // wait for the SAP environment of the case (a consultant opens that step; here it is loaded)
+      if (!sapConnLoading) loadSapConnInfo();
+      return;
+    }
     autorunStartedRef.current = true;
     markAutorunStarted();
     (async () => {
@@ -1952,7 +1955,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
       await reportAutorun(ar.job, out?.ok ? 'done' : 'failed', out?.step ?? null, error, detail);
       finishAutorun(out?.ok ? 'done' : 'failed');
     })();
-  }, [specLoading, sapConnInfo, caseData.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [specLoading, sapConnInfo, sapConnLoading, effectiveBaseCheck, caseData.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // Status of every analysis step + "Run all analysis", shown on the pipeline nodes.
   function analysisStrip() {
     const steps = ANALYSIS_ORDER.filter(analysisStepOn);
