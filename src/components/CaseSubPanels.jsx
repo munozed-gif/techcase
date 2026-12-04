@@ -5,7 +5,7 @@ import { Ico } from "./Ico.jsx";
 import { BRAND_MARK_HTML } from "../lib/brand.js";
 import { useState, useEffect, useRef, Fragment } from "react";
 import DOMPurify from "dompurify";
-import { ClipboardCheck } from "lucide-react";
+import { ClipboardCheck, ShieldCheck, Loader2 as LoaderCommit } from "lucide-react";
 import { diffSpecs, KIND_LABEL } from "../lib/specDiff.js";
 import { applySpecHours, replaceEstimateSection, countMatrixScenarios, readObjects, computeEstimate, docLanguageFor } from "../lib/specHours.js";
 import { activeRules, rulesPromptBlock, checkRules } from "../lib/projectRules.js";
@@ -18,6 +18,10 @@ import { QuestionsPanel, linkQRefsHtml, onQRefClick } from "./SpecQuestions.jsx"
 import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
 import { askableQuestions, areaOf, qAreaName, DEFAULT_Q_AREAS } from "../lib/questions.js";
 import { specAnalysisPolicy, modificationRegex, docSummaryModel, truncatedNote, sapVerifyRulesText } from "../lib/specAnalysisPolicy.js";
+import { CLEAN_CORE_LEVELS } from "../lib/specAnalysisPolicy.js";
+import { serviceCommitment, COMMITMENT_REASONS } from "../lib/serviceCommitment.js";
+import { cleanCoreCheckPrompt, parseCleanCoreCheck, cleanCoreReport, sameReport, LIMITED_HIDDEN_Q_AREAS } from "../lib/cleanCoreCheck.js";
+import CleanCoreCheckPanel from "./CleanCoreCheckPanel.jsx";
 import { loadClassicApis, sapObjectNames, classicLookup, solutionReviewPrompt, parseSolutionReview, solutionReviewPromptBlock, solutionTestDataPrompt, solutionReviewReformatPrompt } from "../lib/solutionReview.js";
 import { customerSafeSpec } from "../lib/customerSpec.js";
 import SolutionReviewPanel from "./SolutionReviewPanel.jsx";
@@ -356,7 +360,7 @@ function renderMarkdown(md) {
     return esc(s)
       .replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')
       .replace(/\*(.+?)\*/g,'<em>$1</em>')
-      .replace(/`(.+?)`/g,'<code style="background:var(--ad-inner,#f3f4f6);padding:0.1em 0.4em;border-radius:3px;font-size:0.85em;font-family:monospace">$1</code>');
+      .replace(/`(.+?)`/g,'<code class="md-code">$1</code>');
   }
 
   function renderSapScreen(content) {
@@ -645,7 +649,7 @@ function mixedLangNote(docLang, userLang, docFields, userFields) {
 }
 
 function jsonLangNote(lang) {
-  const langName = lang && lang !== 'en' ? LANG_NAMES[lang] ?? null : null;
+  const langName = lang ? (lang === 'en' ? 'English' : LANG_NAMES[lang] ?? null) : null;
   return langName
     ? `\n\nOUTPUT LANGUAGE: Write every human-readable text value (summaries, descriptions, transactions' descriptions, gaps, strengths, concerns, recommendations, purposes) in ${langName}. Keep JSON keys, SAP codes/object names and enum values (e.g. "full", "partial", "none", "low", "medium", "high", true/false) exactly as specified, in English.`
     : '';
@@ -1135,7 +1139,7 @@ const NodeBtn = ({ id, icon: Icon, title, sub, status, isActive, canClick, onCli
   );
 };
 
-function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocument, refetchDocuments, onUpdate }) {
+function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocument, refetchDocuments, onUpdate, stageCommits = false, commitConfigured = false }) {
   const { t, lang } = useT();
   const ssCtx = useSystemSettings();
   const genModel       = ssCtx.settings["ai_model"]        ?? 'claude-haiku-5-5';
@@ -1356,9 +1360,69 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   const [qSend, setQSend] = useState(null);       // send card: { area, link, count }
   const [signoff, setSignoff] = useState(null);
   const docLangRef = useRef(null);                          // language of the customer documents (notes.docLang)
+  // Language fixed by the consultant (notes.docLangFixed): wins over the detection, which a long reference document
+  // in another language (e.g. a vendor guide in English) can tip.
+  const docLangFixedRef = useRef(null);
+  const [docLangFixed, setDocLangFixedState] = useState(null);
+  const [docLangDetected, setDocLangDetected] = useState(null);
   // Specs and questions for the customer are written in the customer's language; analysis stays in the user's.
   // Detected language of the documents, else Settings → AI → default document language, else the interface.
   const specLang = () => docLanguageFor(docLangRef.current, ssCtx.settings, lang);
+  // ── Service commitment (lib/serviceCommitment.js): is the requirement ours to serve? ──
+  // Without it only the compiled context can be done (no generation / estimate; admin can, recorded) and the
+  // customer reports go in their limited version.
+  const [hasPlan, setHasPlan] = useState(false);
+  useEffect(() => {
+    if (!caseData.project_id) return;
+    supabase.from('service_contracts').select('id').eq('project_id', caseData.project_id).eq('status', 'active').eq('kind', 'plan').limit(1)
+      .then(({ data }) => setHasPlan(!!data?.length), () => {});
+  }, [caseData.project_id]);
+  const [commitManual, setCommitManual] = useState(caseData.service_commitment ?? null);
+  useEffect(() => { setCommitManual(caseData.service_commitment ?? null); }, [caseData.id, caseData.service_commitment]); // eslint-disable-line react-hooks/exhaustive-deps
+  const commit = serviceCommitment({ manual: commitManual, stageCommits, commitConfigured, hasPlan });
+  const canSetCommit = !!(auth.isAdmin || auth.isManager);
+  const [commitBusy, setCommitBusy] = useState(false);
+  async function setCommitMode(mode, { edit = false } = {}) {
+    let note = '';
+    if (mode) {
+      const r = window.prompt(edit ? L('Edit the note:', 'Editar la nota:') : mode === 'committed'
+        ? L('Why is it committed? (e.g. "customer assigned it by e-mail on 05/12")', '¿Por qué está comprometido? (p. ej. «el cliente lo asignó por correo el 05/12»)')
+        : L('Why evaluation only? (e.g. "the customer only asked to evaluate Clean Core")', '¿Por qué solo evaluación? (p. ej. «el cliente solo pidió evaluar Clean Core»)'), edit ? (commitManual?.note ?? '') : '');
+      if (r === null) return;
+      note = r.trim();
+    }
+    const val = mode ? { mode, note, by: auth.user?.id ?? null, by_name: auth.profile?.full_name ?? null, at: new Date().toISOString() } : null;
+    setCommitBusy(true);
+    const { error } = await supabase.from('cases').update({ service_commitment: val }).eq('id', caseData.id);
+    setCommitBusy(false);
+    if (error) { window.alert(error.message); return; }
+    setCommitManual(val);
+    logEvent('case.service_commitment', { entityType: 'case', entityId: caseData.id, entityName: caseData.title, metadata: { mode: mode ?? 'auto', note } });
+  }
+  function commitmentBar() {
+    const [en, es] = COMMITMENT_REASONS[commit.reason] ?? ['', ''];
+    const m = commit.manual;
+    return (
+      <div className={`rounded-xl border px-3 py-2 text-xs flex flex-wrap items-start gap-x-3 gap-y-1.5 ${commit.committed ? 'border-emerald-200 bg-emerald-50/50 dark:border-emerald-800/40 dark:bg-emerald-900/10' : 'border-amber-200 bg-amber-50/60 dark:border-amber-800/40 dark:bg-amber-900/10'}`}>
+        <span className={`font-semibold ${commit.committed ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+          {commit.committed ? L('Service committed', 'Servicio comprometido') : L('Evaluation only', 'Solo evaluación')}</span>
+        <span className="text-gray-600 dark:text-gray-300 flex-1 min-w-[220px]">{L(en, es)}{m?.note ? ` — ${m.note}` : ''}{m?.by_name ? ` (${m.by_name}, ${new Date(m.at).toLocaleDateString(lang === 'es' ? 'es' : 'en')})` : ''}
+          {!commit.committed && <span className="block text-gray-500">{auth.isAdmin
+            ? L('Only the compiled context is open; as admin you can still generate (recorded). Customer reports go in their limited version.', 'Solo está abierto el contexto compilado; como admin puede generar igual (queda registrado). Los informes al cliente van en su versión limitada.')
+            : L('Only the compiled context can be done: generating specs and estimating need the commitment. Customer reports go in their limited version.', 'Solo se puede hacer el contexto compilado: generar specs y estimar requieren el compromiso. Los informes al cliente van en su versión limitada.')}</span>}
+        </span>
+        {canSetCommit && (
+          <span className="flex flex-wrap items-center gap-1.5">
+            {commitBusy && <LoaderCommit size={12} className="animate-spin text-gray-400" />}
+            {m && <button type="button" disabled={commitBusy} onClick={() => setCommitMode(m.mode, { edit: true })} className="rounded-lg border border-gray-300 dark:border-gray-600 px-2 py-0.5 font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700">{L('Edit note', 'Editar nota')}</button>}
+            {m?.mode !== 'evaluation' && <button type="button" disabled={commitBusy} onClick={() => setCommitMode('evaluation')} className="rounded-lg border border-amber-300 px-2 py-0.5 font-semibold text-amber-700 hover:bg-amber-50">{L('Mark evaluation only', 'Marcar solo evaluación')}</button>}
+            {m?.mode !== 'committed' && <button type="button" disabled={commitBusy} onClick={() => setCommitMode('committed')} className="rounded-lg border border-emerald-300 px-2 py-0.5 font-semibold text-emerald-700 hover:bg-emerald-50">{L('Mark committed', 'Marcar comprometido')}</button>}
+            {m && <button type="button" disabled={commitBusy} onClick={() => setCommitMode(null)} className="text-gray-500 hover:underline">{L('Automatic', 'Automático')}</button>}
+          </span>
+        )}
+      </div>
+    );
+  }
   const PROJECT_DOC_MAX_IMAGES = Math.max(0, pol.doc_limits.project_doc_images ?? 8);   // images per project document / ABAP standard — Settings → Spec quality
   const AI_REQUEST_MEDIA_BYTES = Math.min(4000, Math.max(500, pol.doc_limits.media_kb_per_call ?? 3000)) * 1000;   // base64 of PDFs + images in one AI call (server body limit 4.5 MB) — Settings → Spec quality
   const MAX_DOC_IMAGES = Math.max(0, pol.doc_limits.images_per_call ?? 16);   // images per AI call (embedded + attached) — Settings → Spec quality             // notes.signoff: { by, name, at, specHash }
@@ -1582,6 +1646,13 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     const pos = d => { const i = order.indexOf(d.id); return i < 0 ? 1e6 + new Date(d.created_at ?? 0).getTime() / 1e6 : i; };
     return [...list].sort((a, b) => pos(a) - pos(b));
   }
+  async function saveDocLangFixed(v) {
+    const val = v || null;
+    docLangFixedRef.current = val;
+    setDocLangFixedState(val);
+    docLangRef.current = val ?? docLangDetected ?? docLangRef.current;
+    try { await saveAiNotesPatch({ docLangFixed: val, docLang: docLangRef.current }); } catch (_) {}
+  }
   async function saveDocOrder(ids) {
     docOrderRef.current = ids; setDocOrderState(ids);
     try { await saveAiNotesPatch({ docOrder: ids }); } catch (e) { alert(e.message); }
@@ -1688,7 +1759,8 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     docScenariosRef.current = scenarios;
     setScenarioCount(scenarios);
     const dl = detectDocLang(langSample);
-    if (dl && dl !== docLangRef.current) { docLangRef.current = dl; saveAiNotesPatch({ docLang: dl }).catch(() => {}); }
+    if (dl) setDocLangDetected(dl);
+    if (dl && !docLangFixedRef.current && dl !== docLangRef.current) { docLangRef.current = dl; saveAiNotesPatch({ docLang: dl }).catch(() => {}); }
     if (ordered) {
       blocks.unshift({ type: 'text', text: `READING ORDER AND PRECEDENCE — the customer documents below are in the reading order the consultant set:\n${docs.map((d, i) => `${i + 1}. ${d.file_name}`).join('\n')}\nRead them in that order. When a later document changes, contradicts or completes an earlier one (e.g. a meeting, an e-mail or a transcript after the functional specification), the LATER document PREVAILS: use its version as the current requirement and add a short note of the change with its source, e.g. "(actualizado por <document>; antes: <old value>)". Such a difference is NOT a contradiction, an ambiguity, an open question or a pending point — do not ask the customer about it and do not mark it for review. Only differences between documents with no clear order, or within the same document, can be contradictions.` });
     }
@@ -1799,16 +1871,17 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     }
     return true;
   }
-  const ANALYSIS_ORDER = ['summary', 'coverage', 'validation', 'requirements', 'questions'];
+  const ANALYSIS_ORDER = ['summary', 'coverage', 'validation', 'requirements', 'clean_core', 'questions'];
   const analysisStepOn = step => step === 'coverage' ? isSgNodeEnabled('sap_verification')
     : step === 'validation' ? isSgNodeEnabled('proposal_validation')
-    : step === 'requirements' ? REQUIREMENTS_STEP : true;
+    : step === 'requirements' ? REQUIREMENTS_STEP : step === 'clean_core' ? !!pol.auto_steps.clean_core_check : true;
   // 'missing' | 'outdated' | 'fresh'
   function analysisState(step, meta = analysisMeta) {
     const m = meta?.[step];
     if (!m?.at) return 'missing';
     if (m.docs !== inputDocsHash) return 'outdated';
     for (const prev of ANALYSIS_ORDER.slice(0, ANALYSIS_ORDER.indexOf(step))) {
+      if (prev === 'clean_core') continue;   // re-verifying Clean Core does not make the questions outdated
       if (analysisStepOn(prev) && meta?.[prev]?.at && meta[prev].at > m.at) return 'outdated';
     }
     return 'fresh';
@@ -1823,6 +1896,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   const ANALYSIS_STEP_LABEL = {
     summary: L('Analysis summary', 'Resumen del análisis'), coverage: L('Standard coverage check', 'Verificación del estándar'),
     validation: L('Proposal validation', 'Validación de la propuesta'), requirements: L('Requirements checklist', 'Checklist de requerimientos'),
+    clean_core: L('Clean Core verification', 'Verificación Clean Core'),
     questions: L('Questions for the customer', 'Preguntas para el cliente'),
   };
   // Run the analysis steps in order, each with the result of the previous one.
@@ -1840,6 +1914,8 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
       if (analysisStepOn('validation') && sc) { const pc = await handleProposalValidation({ sapCheck: sc, summary }); if (!pc) return; }
       let reqs = requirements;
       if (analysisStepOn('requirements')) { reqs = await handleExtractRequirements({ summary }); if (!reqs) return; }
+      // Clean Core verification of the request (live SAP when configured; without SAP the sequence stops).
+      if (pol.auto_steps.clean_core_check) { const cc = await checkCleanCore({ summary, reqs }); if (cc === null) return; }
       await handleExtractQuestions({ summary, reqs });
     } finally { setRunningAll(false); }
   }
@@ -1847,8 +1923,8 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   function analysisStrip() {
     const steps = ANALYSIS_ORDER.filter(analysisStepOn);
     const stale = steps.filter(st => analysisState(st) !== 'fresh');
-    const busy = runningAll || stepLoading || requestSummaryLoading || !!reqLoading || qLoading || reviewLoading;
-    const running = { summary: requestSummaryLoading, coverage: stepLoading && aiStep === 1, validation: stepLoading && aiStep === 2, requirements: reqLoading === 'extract', questions: qLoading };
+    const busy = runningAll || stepLoading || requestSummaryLoading || !!reqLoading || qLoading || reviewLoading || !!ccRun;
+    const running = { summary: requestSummaryLoading, coverage: stepLoading && aiStep === 1, validation: stepLoading && aiStep === 2, requirements: reqLoading === 'extract', clean_core: !!ccRun, questions: qLoading };
     const blockingChecks = blockingIssues(caseChecks, checksResolved);
     const openChecks = (caseChecks ?? []).filter(i => !checksResolved?.[i.key]);
     const fmt = iso => { try { return new Date(iso).toLocaleString(lang === 'es' ? 'es' : 'en', { dateStyle: 'short', timeStyle: 'short' }); } catch { return iso; } };
@@ -1896,9 +1972,12 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     const allOk = !stale.length && !blockingChecks.length;
     return (
       <div className="space-y-2">
+        {commitmentBar()}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold text-gray-500 uppercase tracking-wide flex-1">{L('Analysis pipeline', 'Pipeline de análisis')}</span>
-          {allOk && <span className="text-[10px] font-medium text-green-600 dark:text-green-400 flex items-center gap-1"><CheckCircle2 size={10} />{L('Ready to generate', 'Listo para generar')}</span>}
+          {allOk && (commit.committed || auth.isAdmin
+            ? <span className="text-[10px] font-medium text-green-600 dark:text-green-400 flex items-center gap-1"><CheckCircle2 size={10} />{L('Ready to generate', 'Listo para generar')}</span>
+            : <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400 flex items-center gap-1"><CheckCircle2 size={10} />{L('Compiled context ready', 'Contexto compilado listo')}</span>)}
           {!analysisLocked && (
             <button onClick={handleRunAllAnalysis} disabled={busy}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50 whitespace-nowrap">
@@ -1940,6 +2019,12 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   }
   // Generate only on current analysis: blocks (admins may override, recorded in the notes).
   function generationGateOk() {
+    if (!commit.committed) {
+      const why = L('The service is not committed (evaluation only): generating specs and estimating need the commitment — change the case status or mark it committed.', 'El servicio no está comprometido (solo evaluación): generar specs y estimar requieren el compromiso — cambie el estado del caso o márquelo comprometido.');
+      if (!auth.isAdmin) { setAiError(why); return false; }
+      if (!window.confirm(`${why}\n\n${L('Generate anyway? (admin override, recorded)', '¿Generar de todos modos? (excepción de administrador, queda registrada)')}`)) return false;
+      saveAiNotesPatch({ commitOverride: { at: new Date().toISOString(), by: auth.user?.id ?? null, reason: commit.reason } }).catch(() => {});
+    }
     const stale = staleAnalysisSteps();
     if (!stale.length) return true;
     const list = stale.map(st => `• ${ANALYSIS_STEP_LABEL[st]} (${analysisState(st) === 'missing' ? L('not run', 'sin ejecutar') : L('outdated', 'desactualizado')})`).join('\n');
@@ -2446,6 +2531,113 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
     const key = gateSpecKey();
     if (apply.size && pol.auto_steps.coverage_after_answers && key && specText(key)) await handleCheckCoverage(key, undefined, next);
   }
+  // ── Clean Core verification of the request (between the checklist and the questions) ──
+  // What the customer asks about Clean Core, the level the requested solution reaches in the connected SAP
+  // system (per component, with the basis), whether it complies and the alternatives. With the live check on
+  // it never runs without SAP (stops the sequence); the result is sent to the customer by link
+  // (clean_core_links), who accepts it and then gets the pending questions.
+  const [ccCheck, setCcCheck] = useState(null);       // notes.cleanCoreCheck
+  const [ccRun, setCcRun] = useState(null);           // null | { step }
+  const [ccError, setCcError] = useState(null);
+  const [ccLinks, setCcLinks] = useState([]);
+  async function loadCleanCoreLinks() {
+    const { data } = await supabase.from('clean_core_links').select('*').eq('case_id', caseData.id).order('created_at', { ascending: false });
+    setCcLinks(data ?? []);
+    return data ?? [];
+  }
+  useEffect(() => { if (!specLoading) loadCleanCoreLinks().catch(() => {}); }, [specLoading, caseData.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function checkCleanCore(opts = {}) {
+    const summaryIn = opts.summary !== undefined ? opts.summary : requestSummary;
+    const reqs = opts.reqs ?? requirements;
+    setCcRun({ step: L('Connecting to SAP…', 'Conectando a SAP…') }); setCcError(null);
+    try {
+      const sap = await requireSap(L('Clean Core verification', 'Verificación Clean Core'));
+      const inS = inScope(reqs ?? []).map(r => `- ${r.id}: ${String(r.text ?? '').slice(0, 300)}${r.verified?.verdict === 'confirmed' ? ` [SAP: ${String(r.verified.answer ?? '').slice(0, 200)}]` : ''}`);
+      setCcRun({ step: L('Classic API list…', 'Lista de APIs clásicas…') });
+      const classicMap = await loadClassicApis(pol.live_check.classic_api_url).catch(() => null);
+      const classic = classicLookup(classicMap, sapObjectNames(`${summaryIn ?? ''}\n${inS.join('\n')}`)).slice(0, 120);
+      const outLang = specLang();
+      const prompt = cleanCoreCheckPrompt({ caseTitle: caseData.title, description: caseData.description, summary: summaryIn, requirements: inS,
+        rules: sap.live ? sapVerifyRulesText(pol, ssCtx.settings, caseData.project_id) : '', classic, live: sap.live, lang: outLang });
+      setCcRun({ step: sap.live ? L('Verifying in SAP…', 'Verificando en SAP…') : L('Analyzing the documents…', 'Analizando los documentos…') });
+      const raw = await callSap(sap, { feature: 'spec_clean_core', model: analysisModel,
+        system: 'You are a senior SAP technical architect and Clean Core expert. Respond ONLY with a valid JSON object.',
+        messages: [{ role: 'user', content: sanitizeForJson(prompt) }], max_tokens: pol.max_tokens.clean_core_check });
+      let parsed = parseCleanCoreCheck(raw, { env: sap.env ?? null, client: sap.client ?? null, live: !!sap.live });
+      if (!parsed && respText(raw).trim() && !saidSapDown(raw)) {
+        // Cut off or not JSON: reformat the text already written (no new SAP query).
+        const fixed = await callClaude({ feature: 'spec_clean_core', model: analysisModel,
+          system: 'You convert a written Clean Core analysis into the requested JSON object, adding nothing it does not say. Respond ONLY with the JSON object.',
+          messages: [{ role: 'user', content: sanitizeForJson(`${prompt.slice(prompt.indexOf('Respond with ONLY'))}\n\nANALYSIS:\n${respText(raw).slice(0, 60000)}`) }],
+          max_tokens: pol.max_tokens.clean_core_check }).catch(e => { if (e?.code === 'ai_limit_reached') throw e; return null; });
+        parsed = fixed ? parseCleanCoreCheck(fixed, { env: sap.env ?? null, client: sap.client ?? null, live: !!sap.live }) : null;
+      }
+      if (!parsed) throw new Error(L('The Clean Core verification could not be read — run it again.', 'No se pudo leer la verificación Clean Core — ejecútela de nuevo.'));
+      parsed.reconnects = sap.reconnects ?? 0;
+      setCcCheck(parsed);
+      await markAnalysisStep('clean_core', { cleanCoreCheck: parsed });
+      if (sap.live) await markSapUse('clean_core', sap);
+      setCcRun(null);
+      return parsed;
+    } catch (e) {
+      setCcError(e.message); setCcRun(null);
+      return isSapRequiredError(e) ? null : false;   // null: SAP required and down → the sequence stops
+    }
+  }
+  // Link for the customer: a snapshot of the result plus the open questions (opened for them on acceptance).
+  // version: 'full' (committed service) | 'limited' (evaluation only: no technical detail, no ABAP / Basis questions).
+  const ccQuestionsFor = version => askableQuestions(questions).filter(q => version !== 'limited' || !LIMITED_HIDDEN_Q_AREAS.includes(areaOf(q, pol.question_areas)));
+  async function createCleanCoreLink(version = 'full') {
+    if (!ccCheck) throw new Error(L('Run the Clean Core verification first.', 'Ejecute primero la verificación Clean Core.'));
+    const report = cleanCoreReport(ccCheck, version);
+    if (!report) throw new Error(L('This verification has no customer version yet — verify again.', 'Esta verificación no tiene la versión para el cliente — verifique de nuevo.'));
+    const list = ccQuestionsFor(version);
+    const { data, error } = await supabase.from('clean_core_links').insert({
+      case_id: caseData.id, case_title: caseData.title ?? '', report,
+      pending_questions: list.map(q => ({ id: q.id, kind: q.kind, area: areaOf(q, pol.question_areas), text: q.text, sources: q.sources, assumption: q.assumption })),
+      platform: { name: ssCtx.settings['platform_name'] || 'Arena Solution Platform', tagline: ssCtx.settings['platform_tagline'] || 'SAP Solutions', lang,
+        area_labels: Object.fromEntries([...new Set(list.map(q => areaOf(q, pol.question_areas)))].map(a => [a, [qAreaName(a, 'en', pol.question_areas), qAreaName(a, 'es', pol.question_areas)]])) },
+    }).select().single();
+    if (error) throw error;
+    loadCleanCoreLinks();
+    return data;
+  }
+  const [ccSend, setCcSend] = useState(null);   // { link } | {} — send card open
+  // E-mail with the result already shown (level, compliance, summary) and the link to the report to accept.
+  function cleanCoreEmail(l) {
+    const r = l.report ?? {};
+    const esc = x => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const lvName = CLEAN_CORE_LEVELS[r.level]?.[lang === 'es' ? 1 : 0] ?? '';
+    const color = { A: '#059669', B: '#2563eb', C: '#d97706', D: '#dc2626' }[r.level] ?? '#334155';
+    const comp = r.complies === 'yes' ? L('It meets the Clean Core level you requested.', 'Cumple el nivel Clean Core que ustedes solicitaron.')
+      : r.complies === 'no' ? L('It does not reach the Clean Core level you requested; the report explains why and the alternatives.', 'No alcanza el nivel Clean Core que ustedes solicitaron; el informe explica por qué y las alternativas.') : '';
+    const nq = (l.pending_questions ?? []).length;
+    const title = L(`Clean Core verification — ${caseData.title ?? ''}`, `Verificación Clean Core — ${caseData.title ?? ''}`);
+    const until = l.expires_at ? new Date(l.expires_at).toLocaleDateString(lang === 'es' ? 'es' : 'en') : null;
+    const html = buildEmailHtml({
+      title, preheader: L(`Result: Clean Core level ${r.level}`, `Resultado: nivel Clean Core ${r.level}`),
+      bodyHtml: `<p>${L('Hello', 'Hola')} {{name}},</p>`
+        + `<p>${L(`We verified the Clean Core side of the requirement <b>${esc(caseData.title)}</b>${r.live ? ' in your SAP system' : ''}. Result:`, `Verificamos el aspecto Clean Core del requerimiento <b>${esc(caseData.title)}</b>${r.live ? ' en su sistema SAP' : ''}. Resultado:`)}</p>`
+        + `<table role="presentation" style="border-collapse:collapse;margin:8px 0 12px"><tr><td style="background:${color};color:#fff;font-weight:700;font-size:22px;width:44px;height:44px;text-align:center;border-radius:10px">${esc(r.level)}</td>`
+        + `<td style="padding-left:12px;font-size:14px"><b>${L('Level', 'Nivel')} ${esc(r.level)}</b> — ${esc(lvName)}${comp ? `<br><span style="color:#475569">${esc(comp)}</span>` : ''}</td></tr></table>`
+        + (r.summary ? `<p style="color:#334155">${esc(r.summary)}</p>` : '')
+        + (r.alternatives?.length ? `<p>${r.version === 'limited'
+          ? L(`The report lists ${r.alternatives.length} alternative(s) with their level; you can ask us for a proposal.`, `El informe incluye ${r.alternatives.length} alternativa(s) con su nivel; puede pedirnos una propuesta.`)
+          : L(`The report lists ${r.alternatives.length} alternative(s) with their level; you can ask us to estimate them.`, `El informe incluye ${r.alternatives.length} alternativa(s) con su nivel; puede pedirnos su estimación.`)}</p>` : '')
+        + (r.version === 'limited' ? `<p style="color:#475569">${L('This is a summary of the evaluation: the technical detail and the solution are delivered once the requirement is assigned to us.', 'Este es un resumen de la evaluación: el detalle técnico y la solución se entregan una vez que se nos asigne el requerimiento.')}</p>` : '')
+        + `<p>${L('Please open the report, check the justification and accept the result.', 'Por favor abra el informe, revise la justificación y acepte el resultado.')}${nq ? ' ' + L(`After accepting you will get access to the ${nq} pending question(s) of the requirement.`, `Al aceptarlo tendrá acceso a las ${nq} pregunta(s) pendientes del requerimiento.`) : ''}</p>`
+        + (until ? `<p style="color:#64748b;font-size:13px">${L(`The link is valid until ${until}.`, `El enlace es válido hasta el ${until}.`)}</p>` : ''),
+      ctaText: L('See the report and accept', 'Ver el informe y aceptar'), ctaUrl: '{{link_url}}',
+      platformName: ssCtx.settings?.platform_name || 'Arena Solutions Platform',
+      bottomNote: L(`Sent by ${auth.profile?.full_name || 'the project team'} for the case "${caseData.title ?? ''}".`, `Enviado por ${auth.profile?.full_name || 'el equipo del proyecto'} para el caso "${caseData.title ?? ''}".`),
+    });
+    return { title, html };
+  }
+  async function revokeCleanCoreLink(l) {
+    if (!window.confirm(L('Revoke this link? The customer will not be able to open it.', '¿Revocar este enlace? El cliente ya no podrá abrirlo.'))) return;
+    await supabase.from('clean_core_links').update({ status: 'revoked' }).eq('id', l.id);
+    await loadCleanCoreLinks();
+  }
   // ── Questions checked in the connected SAP system ──────────
   // The questions step has no system access; this step gives the open questions to the AI with the
   // case's live SAP tools (read only). A question the system answers is recorded as answered (via
@@ -2529,7 +2721,10 @@ SAP customer exits (SMOD / CMOD): the components an enhancement lists (MODSAP: f
 The documents have a READING ORDER (see the note above them): a difference that a later document resolves is an update, not a contradiction — never turn it into a question.` : ''}
 
 Case: ${caseData.title}
-Description: ${caseData.description ?? ''}${analysisCustomerContent ? `\nCustomer Proposal / Notes:\n${analysisCustomerContent}` : ''}${summaryIn ? `\nRequest Summary (pre-analysis):\n${summaryIn}` : ''}${(reqs ?? []).length ? `\nRequirements checklist${reqs.some(r => r.verified) ? ' (with what was already checked in the connected SAP system — do not ask the customer about a fact the system confirmed; a system correction still pending is a fact of the system, not a question)' : ''}:\n${reqs.filter(r => !r.outOfScope).map(r => `- ${r.id}: ${r.text}${r.verified?.verdict === 'confirmed' ? `\n  [SAP confirmed: ${r.verified.answer}]` : r.verified?.verdict === 'corrected' && !r.verified.decided ? `\n  [SAP contradicts: ${r.verified.answer} → system-correct text: ${r.verified.proposedText}]` : ''}`).join('\n')}` : ''}${answeredBlock()}
+Description: ${caseData.description ?? ''}${analysisCustomerContent ? `\nCustomer Proposal / Notes:\n${analysisCustomerContent}` : ''}${summaryIn ? `\nRequest Summary (pre-analysis):\n${summaryIn}` : ''}${(reqs ?? []).length ? `\nRequirements checklist${reqs.some(r => r.verified) ? ' (with what was already checked in the connected SAP system — do not ask the customer about a fact the system confirmed; a system correction still pending is a fact of the system, not a question)' : ''}:\n${reqs.filter(r => !r.outOfScope).map(r => `- ${r.id}: ${r.text}${r.verified?.verdict === 'confirmed' ? `\n  [SAP confirmed: ${r.verified.answer}]` : r.verified?.verdict === 'corrected' && !r.verified.decided ? `\n  [SAP contradicts: ${r.verified.answer} → system-correct text: ${r.verified.proposedText}]` : ''}`).join('\n')}` : ''}${answeredBlock()}${(() => {
+  const cc = notesRef.current?.cleanCoreCheck;
+  return cc?.level ? `\nCLEAN CORE: already verified${cc.live ? ' in the SAP system' : ''} and sent to the customer in its own report (level ${cc.level}${cc.possible ? `, possibly ${cc.possible}` : ''}; ${cc.alternatives?.length ?? 0} alternatives). Do not ask about the Clean Core level, the extension technology or the alternatives.` : '';
+})()}
 
 Respond with ONLY a JSON array (empty if there is nothing to ask), no markdown fences:
 [{ "kind": "contradiction" | "ambiguity" | "missing", "area": ${pol.question_areas.map(a => `"${a.key}"`).join(' | ')}, "text": "the question for the customer, clear and self-contained", "sources": "document / section of each side", "affects": ["REQ-03"], "assumption": "what the spec assumes if not answered" }]
@@ -2746,6 +2941,12 @@ ${md.slice(0, pol.review_spec_chars)}`;
   }
   function sendQuestionsLink(area = null, link = null) {
     if (!link && !askableFor(area).length) return;
+    // An open link with the same questions is sent again (its recipients stay listed), not a new one.
+    if (!link) {
+      const ids = askableFor(area).map(q => q.id).sort().join(',');
+      link = qLinks.find(l => l.status === 'pending' && new Date(l.expires_at) > new Date() && (l.platform?.area ?? null) === area
+        && (l.questions ?? []).map(q => q.id).sort().join(',') === ids) ?? null;
+    }
     setQSend({ area: link ? (link.platform?.area ?? null) : area, link, count: link ? (link.questions ?? []).length : askableFor(area).length });
   }
   async function createQuestionsLink(area = null) {
@@ -4017,8 +4218,10 @@ ${mdToHtml(markdownContent)}
           setGlobalReview(nd.globalReview?.md ? nd.globalReview : null);
           setGenReview(nd.generationReview?.md ? nd.generationReview : null);
           setSolReview(nd.solutionReview?.at ? nd.solutionReview : null);
+          setCcCheck(nd.cleanCoreCheck?.at ? nd.cleanCoreCheck : null);
           setSignoff(nd.signoff ?? null);
           if (nd.docLang) docLangRef.current = nd.docLang;
+          if (nd.docLangFixed) { docLangFixedRef.current = nd.docLangFixed; docLangRef.current = nd.docLangFixed; setDocLangFixedState(nd.docLangFixed); }
           if (Array.isArray(nd.docOrder)) { docOrderRef.current = nd.docOrder; setDocOrderState(nd.docOrder); }
           setAnswersAppliedAt(nd.answersAppliedAt ?? null);
           setHoursOverrides(nd.hoursOverrides ?? {});
@@ -6690,7 +6893,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
     const specsExist = !!(aiSpecA || aiSpecB || aiSpecC || aiSpecD);
     const sapStatus  = sapCheck      ? 'complete' : stepLoading && aiStep === 1 ? 'running' : specsExist ? 'skipped' : 'pending';
     const propStatus = proposalCheck ? 'complete' : stepLoading && aiStep === 2 ? 'running' : specsExist ? 'skipped' : sapCheck ? 'pending' : 'locked';
-    const genStatus   = specsExist ? 'complete' : generatingSpecs ? 'running' : proposalCheck ? 'pending' : 'locked';
+    const genStatus   = specsExist ? 'complete' : generatingSpecs ? 'running' : !commit.committed && !auth.isAdmin ? 'locked' : proposalCheck ? 'pending' : 'locked';
     const protoStatus = protoSaved ? 'complete' : generatingSpecs ? 'running' : 'pending';
     const SUB = [
       { key: 'a', label: t("spec.tab_a"), dot: 'bg-amber-400',  content: aiSpecA },
@@ -7572,6 +7775,16 @@ Respond with ONLY a valid JSON object, no markdown fences:
                   <div className="bg-blue-50 border border-blue-200 rounded-xl p-4">
                     <h3 className="text-sm font-semibold text-blue-800 mb-1">{L('Case Documents', 'Documentos del caso')}</h3>
                     <p className="text-xs text-blue-500 mb-1">{L('Files attached directly to this case', 'Archivos adjuntos directamente al caso')}</p>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-blue-700 dark:text-blue-300 mb-2">
+                      <span>{L('Language of the specs and questions for the customer:', 'Idioma de las specs y preguntas para el cliente:')}</span>
+                      <select value={docLangFixed ?? ''} disabled={!canEditReqs()} onChange={e => saveDocLangFixed(e.target.value)}
+                        className="text-[11px] rounded border border-blue-200 dark:border-blue-800 bg-white dark:bg-gray-800 px-1 py-0.5">
+                        <option value="">{L('Automatic', 'Automático')}{docLangDetected ? ` (${L('detected', 'detectado')}: ${docLangDetected})` : ''}</option>
+                        <option value="es">Español</option>
+                        <option value="en">English</option>
+                        <option value="pt">Português</option>
+                      </select>
+                    </div>
                     {inputDocs.length > 1 && (
                       <div className="flex items-start gap-2 text-[11px] text-blue-700 dark:text-blue-300 mb-3">
                         <ListChecks size={12} className="mt-0.5 flex-shrink-0" />
@@ -8094,6 +8307,25 @@ ${sapObjResult}`;
                     proposals={answerProposals} onConfirmProposals={confirmAnswerProposals} onDiscardProposals={() => setAnswerProposals(null)}
                     onVerifySap={() => verifyRequirementsInSap()} sapCheck={rVerify ?? notesRef.current?.requirementsSapCheck ?? null}
                     sapProposals={sapReqProposals} onConfirmSapProposals={decideSapProposals} onDiscardSapProposals={() => decideSapProposals([])} />
+                  {/* Clean Core verification of the request: result, justification, alternatives; sent to the customer to accept */}
+                  {(pol.auto_steps.clean_core_check || ccCheck) && (
+                    <CleanCoreCheckPanel check={ccCheck} running={ccRun} error={ccError} onRun={() => checkCleanCore()} canEdit={canEditReqs()}
+                      links={ccLinks} onRevoke={revokeCleanCoreLink} L={L} lang={lang}
+                      committed={commit.committed} isAdmin={!!auth.isAdmin}
+                      onSend={canEditReqs() ? version => {
+                        if (version === 'full' && !commit.committed && !window.confirm(L('The service is not committed: the full version shows how to build the solution and the technical alternatives. Send it anyway? (admin, recorded)', 'El servicio no está comprometido: la versión completa muestra cómo construir la solución y las alternativas técnicas. ¿Enviarla igual? (admin, queda registrado)'))) return;
+                        if (version === 'full' && !commit.committed) logEvent('clean_core.full_without_commitment', { entityType: 'case', entityId: caseData.id, entityName: caseData.title, metadata: { reason: commit.reason } });
+                        setCcSend({ version, link: ccLinks.find(l => l.status === 'pending' && sameReport(l.report, cleanCoreReport(ccCheck, version))) ?? null });
+                      } : null}
+                      sendCard={ccSend && <QuestionsSendCard key={`cc:${ccSend.version}:${ccSend.link?.id ?? 'new'}`} target={{ area: null, link: ccSend.link, count: ccQuestionsFor(ccSend.version).length }}
+                        caseData={caseData} L={L} lang={lang} areas={pol.question_areas} settings={ssCtx.settings} senderName={auth.profile?.full_name ?? ''}
+                        ensureLink={() => createCleanCoreLink(ccSend.version)} onClose={() => setCcSend(null)} onDone={() => loadCleanCoreLinks()}
+                        variant={{ table: 'clean_core_links', path: 'clean-core', rpc: 'clean_core_send', Icon: ShieldCheck, buildEmail: cleanCoreEmail,
+                          title: ccSend.version === 'limited' ? L('Send the Clean Core result — limited version', 'Enviar el resultado Clean Core — versión limitada') : L('Send the Clean Core result — full version', 'Enviar el resultado Clean Core — versión completa'),
+                          subtitle: L(`Level ${ccCheck?.level ?? '?'} · ${ccQuestionsFor(ccSend.version).length} pending questions opened on acceptance${ccSend.version === 'limited' ? ' (no ABAP / Basis)' : ''}`, `Nivel ${ccCheck?.level ?? '?'} · ${ccQuestionsFor(ccSend.version).length} preguntas pendientes se abren al aceptar${ccSend.version === 'limited' ? ' (sin ABAP / Basis)' : ''}`),
+                          note: L('The e-mail shows the result; the link opens the report with the justification and the alternatives, where the customer accepts it and can ask for the estimate of the alternatives. On acceptance they get the pending questions.',
+                            'El correo ya muestra el resultado; el enlace abre el informe con la justificación y las alternativas, donde el cliente lo acepta y puede pedir la estimación de las alternativas. Al aceptar recibe las preguntas pendientes.') }} />} />
+                  )}
                   {/* Questions for the customer (also its own node) */}
                   <QuestionsPanel questions={questions} onChange={saveQuestions} onExtract={() => handleExtractQuestions()}
                       loading={qLoading} error={qError} warning={truncMsg('questions')} areas={pol.question_areas} canEdit={canEditReqs()} state={analysisState('questions')} L={L} lang={lang}

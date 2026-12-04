@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useLayoutEffect } from "react";
 import { HelpCircle, RefreshCw, Plus, Send, Copy, Check, Ban, Undo2, ChevronDown, Database } from "lucide-react";
 import { usePersistedOpen, SectionHeader } from "./SpecRequirements.jsx";
+import { RecipientsLine } from "./CleanCoreCheckPanel.jsx";
 import { Q_KINDS, Q_KIND_LABEL, qAreaKeys, qAreaName as qAreaNameBase, areaOf as areaOfBase, askableQuestions, liveQuestions, openQuestions } from "../lib/questions.js";
 
 // Textarea that grows with its text (no inner scroll, nothing cut off).
@@ -189,7 +190,7 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
                   {l.status === 'answered' ? L('Answered', 'Respondido') : l.status === 'revoked' ? L('Revoked', 'Revocado') : L('Waiting for the customer', 'Esperando al cliente')}
                 </span>
                 {l.platform?.area && <span className={`px-1.5 py-0.5 rounded border font-semibold ${areaCls(l.platform.area)}`}>{l.platform.area_label?.[lang === 'es' ? 1 : 0] || qAreaName(l.platform.area, lang)}</span>}
-                <span className="text-gray-600 flex-1">{L('Sent', 'Enviado')} {new Date(l.created_at).toLocaleDateString()} · {(l.questions ?? []).length} {L('questions', 'preguntas')} · {n} {L('answered', 'respondidas')}{l.customer_name ? ` · ${l.customer_name}` : ''}</span>
+                <span className="text-gray-600 flex-1">{l.sent_at ? `${L('E-mailed', 'Enviado por correo')} ${new Date(l.sent_at).toLocaleDateString()}` : `${L('Created', 'Creado')} ${new Date(l.created_at).toLocaleDateString()}`} · {(l.questions ?? []).length} {L('questions', 'preguntas')} · {n} {L('answered', 'respondidas')}{l.customer_name ? ` · ${l.customer_name}` : ''}</span>
                 {l.status === 'pending' && (
                   <>
                     {canEdit && <button onClick={() => onSendLink(null, l)} className="inline-flex items-center gap-1 underline text-blue-700 dark:text-blue-300"><Send size={11} />{(l.recipients ?? []).length ? L(`Send again (${l.recipients.length} sent)`, `Reenviar (${l.recipients.length} enviados)`) : L('Send by e-mail', 'Enviar por correo')}</button>}
@@ -197,6 +198,7 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
                     {canEdit && <button onClick={() => onRevokeLink(l)} className="inline-flex items-center gap-1 underline text-gray-500"><Ban size={11} />{L('Revoke', 'Revocar')}</button>}
                   </>
                 )}
+                <RecipientsLine recipients={l.recipients} sentAt={l.sent_at} L={L} lang={lang} />
               </div>
             );
           })}

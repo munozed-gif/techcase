@@ -2009,6 +2009,7 @@ function SapIntegrationPanel({ clientId, auth, editable = null }) {
           "claude-haiku-5-5":           t("model.haiku55_label"),
           "claude-sonnet-4-6":          t("model.sonnet46_label"),
           "claude-sonnet-5-5":          t("model.sonnet55_label"),
+          "claude-opus-5-5":            t("model.opus55_label"),
         };
         const displayName = aiModel
           ? (MODEL_LABELS[aiModel] ?? aiModel)
@@ -12735,7 +12736,7 @@ function SapMcpPolicyPanel({ auth }) {
     ]},
     { title: 'Code generation', fields: [
       { key: 'implementation_model', kind: 'select', label: 'Implementation model', desc: 'Model that writes ABAP, DDL and DDIC definitions. The blueprint and instructions keep the generation model (Settings → AI).',
-        opts: [['', 'Same as the generation model'], ['claude-haiku-4-5-20251001', 'Claude Haiku 4.5'], ['claude-haiku-5-5', 'Claude Haiku 5.5'], ['claude-sonnet-4-6', 'Claude Sonnet 4.6'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5']] },
+        opts: [['', 'Same as the generation model'], ['claude-haiku-4-5-20251001', 'Claude Haiku 4.5'], ['claude-haiku-5-5', 'Claude Haiku 5.5'], ['claude-sonnet-4-6', 'Claude Sonnet 4.6'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5'], ['claude-opus-5-5', 'Claude Opus 5.5']] },
       { key: 'code_max_tokens',            kind: 'number', min: 256, label: 'Code max tokens', desc: 'Maximum output tokens of an ABAP / DDL source generation (pipeline run, ADT code, config scripts).' },
       { key: 'previous_code_chars',        kind: 'number', min: 0,   label: 'Previous version characters', desc: 'Characters of the previous version sent when an object is regenerated with feedback.' },
       { key: 'revise_existing', kind: 'select', label: 'Objects that already exist in SAP', desc: 'Revise = before generating, the run reads the object\'s current source in SAP (e.g. written by a previous consultant) and the model revises it to meet the spec, keeping what already complies. Rewrite = generate it from scratch and overwrite it, as before.',
@@ -12811,7 +12812,7 @@ function SapMcpPolicyPanel({ auth }) {
     ]},
     { title: 'Technical tests', fields: [
       { key: 'tech_test_model', kind: 'select', label: 'Technical tests model', desc: 'Model that plans and runs the read-only technical tests (last step of the pipeline).',
-        opts: [['', 'Same as the implementation model'], ['claude-haiku-5-5', 'Claude Haiku 5.5'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5'], ['claude-opus-5-5', 'Claude Opus 5.5']] },
+        opts: [['', 'Same as the generation model'], ['claude-haiku-5-5', 'Claude Haiku 5.5'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5'], ['claude-opus-5-5', 'Claude Opus 5.5']] },
       { key: 'tech_test_max_tool_calls', kind: 'number', min: 3, label: 'Maximum SAP tool calls', desc: 'Read-only SAP tool calls the AI may make in one run of the technical tests.' },
       { key: 'tech_test_max_tokens', kind: 'number', min: 2000, label: 'Technical tests max tokens', desc: 'Maximum output tokens of one run.' },
       { key: 'tech_test_keep_runs', kind: 'number', min: 1, label: 'Runs kept per case', desc: 'Older runs are removed from the history.' },
