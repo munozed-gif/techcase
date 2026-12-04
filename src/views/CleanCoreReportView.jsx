@@ -35,6 +35,9 @@ const T = {
     from: 'Sent by', sentOn: 'Sent on', validUntil: 'Link valid until', detail: 'Detail', components: 'Components',
     priorities: { low: 'Low', medium: 'Medium', high: 'High', critical: 'Critical', urgent: 'Urgent' },
     action: { create: 'new', change: 'changed', use: 'used' },
+    evaluated: 'What was evaluated', wantProposal: 'I want to receive a proposal to have this requirement served', proposalAsked: 'You asked for a proposal.',
+    limitedNote: 'This report summarizes the evaluation. The technical detail, the solution and the estimate are delivered once the requirement is assigned.',
+    confidential: b => `Analysis prepared by ${b} for the exclusive use of the recipient; it may not be passed on to third parties.`,
   },
   es: {
     title: 'Verificación Clean Core', page: 'Informe Clean Core',
@@ -57,6 +60,9 @@ const T = {
     from: 'Enviado por', sentOn: 'Fecha de envío', validUntil: 'Enlace válido hasta', detail: 'Detalle', components: 'Componentes',
     priorities: { low: 'Baja', medium: 'Media', high: 'Alta', critical: 'Crítica', urgent: 'Urgente' },
     action: { create: 'nuevo', change: 'modificado', use: 'utilizado' },
+    evaluated: 'Aspectos evaluados', wantProposal: 'Quiero recibir una propuesta para que atiendan este requerimiento', proposalAsked: 'Pidió una propuesta.',
+    limitedNote: 'Este informe resume la evaluación. El detalle técnico, la solución y la estimación se entregan una vez asignado el requerimiento.',
+    confidential: b => `Análisis elaborado por ${b} para uso exclusivo del destinatario; no puede entregarse a terceros.`,
   },
 };
 const tile = "rounded-xl border border-white/15 bg-slate-700/40 p-3 shadow-sm";
@@ -119,6 +125,7 @@ export default function CleanCoreReportView({ token }) {
   const done = data.status === 'accepted';
   const comps = r.components ?? [];
   const alternatives = r.alternatives ?? [];
+  const limited = r.version === 'limited';
   const lvName = l => CLEAN_CORE_LEVELS[l]?.[lang === 'es' ? 1 : 0] ?? '';
   const badge = (l, big) => l ? <span className={`inline-flex items-center justify-center rounded-lg border font-bold flex-shrink-0 ${big ? 'w-14 h-14 text-2xl' : 'w-7 h-7 text-sm'} ${CC_LEVEL_CLS[l] ?? ''}`}>{l}</span> : null;
   const comp = r.complies === 'yes' ? { Icon: CheckCircle2, cls: 'text-green-300' } : r.complies === 'no' ? { Icon: XCircle, cls: 'text-red-300' } : { Icon: AlertTriangle, cls: 'text-slate-400' };
@@ -162,6 +169,7 @@ export default function CleanCoreReportView({ token }) {
         {r.requested && <div className={tile}><p className="text-[11px] uppercase tracking-wide text-slate-400 mb-1">{L.requested}{r.requested_level ? ` · ${L.reqLevel} ${r.requested_level}` : ''}</p><p className="text-sm text-slate-200">{r.requested}</p></div>}
         {r.summary && <p className="text-sm text-slate-200 whitespace-pre-wrap">{r.summary}</p>}
         {r.conclusion && <p className="text-sm font-semibold text-slate-100">{r.conclusion}</p>}
+        {limited && <p className="text-xs text-amber-300">{L.limitedNote}</p>}
         <div className="grid grid-cols-3 gap-2">
           {[[L.components, comps.length], [L.alternatives, alternatives.length], [lang === 'es' ? 'Preguntas pendientes' : 'Pending questions', data.pending_questions ?? 0]].map(([l, v]) => (
             <div key={l} className="rounded-xl border border-white/10 p-2 text-center"><p className="text-lg font-bold">{v}</p><p className="text-[11px] text-slate-400">{l}</p></div>
@@ -175,15 +183,16 @@ export default function CleanCoreReportView({ token }) {
             ))}
           </div>
         </div>
+        <p className="text-[11px] text-slate-500">{L.confidential(brand)}</p>
       </div>
     ) },
-    { id: 'just', label: `${L.justification} · ${comps.length}`, Icon: Layers, content: (
+    { id: 'just', label: `${limited ? L.evaluated : L.justification} · ${comps.length}`, Icon: Layers, content: (
       <div>
         {comps.map((c, i) => (
           <div key={i} className={`${tile} mb-2 flex items-start gap-3`}>
             {badge(c.level)}
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-100 break-all"><span className="font-mono">{c.name}</span>{c.action && L.action[c.action] ? <span className="ml-2 text-[11px] font-normal text-slate-400">{L.action[c.action]}</span> : null}</p>
+              <p className="text-sm font-semibold text-slate-100 break-words"><span className={limited ? '' : 'font-mono'}>{c.name}</span>{c.action && L.action[c.action] ? <span className="ml-2 text-[11px] font-normal text-slate-400">{L.action[c.action]}</span> : null}</p>
               <p className="text-xs text-slate-300 mt-1">{c.basis}</p>
               {!c.certain && <p className="text-[11px] text-amber-300 mt-1">{L.inferred}</p>}
             </div>
@@ -211,7 +220,7 @@ export default function CleanCoreReportView({ token }) {
           <div>
             <p className="text-sm font-semibold text-green-300">{L.doneTitle}</p>
             <p className="text-xs text-slate-300">{L.doneMsg(data.customer_name, fmtD(data.decided_at))}</p>
-            {data.want_estimates && <p className="text-xs text-slate-300 mt-1">{L.estAsked}{(data.estimate_alternatives ?? []).length ? ` (${data.estimate_alternatives.join(', ')})` : ''}</p>}
+            {data.want_estimates && <p className="text-xs text-slate-300 mt-1">{limited ? L.proposalAsked : <>{L.estAsked}{(data.estimate_alternatives ?? []).length ? ` (${data.estimate_alternatives.join(', ')})` : ''}</>}</p>}
             {data.customer_comment && <p className="text-xs text-slate-400 mt-1">“{data.customer_comment}”</p>}
           </div>
         </div>
@@ -221,7 +230,13 @@ export default function CleanCoreReportView({ token }) {
       </div>
     ) : (
       <div className="space-y-3">
-        {alternatives.length > 0 && (
+        {limited ? (
+          <div className={tile}>
+            <label className="flex items-center gap-2 text-sm text-slate-100 cursor-pointer">
+              <input type="checkbox" checked={wantEst} onChange={e => setWantEst(e.target.checked)} />{L.wantProposal}
+            </label>
+          </div>
+        ) : alternatives.length > 0 && (
           <div className={tile}>
             <label className="flex items-center gap-2 text-sm text-slate-100 cursor-pointer">
               <input type="checkbox" checked={wantEst} onChange={e => { setWantEst(e.target.checked); if (e.target.checked && !alts.length) setAlts(alternatives.map(a => a.id)); }} />{L.wantEst}
@@ -240,6 +255,7 @@ export default function CleanCoreReportView({ token }) {
         )}
         {data.pending_questions > 0 && <p className="text-sm text-slate-300 flex items-start gap-2"><HelpCircle size={15} className="text-blue-300 mt-0.5 flex-shrink-0" />{L.questions(data.pending_questions)}</p>}
         <textarea rows={3} value={comment} onChange={e => setComment(e.target.value)} placeholder={L.comment} className={field} />
+        {limited && <p className="text-xs text-amber-300">{L.limitedNote}</p>}
       </div>
     ) },
   ];
