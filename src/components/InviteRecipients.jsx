@@ -4,6 +4,7 @@ import { CheckCircle2, FileUp, Loader2, RefreshCw, Send, Settings2, Trash2, User
 import { supabase } from "../lib/supabase.js";
 import { ProspectSearch } from "./ProspectContacts.jsx";
 import { buildEmailHtml } from "../lib/utils.js";
+import { BRAND_MARK_HTML } from "../lib/brand.js";
 import { INVITE_ROLES, INVITE_STATUS, SKIP_REASONS, parseRecipients, inviteBodyHtml, inviteAfterCtaHtml, inviteUtm } from "../lib/prospectInvites.js";
 
 const POLICY = "prospect_invite_policy";
@@ -30,7 +31,7 @@ export function buildInviteEmail(tpl, role, es) {
       + ` <a href="{{unsubscribe_url}}" style="color:#64748b;text-decoration:underline">${L("Do not send me more invitations", "No quiero recibir más invitaciones")}</a>`,
     // Logo and name link to the landing page; the site address under them ({{site_url}} / {{site_host}} are filled when sending).
     brandUrl: `{{site_url}}/landing${inviteUtm(role, "logo")}`, logoSrc: "{{site_url}}/pwa-192x192.png", websiteLabel: "{{site_host}}",
-    bottomNote: L("Invitation from <span style=\"color:#4F6EF7\">Arena Solutions Platform</span>.", "Invitación de <span style=\"color:#4F6EF7\">Arena Solutions Platform</span>."),
+    bottomNote: L(`Invitation from <span style=\"color:#4F6EF7\">Arena Solutions Platform${BRAND_MARK_HTML}</span>.`, `Invitación de <span style=\"color:#4F6EF7\">Arena Solutions Platform${BRAND_MARK_HTML}</span>.`),
   });
 }
 

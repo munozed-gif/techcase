@@ -2,6 +2,7 @@
 // Phase 1: blocks, AI generation from platform facts, preview and one saved template per role
 // (system_settings.prospect_invite_templates[role]).
 import { estimationFactors } from "./estimation.js";
+import { BRAND_MARK, BRAND_MARK_HTML } from "./brand.js";
 
 export const INVITE_ROLES = [
   { id: "client",     en: "Clients (companies)", es: "Clientes (empresas)",  audienceEn: "IT managers and SAP owners of companies that run SAP", audienceEs: "Gerentes de TI y responsables de SAP de empresas que usan SAP", goalEn: "create their account and first case", goalEs: "crear su cuenta y su primer caso", ctaEn: "Create my account", ctaEs: "Crear mi cuenta" },
@@ -73,17 +74,19 @@ export const INVITE_BLOCKS = [
 export const LEGAL_COMPANY = "Solution Factory LLC";
 // Default signature of the invitations: a person, the title in the company and the brand they created.
 export const defaultSender = (es = true) => es
-  ? `Eduardo Muñoz\nFundador y CEO · ${LEGAL_COMPANY}\nCreadores de Arena Solutions Platform`
-  : `Eduardo Muñoz\nFounder & CEO · ${LEGAL_COMPANY}\nCreators of Arena Solutions Platform`;
+  ? `Eduardo Muñoz\nFundador y CEO · ${LEGAL_COMPANY}\nCreadores de Arena Solutions Platform${BRAND_MARK}`
+  : `Eduardo Muñoz\nFounder & CEO · ${LEGAL_COMPANY}\nCreators of Arena Solutions Platform${BRAND_MARK}`;
 
 // Signature block HTML: first line (name) bold, the others smaller.
 export function signatureHtml(sender) {
   const lines = String(sender ?? "").split("\n").map(l => l.trim()).filter(Boolean);
   if (!lines.length) return "";
+  // The brand always carries its mark (also in signatures saved before it was added).
+  const brand = t => esc(t).replace(new RegExp(`Arena Solutions Platform(${BRAND_MARK}|&trade;)?`, "g"), `Arena Solutions Platform${BRAND_MARK_HTML}`);
   const [name, ...rest] = lines;
   return `<table cellpadding="0" cellspacing="0" style="margin:22px 0 6px;border-left:3px solid #4F6EF7"><tr><td style="padding:2px 0 2px 12px;font-family:'Plus Jakarta Sans',Arial,sans-serif">`
-    + `<p style="margin:0;color:#f1f5f9;font-size:14px;font-weight:700;line-height:1.5">${esc(name)}</p>`
-    + rest.map(l => `<p style="margin:0;color:#94a3b8;font-size:13px;line-height:1.5">${esc(l)}</p>`).join("")
+    + `<p style="margin:0;color:#f1f5f9;font-size:14px;font-weight:700;line-height:1.5">${brand(name)}</p>`
+    + rest.map(l => `<p style="margin:0;color:#94a3b8;font-size:13px;line-height:1.5">${brand(l)}</p>`).join("")
     + `</td></tr></table>`;
 }
 
