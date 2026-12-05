@@ -388,6 +388,26 @@ export function ProposalPreviewPage({ id, data: inline = null, onClose = null })
   const read = () => inline ?? (() => { try { return JSON.parse(localStorage.getItem(PREVIEW_KEY(id)) ?? "null"); } catch { return null; } })();
   const [data, setData] = useState(read);
   useEffect(() => { if (inline) setData(inline); }, [inline]);
+  // Opened from a link (no data in this browser): a signed-in team member gets the proposal as it is saved.
+  const [loading, setLoading] = useState(!read());
+  useEffect(() => {
+    if (data || inline) { setLoading(false); return; }
+    let off = false;
+    (async () => {
+      try {
+        const { data: row } = await supabase.from("project_proposals")
+          .select("id, title, version, status, language, currency, totals, valid_until, sent_at, html, deck_html, summary_html, attachments, token, project_id")
+          .eq("id", id).maybeSingle();
+        if (!row || off) return;
+        let project_name = null;
+        try { const { data: pr } = await supabase.from("projects").select("name").eq("id", row.project_id).maybeSingle(); project_name = pr?.name ?? null; } catch { /* name optional */ }
+        const docs = { proposal: !!row.html, deck: !!row.deck_html, summary: !!row.summary_html, attachments: (row.attachments ?? []).length > 0 };
+        if (!off) setData({ ...row, status: row.status === "draft" ? "sent" : row.status, docs, project_name, recipient: null,
+          _draft: row.status === "draft", _at: Date.now(), _link: row.token ? `${window.location.origin}/proposal/${row.token}` : null });
+      } catch { /* not signed in or no access */ } finally { if (!off) setLoading(false); }
+    })();
+    return () => { off = true; };
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     const onStorage = e => { if (e.key === PREVIEW_KEY(id)) setData(read()); };   // editor opened the preview again
@@ -395,12 +415,17 @@ export function ProposalPreviewPage({ id, data: inline = null, onClose = null })
     return () => window.removeEventListener("storage", onStorage);
   }, [id]);
   const es = (data?.language ?? navigator.language ?? "").startsWith("es");
+  if (!data && loading) {
+    return (
+      <div style={{ ...BG, alignItems: "center", justifyContent: "center" }}><Loader2 size={26} className="animate-spin text-gray-400" /></div>
+    );
+  }
   if (!data) {
     return (
       <div style={{ ...BG, alignItems: "center", justifyContent: "center" }} className="px-6 text-center">
         <AlertCircle size={28} className="text-amber-400 mb-3" />
         <p className="text-white font-semibold mb-1">{es ? "No hay vista previa" : "No preview"}</p>
-        <p className="text-gray-400 text-sm max-w-sm">{es ? "Abre la vista previa desde la propuesta (paso Anexos y envío → Ver como el cliente)." : "Open the preview from the proposal (Attach & send step → Preview customer view)."}</p>
+        <p className="text-gray-400 text-sm max-w-sm">{es ? "Inicia sesión en la plataforma en este navegador, o abre la vista previa desde la propuesta (paso Envío → Ver como el cliente)." : "Sign in to the platform in this browser, or open the preview from the proposal (Send step → Preview customer view)."}</p>
       </div>
     );
   }
