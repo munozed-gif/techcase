@@ -89,3 +89,44 @@ export function customerSafeSpec(md, { lang = 'es', cleanCoreLevel = null, polic
   }
   return out.replace(/\n{3,}/g, '\n\n');
 }
+
+/**
+ * Customer section "Clean Core result" for Spec D, from the limited version of the Clean Core verification
+ * (notes.cleanCoreCheck.public): level against the requested one, summary, components in plain words, conclusion and
+ * alternatives. No SAP object names: the case is not approved yet. Inserted before the time estimate (or at the end).
+ */
+export function cleanCoreCustomerSection(cc, lang = 'es') {
+  if (!cc?.level) return '';
+  const es = lang === 'es';
+  const pub = cc.public ?? {};
+  const out = [es ? '## Resultado de la verificación Clean Core' : '## Clean Core verification result', ''];
+  const res = cc.complies === true ? (es ? 'cumple' : 'complies') : cc.complies === false ? (es ? 'no cumple el nivel solicitado' : 'does not meet the requested level') : '';
+  out.push(es
+    ? `**Nivel verificado:** ${cc.level}${cc.requested_level ? ` · **Nivel solicitado:** ${cc.requested_level}` : ''}${res ? ` · **Resultado:** ${res}` : ''}`
+    : `**Verified level:** ${cc.level}${cc.requested_level ? ` · **Requested level:** ${cc.requested_level}` : ''}${res ? ` · **Result:** ${res}` : ''}`);
+  if (pub.summary) out.push('', String(pub.summary).trim());
+  const comps = (Array.isArray(pub.components) ? pub.components : []).filter(c => c?.label);
+  if (comps.length) {
+    out.push('', es ? '| Componente de la solución | Nivel | Motivo |' : '| Solution component | Level | Reason |', '|---|---|---|');
+    for (const c of comps) out.push(`| ${String(c.label).replace(/\|/g, '/')} | ${c.level ?? '—'} | ${String(c.reason ?? '').replace(/\|/g, '/')} |`);
+  }
+  const alts = (Array.isArray(pub.alternatives) ? pub.alternatives : []).filter(a => a?.title);
+  if (alts.length) {
+    out.push('', es ? '**Alternativas:**' : '**Alternatives:**');
+    for (const a of alts) out.push(`- ${a.level ? `${es ? 'Nivel' : 'Level'} ${a.level}: ` : ''}**${a.title}**${a.benefit ? ` — ${a.benefit}` : ''}`);
+  }
+  if (pub.conclusion) out.push('', `*${String(pub.conclusion).trim()}*`);
+  out.push('', es ? 'El detalle técnico de la solución se entrega con la aprobación del caso.' : 'The technical detail of the solution is delivered once the case is approved.');
+  return out.join('\n');
+}
+
+/** Spec D text with the Clean Core section before the time estimate (replaces an earlier copy of the section). */
+export function withCleanCoreSection(md, cc, lang = 'es') {
+  const sec = cleanCoreCustomerSection(cc, lang);
+  let text = String(md ?? '').replace(/\n*#{1,3} (Resultado de la verificación Clean Core|Clean Core verification result)[\s\S]*?(?=\n#{1,3} |$)/, '');
+  if (!sec || !text) return text;
+  const lines = text.split('\n');
+  const at = lines.findIndex(l => ESTIMATE_HEADING.test(l));
+  if (at < 0) return `${text.trimEnd()}\n\n${sec}\n`;
+  return [...lines.slice(0, at), sec, '', ...lines.slice(at)].join('\n');
+}

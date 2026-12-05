@@ -23,7 +23,7 @@ import { serviceCommitment, COMMITMENT_REASONS } from "../lib/serviceCommitment.
 import { cleanCoreCheckPrompt, parseCleanCoreCheck, cleanCoreReport, sameReport, LIMITED_HIDDEN_Q_AREAS } from "../lib/cleanCoreCheck.js";
 import CleanCoreCheckPanel from "./CleanCoreCheckPanel.jsx";
 import { loadClassicApis, sapObjectNames, classicLookup, solutionReviewPrompt, parseSolutionReview, solutionReviewPromptBlock, solutionTestDataPrompt, solutionReviewReformatPrompt } from "../lib/solutionReview.js";
-import { customerSafeSpec } from "../lib/customerSpec.js";
+import { customerSafeSpec, withCleanCoreSection } from "../lib/customerSpec.js";
 import SolutionReviewPanel from "./SolutionReviewPanel.jsx";
 import SapLinkToast from "./SapLinkToast.jsx";
 import { pickEnv, envForUse, useLabel } from "../lib/sapEnvUses.js";
@@ -615,6 +615,16 @@ function buildContextString(caseData, genCtx = {}, extra = {}) {
 
   // Customer decision after the technical tests (always included when there is one: it changes the approach).
   if (extra.techDecision) lines.push(decisionContextBlock(extra.techDecision));
+
+  // Clean Core verification already done in the SAP system: the spec builds on the components it verified
+  // (e.g. a released BAdI) and does not fall back to an unreleased technique the check ruled out.
+  const cc = extra.cleanCore;
+  if (cc?.level) {
+    const comps = (Array.isArray(cc.components) ? cc.components : []).slice(0, 15)
+      .map(c => `  - ${c.name} [level ${c.level ?? '?'}${c.action ? `, ${c.action}` : ''}]${c.basis ? `: ${String(c.basis).slice(0, 300)}` : ''}`);
+    lines.push(`CLEAN CORE VERIFIED${cc.live ? ' IN THE SAP SYSTEM' : ''}: level ${cc.level}${cc.requested_level ? ` (requested ${cc.requested_level}${cc.complies === true ? ', complies' : cc.complies === false ? ', does not comply' : ''})` : ''}.${cc.conclusion ? ` Conclusion: ${cc.conclusion}` : ''}${comps.length ? `\nVerified components:\n${comps.join('\n')}` : ''}
+Build the solution on these verified components and state this same Clean Core level. An unreleased (classic) technique the verification did not choose is only a documented fallback for what the verified component is shown not to cover — never the main design.`);
+  }
 
   return lines.length ? `\n${lines.join('\n')}` : '';
 }
@@ -1950,6 +1960,10 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   recalcRef.current = () => applyHoursRecalc();
   const specTextsRef = useRef(null);
   specTextsRef.current = () => ({ a: aiSpecA, c: aiSpecC });
+  // refresh_docs (queued job): saves the spec documents again from the current texts (e.g. the Spec D gets the
+  // Clean Core section), without analysis or AI. Same as the "save as documents" button.
+  const refreshDocsRef = useRef(null);
+  refreshDocsRef.current = () => saveAllSpecsAsDocuments(aiSpecA, aiSpecB, aiSpecC, aiSpecD, sapCheck, proposalCheck, { keepPrototype: true });
   // ── Queued analysis (analysis_jobs): opened by the analysis runner with ?case=<id>&autorun=<job> ──
   // Runs the same "Run all analysis" a consultant runs here and reports the result to the job.
   const autorunStartedRef = useRef(false);
@@ -1983,6 +1997,17 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
       // default generation profile, as a consultant would (open questions go on their assumptions, recorded).
       // recalc_hours alone: only the hours tables of the generated specs are recalculated (no analysis, no AI).
       const onlyRecalc = opts.recalc_hours && !opts.generate_specs;
+      const onlyDocs = opts.refresh_docs && !opts.generate_specs && !opts.recalc_hours;
+      if (!out && onlyDocs) {
+        await reportAutorun(ar.job, 'running', 'refresh_docs');
+        for (let i = 0; i < 20 && !specTextsRef.current().c && !specTextsRef.current().a; i++) await sleep(1000);
+        await sleep(1500);   // the documents list and the notes reach the render
+        if (!specTextsRef.current().c && !specTextsRef.current().a) out = { ok: false, step: 'refresh_docs', error: L('The case has no generated spec.', 'El caso no tiene una spec generada.') };
+        else {
+          try { await refreshDocsRef.current(); out = { ok: true, step: 'refresh_docs' }; }
+          catch (e) { out = { ok: false, step: 'refresh_docs', error: e?.message ?? String(e) }; }
+        }
+      }
       if (!out && !onlyRecalc && (!opts.generate_specs || staleAnalysisStepsRef.current().length)) out = await runAllRef.current();
       else if (!out) out = { ok: true, step: onlyRecalc ? 'recalc_hours' : 'analysis_current' };
       let specResult = null;
@@ -4292,7 +4317,7 @@ ${mdToHtml(markdownContent)}
         { key: 'a', content: valSection + specA, prefix: 'SpecA_CustomABAP',       note: 'ABAP (auto-generated)',                  title: 'ABAP' },
         { key: 'b', content: valSection + specB, prefix: 'SpecB_StandardSAP',      note: 'SAP (auto-generated)',                   title: 'SAP' },
         { key: 'c', content: custVal + customerCopy(specC), prefix: 'SpecC_PropuestaCliente', note: 'Customer (auto-generated)',              title: 'Customer' },
-        ...(specD ? [{ key: 'd', content: custVal + customerCopy(specD), prefix: 'SpecD_EspecCliente', note: 'Client Spec (auto-generated)', title: 'Client Spec' }] : []),
+        ...(specD ? [{ key: 'd', content: custVal + customerCopy(withCleanCoreSection(specD, notesRef.current?.cleanCoreCheck, specLang() || lang)), prefix: 'SpecD_EspecCliente', note: 'Client Spec (auto-generated)', title: 'Client Spec' }] : []),
       ];
       const newUrls = { a: null, b: null, c: null, d: null };
       for (const s of specs) {
@@ -4824,6 +4849,7 @@ Important: Use realistic Z object names, actual SAP table names (BKPF, BSEG, KNA
     }
 
     try { extra.techDecision = await loadSpecDecision(caseData.id, ssCtx.settings); } catch (_) { /* no decision */ }
+    if (notesRef.current?.cleanCoreCheck?.level) extra.cleanCore = notesRef.current.cleanCoreCheck;
     setCompiledCtxExtra(extra);
     return buildContextString(caseData, genCtx, extra);
   }
