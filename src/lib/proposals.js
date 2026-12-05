@@ -1,3 +1,4 @@
+import { compliesFlag } from "./customerSpec.js";
 // Customer proposals (Project → Proposals).
 // The numbers (hours, rates, amounts, totals) are always computed here, never by the AI;
 // the AI only writes the narrative around them. The document uses the same look as the
@@ -48,7 +49,7 @@ export function caseAnnexInfo(notes) {
   const pub = cc?.public;
   const clean_core = cc?.level ? {
     level: String(cc.level), requested_level: cc.requested_level ? String(cc.requested_level) : null,
-    complies: typeof cc.complies === "boolean" ? cc.complies : null,
+    complies: compliesFlag(cc.complies),
     summary: String(pub?.summary ?? "").trim() || null,
     alternatives: (Array.isArray(pub?.alternatives) ? pub.alternatives : []).filter(a => a?.title)
       .map(a => ({ level: a.level ? String(a.level) : null, title: String(a.title) })),

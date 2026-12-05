@@ -9,6 +9,7 @@ import { NovaLandingMark } from "./LandingView.jsx";
 import { Tm } from "../components/BrandMark.jsx";
 import { fmtMoney } from "../lib/costs.js";
 import { termName } from "../lib/servicePlans.js";
+import { compliesFlag } from "../lib/customerSpec.js";
 
 const T = {
   en: {
@@ -219,7 +220,7 @@ export default function ProposalReviewView({ token, embedded = false, defaultNam
                   const es = lang === "es";
                   const cc = g.info?.clean_core;
                   const nq = g.info?.open_questions;
-                  const ok = cc?.complies;
+                  const ok = cc ? compliesFlag(cc.complies) : null;
                   return (
                     <div key={gi} className="rounded-xl p-3" style={{ border: "1px solid rgba(255,255,255,.12)", background: "rgba(255,255,255,.03)" }}>
                       {g.title && <div className="text-sm font-semibold text-white break-words">{g.title}</div>}

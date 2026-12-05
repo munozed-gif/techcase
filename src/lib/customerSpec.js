@@ -95,12 +95,22 @@ export function customerSafeSpec(md, { lang = 'es', cleanCoreLevel = null, polic
  * (notes.cleanCoreCheck.public): level against the requested one, summary, components in plain words, conclusion and
  * alternatives. No SAP object names: the case is not approved yet. Inserted before the time estimate (or at the end).
  */
+/** The Clean Core check stores "complies" as true/false or as text (yes / no / partial). */
+export function compliesFlag(v) {
+  if (v === true || v === false) return v;
+  const s = String(v ?? '').trim().toLowerCase();
+  if (['yes', 'si', 'sí', 'true', 'complies', 'cumple'].includes(s)) return true;
+  if (['no', 'false', 'does not comply', 'no cumple'].includes(s)) return false;
+  return null;
+}
+
 export function cleanCoreCustomerSection(cc, lang = 'es') {
   if (!cc?.level) return '';
   const es = lang === 'es';
   const pub = cc.public ?? {};
   const out = [es ? '## Resultado de la verificación Clean Core' : '## Clean Core verification result', ''];
-  const res = cc.complies === true ? (es ? 'cumple' : 'complies') : cc.complies === false ? (es ? 'no cumple el nivel solicitado' : 'does not meet the requested level') : '';
+  const ok = compliesFlag(cc.complies);
+  const res = ok === true ? (es ? 'cumple' : 'complies') : ok === false ? (es ? 'no cumple el nivel solicitado' : 'does not meet the requested level') : '';
   out.push(es
     ? `**Nivel verificado:** ${cc.level}${cc.requested_level ? ` · **Nivel solicitado:** ${cc.requested_level}` : ''}${res ? ` · **Resultado:** ${res}` : ''}`
     : `**Verified level:** ${cc.level}${cc.requested_level ? ` · **Requested level:** ${cc.requested_level}` : ''}${res ? ` · **Result:** ${res}` : ''}`);

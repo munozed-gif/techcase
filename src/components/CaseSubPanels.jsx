@@ -23,7 +23,7 @@ import { serviceCommitment, COMMITMENT_REASONS } from "../lib/serviceCommitment.
 import { cleanCoreCheckPrompt, parseCleanCoreCheck, cleanCoreReport, sameReport, LIMITED_HIDDEN_Q_AREAS } from "../lib/cleanCoreCheck.js";
 import CleanCoreCheckPanel from "./CleanCoreCheckPanel.jsx";
 import { loadClassicApis, sapObjectNames, classicLookup, solutionReviewPrompt, parseSolutionReview, solutionReviewPromptBlock, solutionTestDataPrompt, solutionReviewReformatPrompt } from "../lib/solutionReview.js";
-import { customerSafeSpec, withCleanCoreSection } from "../lib/customerSpec.js";
+import { customerSafeSpec, withCleanCoreSection, compliesFlag } from "../lib/customerSpec.js";
 import SolutionReviewPanel from "./SolutionReviewPanel.jsx";
 import SapLinkToast from "./SapLinkToast.jsx";
 import { pickEnv, envForUse, useLabel } from "../lib/sapEnvUses.js";
@@ -622,7 +622,7 @@ function buildContextString(caseData, genCtx = {}, extra = {}) {
   if (cc?.level) {
     const comps = (Array.isArray(cc.components) ? cc.components : []).slice(0, 15)
       .map(c => `  - ${c.name} [level ${c.level ?? '?'}${c.action ? `, ${c.action}` : ''}]${c.basis ? `: ${String(c.basis).slice(0, 300)}` : ''}`);
-    lines.push(`CLEAN CORE VERIFIED${cc.live ? ' IN THE SAP SYSTEM' : ''}: level ${cc.level}${cc.requested_level ? ` (requested ${cc.requested_level}${cc.complies === true ? ', complies' : cc.complies === false ? ', does not comply' : ''})` : ''}.${cc.conclusion ? ` Conclusion: ${cc.conclusion}` : ''}${comps.length ? `\nVerified components:\n${comps.join('\n')}` : ''}
+    lines.push(`CLEAN CORE VERIFIED${cc.live ? ' IN THE SAP SYSTEM' : ''}: level ${cc.level}${cc.requested_level ? ` (requested ${cc.requested_level}${compliesFlag(cc.complies) === true ? ', complies' : compliesFlag(cc.complies) === false ? ', does not comply' : ''})` : ''}.${cc.conclusion ? ` Conclusion: ${cc.conclusion}` : ''}${comps.length ? `\nVerified components:\n${comps.join('\n')}` : ''}
 Build the solution on these verified components and state this same Clean Core level. An unreleased (classic) technique the verification did not choose is only a documented fallback for what the verified component is shown not to cover — never the main design.`);
   }
 
