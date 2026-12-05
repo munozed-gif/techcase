@@ -234,6 +234,38 @@ export function assumptionsAnnexMarkdown(cases, lang = "en") {
   return out.join("\n");
 }
 
+/**
+ * Annex "Clean Core result by case": the verified level against the requested one, the short non-technical summary
+ * and the alternatives (title and level only). No components or SAP objects: the cases are not approved yet.
+ * cases: [{title, info}] with info from caseAnnexInfo().
+ */
+export function cleanCoreAnnexMarkdown(cases, lang = "en") {
+  const es = lang === "es";
+  const list = (cases ?? []).filter(c => c.info?.clean_core?.level);
+  if (!list.length) return "";
+  const out = [es ? "## Resultado Clean Core por caso" : "## Clean Core result by case",
+    es ? "Nivel Clean Core verificado de la solución planteada en cada caso, frente al nivel solicitado. El detalle técnico se entrega con la aprobación del caso."
+       : "Verified Clean Core level of the solution proposed for each case, against the requested level. The technical detail is delivered once the case is approved.",
+    "", es ? "| Caso | Nivel verificado | Nivel solicitado | Resultado | Preguntas pendientes |" : "| Case | Verified level | Requested level | Result | Open questions |",
+    "|---|---|---|---|---|"];
+  const res = cc => cc.complies === true ? (es ? "Cumple" : "Complies") : cc.complies === false ? (es ? "No cumple el nivel solicitado" : "Does not meet the requested level") : "—";
+  for (const c of list) {
+    const cc = c.info.clean_core;
+    out.push(`| ${c.title} | ${cc.level} | ${cc.requested_level ?? "—"} | ${res(cc)} | ${c.info.open_questions ?? 0} |`);
+  }
+  for (const c of list) {
+    const cc = c.info.clean_core;
+    if (!cc.summary && !cc.alternatives?.length) continue;
+    out.push("", `### ${c.title}`);
+    if (cc.summary) out.push(cc.summary);
+    if (cc.alternatives?.length) {
+      out.push("", es ? "**Alternativas:**" : "**Alternatives:**");
+      for (const a of cc.alternatives) out.push(`- ${a.level ? `${es ? "Nivel" : "Level"} ${a.level}: ` : ""}${a.title}`);
+    }
+  }
+  return out.join("\n");
+}
+
 /** Insert the investment section where the AI left [[INVESTMENT]], or before Assumptions / at the end. */
 export function mergeInvestment(md, investment) {
   const text = md ?? "";

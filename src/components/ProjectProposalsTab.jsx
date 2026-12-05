@@ -17,7 +17,7 @@ import { callClaude, buildEmailHtml, sendEmail, logEvent, publicAppOrigin } from
 import { costConfig, caseCurrency, fmtMoney, COMMON_CURRENCIES, fromUsd } from "../lib/costs.js";
 import {
   PROPOSAL_STATUS_META, OPEN_PROPOSAL_STATUSES, DEFAULT_COMMERCIALS, computeTotals, investmentMarkdown,
-  mergeInvestment, buildProposalHtml, htmlToText, caseHours, specHoursFromNotes, preliminaryInfo, caseAnnexInfo, assumptionsAnnexMarkdown,
+  mergeInvestment, buildProposalHtml, htmlToText, caseHours, specHoursFromNotes, preliminaryInfo, caseAnnexInfo, cleanCoreAnnexMarkdown, assumptionsAnnexMarkdown,
 } from "../lib/proposals.js";
 import { deckPrompt, parseDeck, buildDeckHtml, introSlides } from "../lib/proposalDeck.js";
 import { PREVIEW_KEY } from "../views/ProposalReviewView.jsx";
@@ -401,6 +401,7 @@ ${commercials.notes ? `Additional notes from the consultant: ${clip(commercials.
       .replace(/## (Premisas del servicio|Service premises)[\s\S]*?(?=\n## |$)/, "[[PREMISES]]\n")
       .replace(/## (Planes y propuesta económica|Plans and economic proposal)[\s\S]*?(?=\n## |$)/, "[[INVESTMENT]]\n")
       // The assumptions annex is appended again on save (annexMd), with the current questions.
+      .replace(/\n*## (Resultado Clean Core por caso|Clean Core result by case)[\s\S]*?(?=\n## |$)/, "")
       .replace(/\n*## (Supuestos y preguntas pendientes|Assumptions and open questions)[\s\S]*?(?=\n## |$)/, "")
       .trimEnd();
   }
@@ -422,10 +423,12 @@ ${commercials.notes ? `Additional notes from the consultant: ${clip(commercials.
 
   // Annex of assumptions and open questions of the preliminary cases (Commercial terms → mark preliminary).
   function annexMd() {
-    if (isService || commercials.markPreliminary === false) return "";
+    if (isService) return "";
+    const cc = cleanCoreAnnexMarkdown(propCases.map(c => ({ title: c.title, info: caseAnnexInfo(specs[c.id]?.notes) })), lang);
     const origin = publicAppOrigin();
-    const a = assumptionsAnnexMarkdown(propCases.map(c => ({ title: c.title, prelim: prelimOf(c.id), link: qLinks?.[c.id] ? `${origin}/questions/${qLinks[c.id]}` : null })), lang);
-    return a ? `\n\n${a}` : "";
+    const a = commercials.markPreliminary === false ? ""
+      : assumptionsAnnexMarkdown(propCases.map(c => ({ title: c.title, prelim: prelimOf(c.id), link: qLinks?.[c.id] ? `${origin}/questions/${qLinks[c.id]}` : null })), lang);
+    return [cc, a].filter(Boolean).map(x => `\n\n${x}`).join("");
   }
 
   function attachmentsList() {
