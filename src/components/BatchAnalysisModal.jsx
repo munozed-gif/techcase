@@ -18,6 +18,7 @@ export default function BatchAnalysisModal({ cases, onClose, onOpenCase, isAdmin
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const [reopenSpec, setReopenSpec] = useState(false);   // admins: reopen approved specs (new version) before the analysis
+  const [genSpecs, setGenSpecs] = useState(false);       // admins: generate the specs (estimate) after the analysis
 
   async function refresh() {
     try {
@@ -37,7 +38,7 @@ export default function BatchAnalysisModal({ cases, onClose, onOpenCase, isAdmin
     if (!ids.length) return;
     setBusy(true); setMsg(null);
     try {
-      const created = await enqueueAnalysis(ids, { reopen_spec: isAdmin && reopenSpec });
+      const created = await enqueueAnalysis(ids, { reopen_spec: isAdmin && reopenSpec, generate_specs: isAdmin && genSpecs });
       setMsg({ text: L(`${created.length} case(s) queued.`, `${created.length} caso(s) en cola.`) });
       setSel(new Set());
       await refresh();
@@ -56,7 +57,7 @@ export default function BatchAnalysisModal({ cases, onClose, onOpenCase, isAdmin
   const fmt = iso => { try { return new Date(iso).toLocaleString(lang === 'es' ? 'es' : 'en', { dateStyle: 'short', timeStyle: 'short' }); } catch { return ''; } };
   const STEP = { start: L('starting', 'iniciando'), summary: L('analysis summary', 'resumen del análisis'), coverage: L('standard coverage', 'verificación del estándar'),
     validation: L('proposal validation', 'validación de la propuesta'), requirements: L('requirements checklist', 'checklist de requerimientos'),
-    clean_core: 'Clean Core', questions: L('questions', 'preguntas'), reopen_spec: L('reopen the approved spec', 'reabrir la spec aprobada'), error: L('error', 'error'), busy: L('already running', 'ya en ejecución') };
+    clean_core: 'Clean Core', questions: L('questions', 'preguntas'), reopen_spec: L('reopen the approved spec', 'reabrir la spec aprobada'), specs: L('spec generation', 'generación de specs'), analysis_current: L('analysis', 'análisis'), error: L('error', 'error'), busy: L('already running', 'ya en ejecución') };
   function badge(j) {
     if (!j) return <span className="text-[11px] text-gray-400">{L('Not queued', 'Sin ejecutar')}</span>;
     const map = {
@@ -75,7 +76,8 @@ export default function BatchAnalysisModal({ cases, onClose, onOpenCase, isAdmin
     if (j.status === 'failed') return `${j.stopped_at_step ? `${L('Step', 'Paso')}: ${STEP[j.stopped_at_step] ?? j.stopped_at_step}. ` : ''}${j.error ?? ''}`;
     if (j.status === 'done') {
       const d = j.detail ?? {};
-      return [fmt(j.finished_at), d.requirements != null ? L(`${d.requirements} requirements`, `${d.requirements} requerimientos`) : null,
+      const h = d.specs?.hours;
+      return [fmt(j.finished_at), h ? L(`estimate ${h.standard} h (Arena ${h.arena} h)`, `estimación ${h.standard} h (Arena ${h.arena} h)`) : null, d.requirements != null ? L(`${d.requirements} requirements`, `${d.requirements} requerimientos`) : null,
         d.questions != null ? L(`${d.questions} questions`, `${d.questions} preguntas`) : null].filter(Boolean).join(' · ');
     }
     if (j.status === 'running') return `${L('Started', 'Iniciado')} ${fmt(j.started_at)}${j.attempts > 1 ? ` · ${L('attempt', 'intento')} ${j.attempts}` : ''}`;
@@ -143,6 +145,14 @@ export default function BatchAnalysisModal({ cases, onClose, onOpenCase, isAdmin
                   'Para casos con la spec ya aprobada: la versión aprobada se guarda en Documentos, la spec vuelve a borrador (deberá aprobarse de nuevo) y se ejecuta el análisis. La etapa del caso no cambia.')}>
                 <input type="checkbox" checked={reopenSpec} onChange={e => setReopenSpec(e.target.checked)} />
                 {L('Reopen approved specs (new version)', 'Reabrir specs aprobadas (nueva versión)')}
+              </label>
+            )}
+            {isAdmin && (
+              <label className="inline-flex items-center gap-1.5 text-xs text-gray-700 dark:text-gray-300 cursor-pointer"
+                title={L('After the analysis (run only if it is not current), generate the specs with the default profile — open customer questions are generated on their assumptions, recorded — so each case gets its hour estimate for a proposal. Works on evaluation-only cases (admin override, recorded).',
+                  'Después del análisis (solo se ejecuta si no está al día), genera las specs con el perfil por defecto — las preguntas abiertas se generan con su supuesto, queda registrado — para que cada caso tenga su estimación de horas para una propuesta. Funciona en casos solo evaluación (excepción de administrador, registrada).')}>
+                <input type="checkbox" checked={genSpecs} onChange={e => setGenSpecs(e.target.checked)} />
+                {L('Generate specs and estimate (on assumptions)', 'Generar specs y estimación (con supuestos)')}
               </label>
             )}
             <button onClick={refresh} className="text-xs text-gray-500 hover:text-gray-700 inline-flex items-center gap-1"><RefreshCw size={12} />{L('Refresh', 'Actualizar')}</button>

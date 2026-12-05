@@ -29,6 +29,7 @@ import SapLinkToast from "./SapLinkToast.jsx";
 import { pickEnv, envForUse, useLabel } from "../lib/sapEnvUses.js";
 import { SapRequiredError, isSapRequiredError, isSapConnError, SAP_DOWN_NOTE, saidSapDown, respText, reconnectDelay, sleep } from "../lib/sapLive.js";
 import { pendingAutorun, markAutorunStarted, finishAutorun, reportAutorun } from "../lib/analysisAutorun.js";
+import { specHoursFromNotes } from "../lib/proposals.js";
 import { detectDocLang } from "../lib/docLang.js";
 import { SignoffPanel } from "./SpecSignoff.jsx";
 import { SpecDecisionCard } from "./SpecDecisionCard.jsx";
@@ -777,14 +778,10 @@ function profileMaxTokens(settings, profile, field) {
   return v > 0 ? v : GEN_MAX_TOKENS_DEFAULT;
 }
 
-function GenerationProfileModal({ onConfirm, onClose, title, outputMode, onOutputModeChange }) {
-  const { t } = useT();
-  const { settings } = useSystemSettings();
-  const stored = settings["generation_profiles"] ?? {};
-  const defaultProfileKey = stored.default_profile ?? GENERATION_PROFILE_DEFAULTS.default_profile;
-  const [selected, setSelected] = useState(defaultProfileKey);
-
-  function resolveProfile(key) {
+// A generation profile (Settings → Generation profiles) merged over the defaults; key '' = the default profile.
+function resolveGenProfile(settings, key = '') {
+    const stored = settings?.["generation_profiles"] ?? {};
+    if (!key) key = stored.default_profile ?? GENERATION_PROFILE_DEFAULTS.default_profile;
     const def = GENERATION_PROFILE_DEFAULTS.profiles[key] ?? {};
     const sto = stored.profiles?.[key] ?? {};
     const merged = { ...def };
@@ -798,7 +795,15 @@ function GenerationProfileModal({ onConfirm, onClose, title, outputMode, onOutpu
     merged.prototype_max_tokens = sto.prototype_max_tokens ?? GEN_MAX_TOKENS_DEFAULT;
     merged.key = key;
     return merged;
-  }
+}
+
+function GenerationProfileModal({ onConfirm, onClose, title, outputMode, onOutputModeChange }) {
+  const { t } = useT();
+  const { settings } = useSystemSettings();
+  const stored = settings["generation_profiles"] ?? {};
+  const defaultProfileKey = stored.default_profile ?? GENERATION_PROFILE_DEFAULTS.default_profile;
+  const [selected, setSelected] = useState(defaultProfileKey);
+  const resolveProfile = key => resolveGenProfile(settings, key);
 
   const PROFILES = [
     { key: "basic",    icon: Zap,     desc: t("gen.profile_basic_desc") },
@@ -1934,6 +1939,13 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
 
   const runAllRef = useRef(null);
   runAllRef.current = handleRunAllAnalysis;   // the latest closure (e.g. after the spec is reopened)
+  // Latest closures for the queued spec generation (state such as acknowledged questions changes between steps).
+  const specGenRef = useRef(null);
+  specGenRef.current = handleGenerateSpecs;
+  const genGatesRef = useRef(null);
+  genGatesRef.current = () => generationGateOk() && openQuestionsOk();
+  const staleAnalysisStepsRef = useRef(null);
+  staleAnalysisStepsRef.current = () => staleAnalysisSteps();
   // ── Queued analysis (analysis_jobs): opened by the analysis runner with ?case=<id>&autorun=<job> ──
   // Runs the same "Run all analysis" a consultant runs here and reports the result to the job.
   const autorunStartedRef = useRef(false);
@@ -1952,20 +1964,49 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
       // Job options (analysis_jobs.options): reopen_spec = reopen the approved spec as a new version first,
       // exactly as the admin "Reopen spec (new version)" button does, so the analysis can be run again.
       let out = null;
+      let opts = {};
       try {
         const { data: jobRow } = await supabase.from('analysis_jobs').select('options').eq('id', ar.job).maybeSingle();
-        if (jobRow?.options?.reopen_spec && spec?.status === 'approved') {
+        opts = jobRow?.options ?? {};
+        if (opts.reopen_spec && spec?.status === 'approved') {
           await reportAutorun(ar.job, 'running', 'reopen_spec');
           const ok = await handleReopenSpec({ silent: true });
           if (!ok) out = { ok: false, step: 'reopen_spec', error: L('The approved spec could not be reopened (admin only).', 'No se pudo reabrir la spec aprobada (solo admin).') };
           await sleep(3000);   // let the reopened spec load before the analysis
         }
       } catch (e) { out = { ok: false, step: 'reopen_spec', error: e?.message ?? String(e) }; }
-      if (!out) out = await runAllRef.current();
+      // generate_specs: the analysis runs only when it is not current; then the specs are generated with the
+      // default generation profile, as a consultant would (open questions go on their assumptions, recorded).
+      if (!out && (!opts.generate_specs || staleAnalysisStepsRef.current().length)) out = await runAllRef.current();
+      else if (!out) out = { ok: true, step: 'analysis_current' };
+      let specResult = null;
+      if (out?.ok && opts.generate_specs) {
+        await reportAutorun(ar.job, 'running', 'specs');
+        await sleep(1500);
+        const started = new Date().toISOString();
+        try {
+          genGateOverrideRef.current = false;
+          if (!genGatesRef.current()) out = { ok: false, step: 'specs', error: L('The generation checks did not pass.', 'Las comprobaciones previas a la generación no pasaron.') };
+          else {
+            await sleep(1500);   // the acknowledged questions reach the next render
+            await specGenRef.current({ genProfile: resolveGenProfile(ssCtx.settings) });
+            await sleep(1500);
+            let nn = notesRef.current ?? {};
+            try {
+              const { data: row } = await supabase.from('case_specifications').select('notes').eq('case_id', caseData.id).maybeSingle();
+              if (row?.notes) nn = JSON.parse(row.notes);
+            } catch (_) { /* keep the notes on screen */ }
+            const generated = String(nn.specGeneratedAt ?? '') >= started;
+            specResult = { generated, hours: specHoursFromNotes(nn), specs: ['specA', 'specB', 'specC', 'specD'].filter(k => String(nn[k] ?? '').trim()).map(k => k.slice(-1)) };
+            out = generated ? { ok: true, step: 'specs' } : { ok: false, step: 'specs' };
+          }
+        } catch (e) { out = { ok: false, step: 'specs', error: e?.message ?? String(e) }; }
+      }
       await sleep(800);   // let the last step's state settle
       const n = notesRef.current ?? {};
       const meta = n.analysisMeta ?? {};
       const detail = {
+        ...(specResult ? { specs: specResult } : {}),
         steps: Object.fromEntries(ANALYSIS_ORDER.filter(analysisStepOn).map(s => [s, meta[s]?.at ?? null])),
         requirements: Array.isArray(n.requirements) ? n.requirements.length : null,
         questions: Array.isArray(n.questions) ? n.questions.filter(q => q.status !== 'discarded').length : null,
