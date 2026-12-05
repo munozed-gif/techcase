@@ -30,7 +30,23 @@ export const DEFAULT_COMMERCIALS = {
   validDays: 30,
   startDate: "",
   notes: "",
+  // Cases with customer questions still open are priced on their assumptions: mark their lines "preliminary"
+  // and add the annex of assumptions and open questions (with the link to answer them online).
+  markPreliminary: true,
 };
+
+/**
+ * Open customer questions of a case (notes.questions): 'open' or 'acknowledged' (generated on their assumption).
+ * Returns { preliminary, open: [{id, text, assumption}], answered }.
+ */
+export function preliminaryInfo(notes) {
+  let n = notes;
+  if (typeof n === "string") { try { n = JSON.parse(n); } catch { n = null; } }
+  const qs = Array.isArray(n?.questions) ? n.questions : [];
+  const open = qs.filter(q => q && (q.status === "open" || q.status === "acknowledged") && String(q.text ?? "").trim())
+    .map(q => ({ id: q.id, text: String(q.text).trim(), assumption: String(q.assumption ?? "").trim() }));
+  return { preliminary: open.length > 0, open, answered: qs.filter(q => q?.status === "answered").length };
+}
 
 const round2 = n => Math.round((Number(n) || 0) * 100) / 100;
 const round1 = n => Math.round((Number(n) || 0) * 10) / 10;
@@ -100,6 +116,7 @@ export function computeTotals(cases, commercials, cfg, currency) {
     const arenaAmount = round2(h.arena * rate);
     const line = { id: cs.id, title: cs.title, seniority: cs.expected_seniority || "mid", rate,
       hoursStandard: h.standard, hoursArena: h.arena, activities: h.activities, hoursSource: h.source, stdAmount, arenaAmount,
+      preliminary: c.markPreliminary !== false && !!cs.prelim?.preliminary, openQuestions: cs.prelim?.open?.length ?? 0,
       amount: c.basis === "standard" ? stdAmount : arenaAmount };
     out.lines.push(line);
     stdSub += stdAmount; arenaSub += arenaAmount; hStd += h.standard; hArena += h.arena;
@@ -141,7 +158,9 @@ export function investmentMarkdown(totals, commercials, lang = "en") {
     cmp: "Estimate comparison", std: "Standard estimate", arena: "Arena estimate", save: "Arena saving",
   };
   const c = { ...DEFAULT_COMMERCIALS, ...(commercials ?? {}) };
-  const rows = totals.lines.map(l => `| ${l.title} | ${h(l.hoursStandard)} | ${h(l.hoursArena)} | ${m(l.rate)} | ${m(l.amount)} |`);
+  const anyPrelim = totals.lines.some(l => l.preliminary);
+  const mark = es ? " *(preliminar)*" : " *(preliminary)*";
+  const rows = totals.lines.map(l => `| ${l.title}${l.preliminary ? mark : ""} | ${h(l.hoursStandard)} | ${h(l.hoursArena)} | ${m(l.rate)} | ${m(l.amount)} |`);
   const extra = [];
   extra.push(`| ${L.sub} | ${h(totals.hoursStandard)} | ${h(totals.hoursArena)} |  | ${m(totals.subtotal)} |`);
   if (totals.contingency) extra.push(`| ${L.cont} (${c.contingencyPct}%) |  |  |  | ${m(totals.contingency)} |`);
@@ -155,7 +174,33 @@ export function investmentMarkdown(totals, commercials, lang = "en") {
     `| ${L.arena} | ${h(totals.hoursArena)} | ${m(totals.arenaSubtotal)} |`,
     ...(totals.savings > 0 ? [`| ${L.save} | ${h(totals.hoursStandard - totals.hoursArena)} | ${m(totals.savings)} |`] : []),
   ];
-  return [L.title, L.intro, "", L.hdr, "|---|---|---|---|---|", ...rows, ...extra, "", ...cmp].join("\n");
+  const prelimNote = anyPrelim ? ["", es
+    ? "*(preliminar)* Estimación preliminar: el caso tiene preguntas al cliente sin responder y se estimó con los supuestos indicados en el anexo «Supuestos y preguntas pendientes». Las horas y el importe se confirman o ajustan al recibir las respuestas."
+    : "*(preliminary)* Preliminary estimate: the case has customer questions still unanswered and was estimated on the assumptions listed in the annex \"Assumptions and open questions\". Hours and amount are confirmed or adjusted once the answers are received."] : [];
+  return [L.title, L.intro, "", L.hdr, "|---|---|---|---|---|", ...rows, ...extra, ...prelimNote, "", ...cmp].join("\n");
+}
+
+/**
+ * Annex "Assumptions and open questions": for each preliminary case, its open questions with the assumption the
+ * estimate used, and the link to answer them online when one was created. cases: [{title, prelim, link}].
+ */
+export function assumptionsAnnexMarkdown(cases, lang = "en") {
+  const es = lang === "es";
+  const list = (cases ?? []).filter(c => c.prelim?.preliminary);
+  if (!list.length) return "";
+  const out = [es ? "## Supuestos y preguntas pendientes" : "## Assumptions and open questions",
+    es ? "Las estimaciones marcadas como preliminares se calcularon con los supuestos siguientes. Responder estas preguntas permite confirmar o ajustar las horas de cada caso."
+       : "The estimates marked as preliminary were calculated on the assumptions below. Answering these questions lets us confirm or adjust the hours of each case."];
+  for (const c of list) {
+    const n = c.prelim.open.length;
+    out.push("", `### ${c.title}`, es ? `${n} pregunta${n === 1 ? "" : "s"} abierta${n === 1 ? "" : "s"}.` : `${n} open question${n === 1 ? "" : "s"}.`);
+    if (c.link) out.push(es ? `Responder en línea: ${c.link}` : `Answer online: ${c.link}`);
+    out.push("");
+    for (const q of c.prelim.open) {
+      out.push(`- **${q.id ?? "?"}** ${q.text}${q.assumption ? (es ? ` — *Supuesto:* ${q.assumption}` : ` — *Assumption:* ${q.assumption}`) : ""}`);
+    }
+  }
+  return out.join("\n");
 }
 
 /** Insert the investment section where the AI left [[INVESTMENT]], or before Assumptions / at the end. */

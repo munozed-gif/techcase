@@ -13,11 +13,11 @@ import { supabase } from "../lib/supabase.js";
 import { docLinkClick, wireDocFrame, withHtmlLinks, fixDocLinks } from "../lib/openDoc.js";
 import { useT } from "../i18n/index.jsx";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
-import { callClaude, buildEmailHtml, sendEmail, logEvent } from "../lib/utils.js";
+import { callClaude, buildEmailHtml, sendEmail, logEvent, publicAppOrigin } from "../lib/utils.js";
 import { costConfig, caseCurrency, fmtMoney, COMMON_CURRENCIES, fromUsd } from "../lib/costs.js";
 import {
   PROPOSAL_STATUS_META, OPEN_PROPOSAL_STATUSES, DEFAULT_COMMERCIALS, computeTotals, investmentMarkdown,
-  mergeInvestment, buildProposalHtml, htmlToText, caseHours, specHoursFromNotes,
+  mergeInvestment, buildProposalHtml, htmlToText, caseHours, specHoursFromNotes, preliminaryInfo, assumptionsAnnexMarkdown,
 } from "../lib/proposals.js";
 import { deckPrompt, parseDeck, buildDeckHtml, introSlides } from "../lib/proposalDeck.js";
 import { PREVIEW_KEY } from "../views/ProposalReviewView.jsx";
@@ -49,6 +49,7 @@ export function ProjectProposalsTab({ project, auth }) {
   const [specs, setSpecs] = useState({});     // caseId → spec row
   const [docs, setDocs] = useState({});       // caseId → documents
   const [assigned, setAssigned] = useState(new Set());
+  const [qLinks, setQLinks] = useState({});   // caseId → token of the online questions page
   const [customer, setCustomer] = useState(null);
   const [partner, setPartner] = useState(null);
   const [profileRate, setProfileRate] = useState(null); // author's consultant-profile hourly rate (USD)
@@ -73,7 +74,7 @@ export function ProjectProposalsTab({ project, auth }) {
         ids.length ? supabase.from("case_activities").select("case_id, title, phase, est_hours, est_hours_manual, start_date_plan, end_date_plan, sort_order").in("case_id", ids).or("status.is.null,status.neq.superseded").order("sort_order") : { data: [] },
         ids.length ? supabase.from("case_specifications").select("case_id, status, mode, content, notes").in("case_id", ids) : { data: [] },
         ids.length ? supabase.from("case_documents").select("id, case_id, file_name, file_url, file_type, notes, created_at").in("case_id", ids).order("created_at", { ascending: false }) : { data: [] },
-        ids.length ? supabase.from("case_assignments").select("case_id, is_active").in("case_id", ids) : { data: [] },
+        ids.length ? supabase.from("case_assignments").select("case_id, is_active, consultant_id").in("case_id", ids) : { data: [] },
         project.customer_id ? supabase.from("customers").select("id, name, contact_name, contact_email, currency").eq("id", project.customer_id).maybeSingle() : { data: null },
         project.partner_id ? supabase.from("partners").select("id, name, service_plans, logo_url, website, country, about, specialties").eq("id", project.partner_id).maybeSingle() : { data: null },
       ]);
@@ -83,7 +84,21 @@ export function ProjectProposalsTab({ project, auth }) {
       setActs(group(a));
       setSpecs(Object.fromEntries((sp ?? []).map(s => [s.case_id, s])));
       setDocs(group(d));
-      setAssigned(new Set((asg ?? []).filter(x => x.is_active !== false).map(x => x.case_id)));
+      // A case assigned to a consultant of the project's partner (the team that delivers it) can still be proposed;
+      // only cases taken by someone outside the partner are blocked (same rule as proposal_set_cases).
+      let members = new Set();
+      if (project.partner_id) {
+        const { data: pm } = await supabase.from("partner_members").select("user_id").eq("partner_id", project.partner_id);
+        members = new Set((pm ?? []).map(x => x.user_id));
+      }
+      setAssigned(new Set((asg ?? []).filter(x => x.is_active !== false && !members.has(x.consultant_id)).map(x => x.case_id)));
+      // Online questions links (customer answers the open questions): the latest one of each case, for the annex.
+      if (ids.length) {
+        const { data: ql } = await supabase.from("spec_question_links").select("case_id, token, status, expires_at, created_at").in("case_id", ids).order("created_at", { ascending: false });
+        const latest = {};
+        for (const l of ql ?? []) if (!latest[l.case_id] && l.status !== "answered" && (!l.expires_at || new Date(l.expires_at) > new Date())) latest[l.case_id] = l.token;
+        setQLinks(latest);
+      }
       setCustomer(cust.data ?? null);
       setPartner(part.data ?? null);
     } catch (e) { setError(e.message); }
@@ -112,7 +127,7 @@ export function ProjectProposalsTab({ project, auth }) {
 
   const open = proposals.find(p => p.id === openId);
   const catalog = useMemo(() => resolveCatalog(partner?.service_plans ?? null, ss.settings?.service_plans_default ?? null), [partner, ss.settings]);
-  const ctx = { project, auth, cfg, cases, acts, specs, docs, assigned, customer, partner, proposals, L, es, lang, settings: ss.settings, profileRate, catalog };
+  const ctx = { project, auth, cfg, cases, acts, specs, docs, assigned, qLinks, customer, partner, proposals, L, es, lang, settings: ss.settings, profileRate, catalog };
 
   if (loading) return <div className="py-10 flex justify-center"><Loader2 className="animate-spin text-gray-400" /></div>;
 
@@ -185,7 +200,7 @@ function Banner({ children, tone = "red" }) {
 
 // ─── Editor ────────────────────────────────────────────────────────────────
 function ProposalEditor({ proposal, ctx, onBack, onChange, onOpen }) {
-  const { project, auth, cfg, cases, acts, specs, docs, assigned, customer, partner, proposals, L, es, settings, catalog } = ctx;
+  const { project, auth, cfg, cases, acts, specs, docs, assigned, qLinks, customer, partner, proposals, L, es, settings, catalog } = ctx;
   const [p, setP] = useState(proposal);
   const [step, setStep] = useState(proposal.status === "draft" ? (proposal.html ? "send" : proposal.case_ids.length ? "sources" : "cases") : "view");
   const [busy, setBusy] = useState(null);
@@ -225,7 +240,8 @@ function ProposalEditor({ proposal, ctx, onBack, onChange, onOpen }) {
   const commercials = { ...DEFAULT_COMMERCIALS, ...(p.commercials ?? {}) };
   const proposalType = commercials.proposalType || "cases";   // 'cases' (hourly) | 'plan' (UE) | 'on_demand'
   const isService = proposalType !== "cases";
-  const caseTotals = useMemo(() => computeTotals(propCases.map(c => ({ ...c, activities: acts[c.id] ?? [], specHours: specHoursOf(c.id) })), commercials, cfg, p.currency),
+  const prelimOf = id => preliminaryInfo(specs[id]?.notes);
+  const caseTotals = useMemo(() => computeTotals(propCases.map(c => ({ ...c, activities: acts[c.id] ?? [], specHours: specHoursOf(c.id), prelim: prelimOf(c.id) })), commercials, cfg, p.currency),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [p.case_ids, p.commercials, p.currency, cfg, acts]);
   const totals = useMemo(() => {
@@ -401,6 +417,14 @@ ${commercials.notes ? `Additional notes from the consultant: ${clip(commercials.
     return fmtMoney(totals.total, p.currency, lang);
   }
 
+  // Annex of assumptions and open questions of the preliminary cases (Commercial terms → mark preliminary).
+  function annexMd() {
+    if (isService || commercials.markPreliminary === false) return "";
+    const origin = publicAppOrigin();
+    const a = assumptionsAnnexMarkdown(propCases.map(c => ({ title: c.title, prelim: prelimOf(c.id), link: qLinks?.[c.id] ? `${origin}/questions/${qLinks[c.id]}` : null })), lang);
+    return a ? `\n\n${a}` : "";
+  }
+
   function attachmentsList() {
     return propCases.flatMap(c => (docs[c.id] ?? []).filter(d => (p.sources?.[c.id]?.attach ?? []).includes(d.id))
       .map(d => ({ doc_id: d.id, case_id: c.id, case_title: c.title, file_name: d.file_name, file_url: d.file_url, file_type: d.file_type })));
@@ -411,7 +435,7 @@ ${commercials.notes ? `Additional notes from the consultant: ${clip(commercials.
       ? mergeServiceSections(narrative, {
           investment: servicePlanMarkdown(totals, catalog, lang), sla: slaMarkdown(catalog, lang), premises: premisesMarkdown(catalog, lang),
         })
-      : mergeInvestment(narrative, investmentMarkdown(totals, commercials, lang));
+      : mergeInvestment(narrative, investmentMarkdown(totals, commercials, lang)) + annexMd();
     const attachments = attachmentsList();
     const validUntil = p.valid_until || new Date(Date.now() + (Number(commercials.validDays) || 30) * 86400000).toISOString().slice(0, 10);
     const dfmt = d => new Date(d + (d.length === 10 ? "T12:00:00" : "")).toLocaleDateString(pes ? "es-MX" : "en-US", { year: "numeric", month: "long", day: "numeric" });
@@ -717,7 +741,8 @@ Rules: NEVER write prices, rates, amounts or hours (the platform adds the hours)
                     onChange={() => setSelected(s => { const n = new Set(s); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-gray-900 truncate">{c.title}</p>
-                    <p className="text-xs text-gray-500">{statusLabel(c.status)} · {c.area_sap ?? "—"} · {L("spec", "spec")} {specs[c.id]?.content ? "✓" : "—"} · {L("plan", "plan")} {h.activities ? `${h.activities} ${L("activities", "actividades")}` : "—"}</p>
+                    <p className="text-xs text-gray-500">{statusLabel(c.status)} · {c.area_sap ?? "—"} · {L("spec", "spec")} {specs[c.id]?.content ? "✓" : "—"} · {L("plan", "plan")} {h.activities ? `${h.activities} ${L("activities", "actividades")}` : "—"}
+                      {(() => { const n = preliminaryInfo(specs[c.id]?.notes).open.length; return n ? <span className="ml-1 text-amber-700 dark:text-amber-300">· {L(`preliminary — ${n} open question${n === 1 ? "" : "s"}`, `preliminar — ${n} pregunta${n === 1 ? "" : "s"} abierta${n === 1 ? "" : "s"}`)}</span> : null; })()}</p>
                   </div>
                   <div className="text-right text-xs whitespace-nowrap">
                     <div className="text-gray-500">{L("Standard", "Estándar")} <b className="text-gray-900">{h.standard} h</b></div>
@@ -1367,6 +1392,21 @@ function CaseTermsStep({ p, setP, totals, propCases, cfg, L, lang, profileRate, 
         <Num label={L("Discount", "Descuento")} suffix="%" value={c.discountPct} onChange={v => setC({ discountPct: v })} />
         <Num label={L("Taxes", "Impuestos")} suffix="%" value={c.taxPct} onChange={v => setC({ taxPct: v })} />
         <Num label={L("Valid for", "Vigencia")} suffix={L("days", "días")} value={c.validDays} onChange={v => setC({ validDays: v })} />
+        {(() => {
+          const pre = (totals.lines ?? []).filter(l => l.preliminary || (c.markPreliminary === false && l.openQuestions));
+          const anyOpen = (totals.lines ?? []).some(l => l.openQuestions);
+          return anyOpen ? (
+            <label className="md:col-span-2 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 cursor-pointer">
+              <input type="checkbox" className="mt-0.5" checked={c.markPreliminary !== false} onChange={e => setC({ markPreliminary: e.target.checked })} />
+              <span>
+                <b>{L("Mark estimates with open questions as preliminary", "Marcar como preliminares las estimaciones con preguntas abiertas")}</b>
+                <span className="block mt-0.5">{L(
+                  `${pre.length} case(s) have customer questions still unanswered (${pre.reduce((n, l) => n + (l.openQuestions || 0), 0)} in total). Their lines show "(preliminary)", a note explains it under the investment table, and the document adds the annex "Assumptions and open questions" with the assumption of each question and the link to answer them online (when the questions were sent).`,
+                  `${pre.length} caso(s) tienen preguntas al cliente sin responder (${pre.reduce((n, l) => n + (l.openQuestions || 0), 0)} en total). Sus líneas llevan «(preliminar)», una nota lo explica bajo la tabla de inversión y el documento añade el anexo «Supuestos y preguntas pendientes» con el supuesto de cada pregunta y el enlace para responderlas en línea (si las preguntas ya se enviaron).`)}</span>
+              </span>
+            </label>
+          ) : null;
+        })()}
         <label className="block md:col-span-2">
           <span className="text-xs font-medium text-gray-600">{L("Payment terms", "Condiciones de pago")}</span>
           <input value={c.paymentTerms} onChange={e => setC({ paymentTerms: e.target.value })} className="mt-1 w-full border border-gray-200 rounded-xl px-3 py-2 text-sm" />
