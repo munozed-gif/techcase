@@ -383,9 +383,11 @@ export default function ProposalReviewView({ token, embedded = false, defaultNam
 // from the server, so the page works for drafts and the link is never opened for the customer.
 export const PREVIEW_KEY = id => `arena_proposal_preview_${id}`;
 
-export function ProposalPreviewPage({ id }) {
-  const read = () => { try { return JSON.parse(localStorage.getItem(PREVIEW_KEY(id)) ?? "null"); } catch { return null; } };
+// data / onClose: shown inside the editor (phones, installed app), where a new tab does not share the browser storage.
+export function ProposalPreviewPage({ id, data: inline = null, onClose = null }) {
+  const read = () => inline ?? (() => { try { return JSON.parse(localStorage.getItem(PREVIEW_KEY(id)) ?? "null"); } catch { return null; } })();
   const [data, setData] = useState(read);
+  useEffect(() => { if (inline) setData(inline); }, [inline]);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     const onStorage = e => { if (e.key === PREVIEW_KEY(id)) setData(read()); };   // editor opened the preview again
@@ -417,6 +419,11 @@ export function ProposalPreviewPage({ id }) {
             <button onClick={() => { navigator.clipboard?.writeText(_link); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
               className="text-gray-300 hover:text-white p-1.5" title={es ? "Copiar enlace" : "Copy link"}>{copied ? <Check size={15} /> : <Copy size={15} />}</button>
           </div>
+        )}
+        {onClose && (
+          <button onClick={onClose} className="ml-auto text-xs font-semibold text-white bg-white/10 hover:bg-white/20 rounded-lg px-3 py-1.5">
+            {es ? "Cerrar vista previa" : "Close preview"}
+          </button>
         )}
       </div>
       <ProposalReviewView key={_at} preview={preview} token={null} />

@@ -20,7 +20,7 @@ import {
   mergeInvestment, buildProposalHtml, htmlToText, caseHours, specHoursFromNotes, preliminaryInfo, caseAnnexInfo, cleanCoreAnnexMarkdown, assumptionsAnnexMarkdown,
 } from "../lib/proposals.js";
 import { deckPrompt, parseDeck, buildDeckHtml, introSlides } from "../lib/proposalDeck.js";
-import { PREVIEW_KEY } from "../views/ProposalReviewView.jsx";
+import { PREVIEW_KEY, ProposalPreviewPage } from "../views/ProposalReviewView.jsx";
 import { STATUS_LABEL_KEYS } from "../lib/uiUtils.jsx";
 import { resolveCatalog, computeServiceTotals, servicePlanMarkdown, slaMarkdown, premisesMarkdown, mergeServiceSections, termName } from "../lib/servicePlans.js";
 
@@ -216,6 +216,7 @@ function ProposalEditor({ proposal, ctx, onBack, onChange, onOpen }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = () => setRefreshKey(k => k + 1);
   const isDraft = p.status === "draft";
+  const [inlinePreview, setInlinePreview] = useState(null);   // customer preview over the editor (phones)
   const lang = p.language || "en";
   const pes = lang === "es";
 
@@ -499,7 +500,11 @@ ${commercials.notes ? `Additional notes from the consultant: ${clip(commercials.
   // customer page with it (/proposal-preview/:id). The tab is opened first so popup blockers allow it.
   // r = a recipient → exactly what that person will see (their cards, and whether they can decide).
   function openCustomerPreview(r = null) {
-    const w = window.open("", "_blank");
+    // Phones and the installed app: a new tab does not share this storage (the preview would be empty), so the
+    // customer page opens over the editor instead.
+    const inline = typeof window !== "undefined" && (window.matchMedia?.("(max-width: 900px)").matches
+      || window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true);
+    const w = inline ? null : window.open("", "_blank");
     const avail = { proposal: !!p.html, deck: !!p.deck?.slides?.length, summary: !!p.summary_html, attachments: attachmentsList().length > 0 };
     const st = r && r.email !== undefined ? recipientSettings(r, avail) : null;
     const d = st?.docs ?? { proposal: true, deck: true, summary: true, attachments: true };
@@ -513,6 +518,7 @@ ${commercials.notes ? `Additional notes from the consultant: ${clip(commercials.
       project_name: project.name, partner_name: partner?.name ?? null, customer_name: customer?.name ?? null,
       _link: st ? `${proposalLink("…")} (${L("personal link, created when sending", "enlace personal, se crea al enviar")})` : proposalLink(p.token), _draft: isDraft, _at: Date.now(),
     };
+    if (inline) { setInlinePreview(data); return; }
     try { localStorage.setItem(PREVIEW_KEY(p.id), JSON.stringify(data)); }
     catch { setError(L("The browser did not allow the preview (storage full or blocked).", "El navegador no permitió la vista previa (almacenamiento lleno o bloqueado).")); w?.close(); return; }
     const url = `${window.location.origin}/proposal-preview/${p.id}`;
@@ -894,6 +900,11 @@ Rules: NEVER write prices, rates, amounts or hours (the platform adds the hours)
       )}
 
       {/* Proposal document (collapsible) — in the document step it is already shown with its editor */}
+      {inlinePreview && (
+        <div className="fixed inset-0 z-[200] overflow-y-auto" style={{ background: "#0B0F1A" }}>
+          <ProposalPreviewPage id={p.id} data={inlinePreview} onClose={() => setInlinePreview(null)} />
+        </div>
+      )}
       {isDraft && step === "send" && <RecipientsPanel p={p} setP={setP} L={L} attachments={attachmentsList()} onPreview={openCustomerPreview} />}
       {isDraft && step === "send" && <AttachmentsPanel attachments={attachmentsList()} L={L} />}
       {p.html && isDraft && step === "send" && <DocPanel p={p} L={L} />}
