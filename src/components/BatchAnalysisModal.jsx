@@ -8,7 +8,7 @@ import { enqueueAnalysis, cancelAnalysisJobs, latestAnalysisJobs, analysisRunner
 
 const CLOSED = new Set(['completed', 'closed', 'cancelled']);
 
-export default function BatchAnalysisModal({ cases, onClose, onOpenCase }) {
+export default function BatchAnalysisModal({ cases, onClose, onOpenCase, isAdmin = false }) {
   const { lang } = useT();
   const L = (en, es) => (lang === 'es' ? es : en);
   const list = useMemo(() => (cases ?? []).filter(c => !CLOSED.has(c.status)).sort((a, b) => String(a.title).localeCompare(String(b.title))), [cases]);
@@ -17,6 +17,7 @@ export default function BatchAnalysisModal({ cases, onClose, onOpenCase }) {
   const [sel, setSel] = useState(() => new Set());
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
+  const [reopenSpec, setReopenSpec] = useState(false);   // admins: reopen approved specs (new version) before the analysis
 
   async function refresh() {
     try {
@@ -36,7 +37,7 @@ export default function BatchAnalysisModal({ cases, onClose, onOpenCase }) {
     if (!ids.length) return;
     setBusy(true); setMsg(null);
     try {
-      const created = await enqueueAnalysis(ids);
+      const created = await enqueueAnalysis(ids, { reopen_spec: isAdmin && reopenSpec });
       setMsg({ text: L(`${created.length} case(s) queued.`, `${created.length} caso(s) en cola.`) });
       setSel(new Set());
       await refresh();
@@ -135,7 +136,15 @@ export default function BatchAnalysisModal({ cases, onClose, onOpenCase }) {
 
         {msg && <div className={`mx-5 mb-2 text-xs rounded-lg px-3 py-2 ${msg.error ? 'bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300' : 'bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-300'}`}>{msg.text}</div>}
         <div className="flex items-center justify-between gap-2 px-5 py-4 border-t border-gray-100 dark:border-gray-800">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-3">
+            {isAdmin && (
+              <label className="inline-flex items-center gap-1.5 text-xs text-gray-700 dark:text-gray-300 cursor-pointer"
+                title={L('For cases whose spec is already approved: the approved version is saved in Documents, the spec goes back to draft (it must be approved again) and the analysis is run. The case stage does not change.',
+                  'Para casos con la spec ya aprobada: la versión aprobada se guarda en Documentos, la spec vuelve a borrador (deberá aprobarse de nuevo) y se ejecuta el análisis. La etapa del caso no cambia.')}>
+                <input type="checkbox" checked={reopenSpec} onChange={e => setReopenSpec(e.target.checked)} />
+                {L('Reopen approved specs (new version)', 'Reabrir specs aprobadas (nueva versión)')}
+              </label>
+            )}
             <button onClick={refresh} className="text-xs text-gray-500 hover:text-gray-700 inline-flex items-center gap-1"><RefreshCw size={12} />{L('Refresh', 'Actualizar')}</button>
             {queuedCount > 0 && <button onClick={cancelQueued} disabled={busy} className="text-xs text-red-600 hover:text-red-700 inline-flex items-center gap-1"><Ban size={12} />{L(`Cancel queued (${queuedCount})`, `Cancelar en cola (${queuedCount})`)}</button>}
           </div>

@@ -35,8 +35,11 @@ export async function reportAutorun(job, status, step = null, error = null, deta
 }
 
 /** Platform: queue the analysis of these cases (skips cases already queued or running). */
-export async function enqueueAnalysis(caseIds) {
-  const { data, error } = await supabase.rpc('analysis_jobs_enqueue', { p_cases: caseIds, p_via: 'platform' });
+export async function enqueueAnalysis(caseIds, options = {}) {
+  // reopen_spec (admins): reopen each approved spec as a new version before its analysis.
+  const { data, error } = options.reopen_spec
+    ? await supabase.rpc('analysis_jobs_enqueue_with', { p_cases: caseIds, p_options: { reopen_spec: true } })
+    : await supabase.rpc('analysis_jobs_enqueue', { p_cases: caseIds, p_via: 'platform' });
   if (error) throw error;
   return data ?? [];
 }

@@ -2955,7 +2955,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
         {/* Cases */}
         {tab.id === "cases" && (
           <div>
-            {showBatchAnalysis && <BatchAnalysisModal cases={projCases} onClose={() => setShowBatchAnalysis(false)} />}
+            {showBatchAnalysis && <BatchAnalysisModal cases={projCases} isAdmin={!!auth.isAdmin} onClose={() => setShowBatchAnalysis(false)} />}
             <div className="flex items-center justify-between mb-4">
               <span className="text-sm font-semibold text-gray-900">
                 {t(projCases.length !== 1 ? "proj.cases_in_many" : "proj.cases_in_one").replace("{n}", projCases.length)}
