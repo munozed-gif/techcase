@@ -57,7 +57,7 @@ export default function BatchAnalysisModal({ cases, onClose, onOpenCase, isAdmin
   const fmt = iso => { try { return new Date(iso).toLocaleString(lang === 'es' ? 'es' : 'en', { dateStyle: 'short', timeStyle: 'short' }); } catch { return ''; } };
   const STEP = { start: L('starting', 'iniciando'), summary: L('analysis summary', 'resumen del análisis'), coverage: L('standard coverage', 'verificación del estándar'),
     validation: L('proposal validation', 'validación de la propuesta'), requirements: L('requirements checklist', 'checklist de requerimientos'),
-    clean_core: 'Clean Core', questions: L('questions', 'preguntas'), reopen_spec: L('reopen the approved spec', 'reabrir la spec aprobada'), specs: L('spec generation', 'generación de specs'), analysis_current: L('analysis', 'análisis'), error: L('error', 'error'), busy: L('already running', 'ya en ejecución') };
+    clean_core: 'Clean Core', questions: L('questions', 'preguntas'), reopen_spec: L('reopen the approved spec', 'reabrir la spec aprobada'), specs: L('spec generation', 'generación de specs'), recalc_hours: L('hours recalculation', 'recálculo de horas'), analysis_current: L('analysis', 'análisis'), error: L('error', 'error'), busy: L('already running', 'ya en ejecución') };
   function badge(j) {
     if (!j) return <span className="text-[11px] text-gray-400">{L('Not queued', 'Sin ejecutar')}</span>;
     const map = {

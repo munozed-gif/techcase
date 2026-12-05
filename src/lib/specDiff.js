@@ -10,6 +10,11 @@ const ANY_HEADING = /^(#{1,4}\s+\S|\d+\.\s+[A-ZÁÉÍÓÚ])/;
 // Order matters: specific multi-word types first ("message class" is not a class, "table type"
 // is DDIC, not a table, "function module" is not a module of another kind).
 const KINDS = [
+  // ABAP Cloud / RAP artifacts first: their type names ("IAM App", "Service Definition", "Job Template"…) would
+  // otherwise fall into Fiori app, service or program and get those hours.
+  ['launchpad', /\biam\b|business catalog|cat[aá]logo de negocio|business role|rol de negocio|job catalog|job template|plantilla de(l)? job|entrada de cat[aá]logo|launchpad|\bspace\b|\btile\b|mosaico/i],
+  ['auth',      /objeto de autorizaci|authorization object|campo de autorizaci|authorization field|clase de objeto de autorizaci|authorization object class/i],
+  ['cds',       /\bcds\b|view entity|projection view|abstract entity|custom entity|access control|\bdcl\b|metadata extension|\bddlx\b|behaviou?r definition|\bbdef\b|service definition|definici[oó]n de servicio|value help/i],
   ['message',   /mensaje|message class|message text/i],
   ['function',  /m[oó]dulo de funci[oó]n|function module/i],
   ['ddic',      /estructura|structure|tipo de tabla|table type|elemento de datos|data element|dominio|domain|ddic/i],
@@ -18,7 +23,7 @@ const KINDS = [
   ['enhancement', /badi|ampliaci[oó]n|enhancement|user[- ]?exit|implementaci[oó]n/i],
   ['table',     /tabla|table|\bvista\b.*mantenimiento|sm30/i],
   ['class',     /clase|class/i],
-  ['program',   /programa|report|\bjob\b/i],
+  ['program',   /programa|\breport\b|\bjob\b/i],
   ['report',    /\balv\b|reporte/i],
   ['auth',      /autorizaci[oó]n|authorization|\brol(es)?\b|pfcg|\brole/i],
   ['integration', /iflow|cpi|integration suite|integraci[oó]n|interfaz/i],
@@ -32,6 +37,7 @@ export const KIND_LABEL = {
   auth: ['Authorization / role', 'Autorización / rol'], integration: ['Integration (iFlow)', 'Integración (iFlow)'], config: ['Configuration', 'Configuración'],
   ddic: ['DDIC structure', 'Estructura DDIC'], message: ['Message class', 'Clase de mensajes'], function: ['Function module', 'Módulo de función'],
   transaction: ['Transaction', 'Transacción'], form: ['Form', 'Formulario'],
+  cds: ['CDS / RAP definition', 'Definición CDS / RAP'], launchpad: ['Launchpad / IAM / job artifact', 'Artefacto launchpad / IAM / job'],
 };
 
 const matchKind = text => KINDS.find(([, re]) => re.test(text))?.[0] ?? null;

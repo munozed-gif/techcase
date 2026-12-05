@@ -1946,6 +1946,10 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   genGatesRef.current = () => generationGateOk() && openQuestionsOk();
   const staleAnalysisStepsRef = useRef(null);
   staleAnalysisStepsRef.current = () => staleAnalysisSteps();
+  const recalcRef = useRef(null);
+  recalcRef.current = () => applyHoursRecalc();
+  const specTextsRef = useRef(null);
+  specTextsRef.current = () => ({ a: aiSpecA, c: aiSpecC });
   // ── Queued analysis (analysis_jobs): opened by the analysis runner with ?case=<id>&autorun=<job> ──
   // Runs the same "Run all analysis" a consultant runs here and reports the result to the job.
   const autorunStartedRef = useRef(false);
@@ -1977,9 +1981,29 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
       } catch (e) { out = { ok: false, step: 'reopen_spec', error: e?.message ?? String(e) }; }
       // generate_specs: the analysis runs only when it is not current; then the specs are generated with the
       // default generation profile, as a consultant would (open questions go on their assumptions, recorded).
-      if (!out && (!opts.generate_specs || staleAnalysisStepsRef.current().length)) out = await runAllRef.current();
-      else if (!out) out = { ok: true, step: 'analysis_current' };
+      // recalc_hours alone: only the hours tables of the generated specs are recalculated (no analysis, no AI).
+      const onlyRecalc = opts.recalc_hours && !opts.generate_specs;
+      if (!out && !onlyRecalc && (!opts.generate_specs || staleAnalysisStepsRef.current().length)) out = await runAllRef.current();
+      else if (!out) out = { ok: true, step: onlyRecalc ? 'recalc_hours' : 'analysis_current' };
       let specResult = null;
+      if (out?.ok && onlyRecalc) {
+        await reportAutorun(ar.job, 'running', 'recalc_hours');
+        for (let i = 0; i < 20 && !specTextsRef.current().c && !specTextsRef.current().a; i++) await sleep(1000);
+        if (!specTextsRef.current().c && !specTextsRef.current().a) out = { ok: false, step: 'recalc_hours', error: L('The case has no generated spec to recalculate.', 'El caso no tiene una spec generada para recalcular.') };
+        else {
+          try {
+            await recalcRef.current();
+            await sleep(1500);
+            let nn = notesRef.current ?? {};
+            try {
+              const { data: row } = await supabase.from('case_specifications').select('notes').eq('case_id', caseData.id).order('created_at', { ascending: false }).limit(1).maybeSingle();
+              if (row?.notes) nn = JSON.parse(row.notes);
+            } catch (_) { /* keep the notes on screen */ }
+            specResult = { generated: false, recalculated: true, hours: specHoursFromNotes(nn) };
+            out = { ok: true, step: 'recalc_hours' };
+          } catch (e) { out = { ok: false, step: 'recalc_hours', error: e?.message ?? String(e) }; }
+        }
+      }
       if (out?.ok && opts.generate_specs) {
         await reportAutorun(ar.job, 'running', 'specs');
         await sleep(1500);
@@ -3280,6 +3304,42 @@ ${md}`;
       : signoff?.at ? L('The spec changed after the sign-off. Sign it off again before sending it.', 'La spec cambió después de la firma. Fírmela de nuevo antes de enviarla.')
         : L('Sign off the spec before sending it to the customer.', 'Firme la spec antes de enviarla al cliente.'));
     return false;
+  }
+
+  // Recalculate the hours tables of Specs A / C (and D's estimate) with the hours catalog and the consultant's
+  // overrides — the hours panel's "Apply", also run by a queued job (recalc_hours) after the catalog changes.
+  async function applyHoursRecalc(next = hoursOverrides) {
+    const calc = withCalculatedHours({ a: aiSpecA, c: aiSpecC, d: aiSpecD }, next);
+    setHoursOverrides(next);
+    if (calc.a) setAiSpecA(calc.a);
+    if (calc.c) setAiSpecC(calc.c);
+    if (calc.d) setAiSpecD(calc.d);
+    const shown = selectedSpec === 'a' ? calc.a : calc.c;
+    if (shown) setAiContent(shown);
+    setSavedSpecUrls(prev => ({ ...prev, a: null, c: null, d: null }));
+    // Only the hours tables changed: a coverage check or generation review that was
+    // current stays current (they are about the requirements, not the hours).
+    const oldT = { a: aiSpecA, c: aiSpecC, d: aiSpecD }, newT = { a: calc.a ?? aiSpecA, c: calc.c ?? aiSpecC, d: calc.d ?? aiSpecD };
+    const covNext = { ...reqCoverage };
+    let covChanged = false;
+    for (const k of ['a', 'c']) {
+      const cv = covNext[k];
+      if (cv?.specHash && oldT[k] && cv.specHash === textHash(oldT[k]) && newT[k] !== oldT[k]) { covNext[k] = { ...cv, specHash: textHash(newT[k]) }; covChanged = true; }
+    }
+    let grNext = null;
+    if (genReview?.specHash && genReview.key && oldT[genReview.key] && genReview.specHash === textHash(oldT[genReview.key]) && newT[genReview.key] !== oldT[genReview.key]) {
+      grNext = { ...genReview, specHash: textHash(newT[genReview.key]) };
+    }
+    if (covChanged) setReqCoverage(covNext);
+    if (grNext) setGenReview(grNext);
+    let srNext = null;
+    if (solReview?.specHash && solReview.key && oldT[solReview.key] && solReview.specHash === textHash(oldT[solReview.key]) && newT[solReview.key] !== oldT[solReview.key]) {
+      srNext = { ...solReview, specHash: textHash(newT[solReview.key]) };
+      setSolReview(srNext);
+    }
+    try { await saveAiNotesPatch({ specA: newT.a, specC: newT.c, specD: newT.d, hoursOverrides: next, ...(covChanged ? { reqCoverage: covNext } : {}), ...(grNext ? { generationReview: grNext } : {}), ...(srNext ? { solutionReview: srNext } : {}) }); } catch (_) {}
+    // The documents attached to the case follow the recalculated specs.
+    await saveAllSpecsAsDocuments(newT.a, aiSpecB, newT.c, newT.d, sapCheck, proposalCheck, { keepPrototype: true }).catch(() => {});
   }
 
   // Rewrite the objects table and estimate of Specs A and C with calculated hours; Spec D (derived
@@ -9100,39 +9160,7 @@ ${sapObjResult}`;
                           <SpecHoursPanel
                             content={selectedSpec === 'a' ? aiSpecA : aiSpecC}
                             opts={hoursOpts()} overrides={hoursOverrides} readOnly={specApproved} L={L}
-                            onApply={async (next) => {
-                              const calc = withCalculatedHours({ a: aiSpecA, c: aiSpecC, d: aiSpecD }, next);
-                              setHoursOverrides(next);
-                              if (calc.a) setAiSpecA(calc.a);
-                              if (calc.c) setAiSpecC(calc.c);
-                              if (calc.d) setAiSpecD(calc.d);
-                              const shown = selectedSpec === 'a' ? calc.a : calc.c;
-                              if (shown) setAiContent(shown);
-                              setSavedSpecUrls(prev => ({ ...prev, a: null, c: null, d: null }));
-                              // Only the hours tables changed: a coverage check or generation review that was
-                              // current stays current (they are about the requirements, not the hours).
-                              const oldT = { a: aiSpecA, c: aiSpecC, d: aiSpecD }, newT = { a: calc.a ?? aiSpecA, c: calc.c ?? aiSpecC, d: calc.d ?? aiSpecD };
-                              const covNext = { ...reqCoverage };
-                              let covChanged = false;
-                              for (const k of ['a', 'c']) {
-                                const cv = covNext[k];
-                                if (cv?.specHash && oldT[k] && cv.specHash === textHash(oldT[k]) && newT[k] !== oldT[k]) { covNext[k] = { ...cv, specHash: textHash(newT[k]) }; covChanged = true; }
-                              }
-                              let grNext = null;
-                              if (genReview?.specHash && genReview.key && oldT[genReview.key] && genReview.specHash === textHash(oldT[genReview.key]) && newT[genReview.key] !== oldT[genReview.key]) {
-                                grNext = { ...genReview, specHash: textHash(newT[genReview.key]) };
-                              }
-                              if (covChanged) setReqCoverage(covNext);
-                              if (grNext) setGenReview(grNext);
-                              let srNext = null;
-                              if (solReview?.specHash && solReview.key && oldT[solReview.key] && solReview.specHash === textHash(oldT[solReview.key]) && newT[solReview.key] !== oldT[solReview.key]) {
-                                srNext = { ...solReview, specHash: textHash(newT[solReview.key]) };
-                                setSolReview(srNext);
-                              }
-                              try { await saveAiNotesPatch({ specA: newT.a, specC: newT.c, specD: newT.d, hoursOverrides: next, ...(covChanged ? { reqCoverage: covNext } : {}), ...(grNext ? { generationReview: grNext } : {}), ...(srNext ? { solutionReview: srNext } : {}) }); } catch (_) {}
-                              // The documents attached to the case follow the recalculated specs.
-                              await saveAllSpecsAsDocuments(newT.a, aiSpecB, newT.c, newT.d, sapCheck, proposalCheck, { keepPrototype: true }).catch(() => {});
-                            }} />
+                            onApply={applyHoursRecalc} />
                         )}
                         {selectedSpec && specHasFailed(selectedSpec) ? (
                           <div className="flex flex-col items-center py-10 gap-4">

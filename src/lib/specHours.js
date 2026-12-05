@@ -24,6 +24,8 @@ export const DEFAULT_SPEC_HOURS = {
     config:      { low: 3,   medium: 6,  high: 12 },
     transaction: { low: 1,   medium: 2,  high: 2 },
     form:        { low: 8,   medium: 16, high: 24 },
+    cds:         { low: 4,   medium: 8,  high: 16 },   // CDS view entities, projections, DCL, metadata extensions, BDEF, service definitions
+    launchpad:   { low: 1,   medium: 2,  high: 4 },    // IAM apps, business catalogs / roles, job catalog entries / templates
     other:       { low: 4,   medium: 8,  high: 16 },
   },
   analysis_pct: 15, analysis_min: 4,     // analysis & design: % of development, minimum hours
@@ -56,6 +58,7 @@ export function specHoursSettings(settings) {
 const KIND_TO_POLICY = {
   table: 'table', ddic: 'structure', message: 'message_class', class: 'class', enhancement: 'badi',
   program: 'program', report: 'report', function: 'function_module', service: 'odata', fiori: 'odata', form: 'smartform',
+  cds: 'cds_view',
 };
 const POLICY_TO_MODE = { 'ai-generate': 'auto', 'adt-create-only': 'semi', manual: 'manual' };
 
