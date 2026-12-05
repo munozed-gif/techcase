@@ -28,7 +28,7 @@ function buildEmailHtml(title: string, bodyHtml: string, ctaText = "", ctaUrl = 
   <table width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;margin-bottom:28px">
     <tr><td align="center" style="padding-bottom:10px"><img src="${LOGO}" width="72" height="72" alt="Arena" style="display:block;margin:0 auto"></td></tr>
     <tr><td align="center"><span style="font-size:26px;font-weight:800;color:#4F6EF7;letter-spacing:-0.04em">Arena</span>
-      <span style="font-size:14px;font-weight:600;color:#94a3b8;margin-left:6px;vertical-align:middle">Solutions Platform</span></td></tr>
+      <span style="font-size:14px;font-weight:600;color:#94a3b8;margin-left:6px;vertical-align:middle">Solutions Platform<sup style="font-size:.55em;vertical-align:super;line-height:0;margin-left:1px;font-weight:600">&trade;</sup></span></td></tr>
   </table>
   <table width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#0f1826;border-radius:18px;border:1px solid rgba(79,110,247,0.25);overflow:hidden">
     <tr><td style="background:linear-gradient(90deg,#4F6EF7 0%,#3b55d4 100%);height:4px;font-size:0;line-height:0">&nbsp;</td></tr>
@@ -38,7 +38,7 @@ function buildEmailHtml(title: string, bodyHtml: string, ctaText = "", ctaUrl = 
       ${cta}
     </td></tr>
     <tr><td style="background:#080d16;border-top:1px solid rgba(79,110,247,0.15);padding:16px 36px;text-align:center">
-      <p style="margin:0;font-size:12px;color:#334155">You received this because you have an account on <span style="color:#4F6EF7">Arena Solutions Platform</span>.
+      <p style="margin:0;font-size:12px;color:#334155">You received this because you have an account on <span style="color:#4F6EF7">Arena Solutions Platform<sup style="font-size:.55em;vertical-align:super;line-height:0;margin-left:1px;font-weight:600">&trade;</sup></span>.
       You can turn SLA emails off in Notifications → preferences.</p>
     </td></tr>
   </table>

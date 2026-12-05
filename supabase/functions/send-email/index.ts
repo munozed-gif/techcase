@@ -111,7 +111,7 @@ body { background-color: #0B0F1A !important; }
       <tr><td align="center">
         <div style="display:inline-block">
           <span style="font-family:'Plus Jakarta Sans',Arial,sans-serif;font-size:26px;font-weight:800;color:#4F6EF7;letter-spacing:-0.04em">Arena</span>
-          <span style="font-family:'Plus Jakarta Sans',Arial,sans-serif;font-size:14px;font-weight:600;color:#94a3b8;letter-spacing:0.01em;margin-left:6px;vertical-align:middle">Solutions Platform</span>
+          <span style="font-family:'Plus Jakarta Sans',Arial,sans-serif;font-size:14px;font-weight:600;color:#94a3b8;letter-spacing:0.01em;margin-left:6px;vertical-align:middle">Solutions Platform<sup style="font-size:.55em;vertical-align:super;line-height:0;margin-left:1px;font-weight:600">&trade;</sup></span>
         </div>
       </td></tr>
     </table>
@@ -139,7 +139,7 @@ body { background-color: #0B0F1A !important; }
       <!-- Footer -->
       <tr><td style="background:#080d16;border-top:1px solid rgba(79,110,247,0.15);padding:16px 36px;text-align:center">
         <p style="margin:0;font-size:12px;color:#334155;font-family:'Plus Jakarta Sans',Arial,sans-serif">
-          You received this because you have an account on <span style="color:#4F6EF7">Arena Solutions Platform</span>.
+          You received this because you have an account on <span style="color:#4F6EF7">Arena Solutions Platform<sup style="font-size:.55em;vertical-align:super;line-height:0;margin-left:1px;font-weight:600">&trade;</sup></span>.
         </p>
       </td></tr>
 

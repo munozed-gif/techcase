@@ -66,7 +66,7 @@ export default function ProspectInviteView({ token, unsubscribe = false }) {
         ) : (<>
           <h1 className="text-xl font-bold mb-1">{info.first_name ? L(`Hello ${info.first_name}`, `Hola ${info.first_name}`) : L("Hello", "Hola")}</h1>
           <p className="text-sm text-gray-300 mb-1">
-            {info.sender ? L(`${String(info.sender).split("\n")[0]} invites you to Arena Solutions Platform`, `${String(info.sender).split("\n")[0]} te invita a Arena Solutions Platform`) : L("You are invited to Arena Solutions Platform", "Te invitamos a Arena Solutions Platform")}
+            {info.sender ? L(`${String(info.sender).split("\n")[0]} invites you to Arena Solutions Platform™`, `${String(info.sender).split("\n")[0]} te invita a Arena Solutions Platform™`) : L("You are invited to Arena Solutions Platform™", "Te invitamos a Arena Solutions Platform™")}
             {r && <> {L("as", "como")} <span className="font-semibold text-white">{(es ? r.es : r.en).replace(/ \(.*\)$/, "")}</span></>}.
           </p>
           {r && <p className="text-xs text-gray-400 mb-5">{L("Next step", "Siguiente paso")}: {es ? r.goalEs : r.goalEn}.</p>}
