@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase } from "../lib/supabase.js";
 
 // useCaseSpecification, useUnreadCount, useNotifications, useLeaderboard
@@ -26,25 +26,47 @@ function useCaseSpecification(caseId, userId) {
     return () => window.removeEventListener('arena:spec-updated', onUpd);
   }, [caseId, fetchSpec]);
 
+  // One spec row per case. Several saves can start from a render that had no spec yet (e.g. the analysis steps
+  // saving one after another): the id is kept in a ref, checked in the database before inserting, and only one
+  // insert runs at a time — the others wait for it and update that row.
+  const specIdRef = useRef(null);
+  const insertingRef = useRef(null);
+  useEffect(() => { specIdRef.current = spec?.id ?? specIdRef.current; }, [spec?.id]);
+  useEffect(() => { specIdRef.current = null; insertingRef.current = null; }, [caseId]);
+
+  async function updateRow(id, payload) {
+    const { data, error } = await supabase.from("case_specifications")
+      .update({ ...payload, updated_at: new Date().toISOString() })
+      .eq("id", id)
+      .select()
+      .single();
+    if (error) throw error;
+    specIdRef.current = data.id;
+    setSpec(data);
+    return data;
+  }
+
   async function saveSpec(payload) {
-    if (spec?.id) {
-      const { data, error } = await supabase.from("case_specifications")
-        .update({ ...payload, updated_at: new Date().toISOString() })
-        .eq("id", spec.id)
-        .select()
-        .single();
-      if (error) throw error;
-      setSpec(data);
-      return data;
-    } else {
+    let id = specIdRef.current ?? spec?.id ?? null;
+    if (!id && insertingRef.current) { try { id = (await insertingRef.current)?.id ?? null; } catch { id = null; } }
+    if (!id) {
+      const { data: ex } = await supabase.from("case_specifications").select("id").eq("case_id", caseId)
+        .order("created_at", { ascending: false }).limit(1).maybeSingle();
+      id = ex?.id ?? null;
+    }
+    if (id) return updateRow(id, payload);
+    const p = (async () => {
       const { data, error } = await supabase.from("case_specifications")
         .insert({ ...payload, case_id: caseId, created_by: userId })
         .select()
         .single();
       if (error) throw error;
+      specIdRef.current = data.id;
       setSpec(data);
       return data;
-    }
+    })();
+    insertingRef.current = p;
+    try { return await p; } finally { if (insertingRef.current === p) insertingRef.current = null; }
   }
 
   return { spec, loading, saveSpec, refetch: fetchSpec };

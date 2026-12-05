@@ -6424,6 +6424,7 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
         .from('case_specifications')
         .select('notes')
         .eq('case_id', caseData.id)
+        .order('created_at', { ascending: false }).limit(1)
         .maybeSingle();
       const notes = specRow?.notes ? JSON.parse(specRow.notes) : {};
       const _implPol = implPolicy(settings);
@@ -10804,7 +10805,7 @@ function SapImplementationTab({ caseData, auth, activities, updateActivity }) {
     let off = false;
     (async () => {
       try {
-        const { data } = await supabase.from('case_specifications').select('status, notes').eq('case_id', caseData.id).maybeSingle();
+        const { data } = await supabase.from('case_specifications').select('status, notes').eq('case_id', caseData.id).order('created_at', { ascending: false }).limit(1).maybeSingle();
         if (off || !data || data.status !== 'approved') return;
         let n = {}; try { n = typeof data.notes === 'string' ? JSON.parse(data.notes) : (data.notes ?? {}); } catch { n = {}; }
         const key = n.approvedSpec || n.signoff?.specKey || 'c';
@@ -10826,7 +10827,7 @@ function SapImplementationTab({ caseData, auth, activities, updateActivity }) {
     let off = false;
     (async () => {
       try {
-        const { data } = await supabase.from('case_specifications').select('status, notes').eq('case_id', caseData.id).maybeSingle();
+        const { data } = await supabase.from('case_specifications').select('status, notes').eq('case_id', caseData.id).order('created_at', { ascending: false }).limit(1).maybeSingle();
         if (off || !data || data.status !== 'approved') return;
         let n = {}; try { n = typeof data.notes === 'string' ? JSON.parse(data.notes) : (data.notes ?? {}); } catch { n = {}; }
         const key = n.approvedSpec || n.signoff?.specKey || 'c';

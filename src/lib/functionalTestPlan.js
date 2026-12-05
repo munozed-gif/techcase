@@ -21,7 +21,7 @@ const parseNotes = v => { try { return typeof v === "string" ? JSON.parse(v) : (
 // Everything the plan is built from, read now (not from what the screen has in memory).
 export async function loadTestPlanInputs(caseId, settings, uiLang) {
   const [{ data: spec }, { data: reports }] = await Promise.all([
-    supabase.from("case_specifications").select("status, notes").eq("case_id", caseId).maybeSingle(),
+    supabase.from("case_specifications").select("status, notes").eq("case_id", caseId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
     supabase.from("tech_test_reports").select("id, status, content, test_results, tested_at, sent_at, created_at").eq("case_id", caseId)
       .neq("status", "revoked").order("created_at", { ascending: false }).limit(10),
   ]);

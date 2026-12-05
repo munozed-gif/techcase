@@ -1993,7 +1993,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
             await sleep(1500);
             let nn = notesRef.current ?? {};
             try {
-              const { data: row } = await supabase.from('case_specifications').select('notes').eq('case_id', caseData.id).maybeSingle();
+              const { data: row } = await supabase.from('case_specifications').select('notes').eq('case_id', caseData.id).order('created_at', { ascending: false }).limit(1).maybeSingle();
               if (row?.notes) nn = JSON.parse(row.notes);
             } catch (_) { /* keep the notes on screen */ }
             const generated = String(nn.specGeneratedAt ?? '') >= started;
