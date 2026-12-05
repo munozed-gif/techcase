@@ -1489,6 +1489,12 @@ export function recipientSettings(r, avail) {
 
 function SendStep({ p, setP, save, L, lang, busy, setError, attachments, totals, onRebuild, onBack, onSend, onPreview }) {
   const staleAttach = JSON.stringify((p.attachments ?? []).map(a => a.doc_id).sort()) !== JSON.stringify(attachments.map(a => a.doc_id).sort());
+  // The document shows the amounts it was built with: when the terms changed since (contingency, rates, cases…),
+  // it must be rebuilt before sending, or the customer gets the old figures.
+  const num = v => (v == null || v === "" || isNaN(Number(v)) ? null : Math.round(Number(v) * 100));
+  const staleTotals = !!p.html && num(totals?.total) != null && num(p.totals?.total) != null
+    && (num(totals.total) !== num(p.totals.total) || num(totals.contingency) !== num(p.totals?.contingency));
+  const stale = staleAttach || staleTotals;
   return (
     <Card title={L("Send", "Envío")}
       hint={L("Each recipient gets an email with their personal link: they see the documents ticked for them and, if they can decide, accept, ask for changes or reject.",
@@ -1503,7 +1509,12 @@ function SendStep({ p, setP, save, L, lang, busy, setError, attachments, totals,
           <p className="text-sm text-gray-700 mt-4">{L("Total", "Total")}: <b>{fmtMoney(totals.total, p.currency, lang)}</b></p>
         </div>
         <div className="min-w-0">
-          {staleAttach && <div className="mt-2"><Banner tone="amber">{L("Attachments changed since the document was built.", "Los anexos cambiaron desde que se armó el documento.")} <button onClick={onRebuild} className="underline font-semibold">{L("Rebuild document", "Reconstruir documento")}</button></Banner></div>}
+          {stale && <div className="mt-2"><Banner tone="amber">
+            {staleTotals
+              ? L(`The terms changed since the document was built: it shows ${fmtMoney(p.totals.total, p.currency, lang)} and the current total is ${fmtMoney(totals.total, p.currency, lang)}. Rebuild it before sending.`,
+                  `Los términos cambiaron desde que se armó el documento: muestra ${fmtMoney(p.totals.total, p.currency, lang)} y el total actual es ${fmtMoney(totals.total, p.currency, lang)}. Reconstrúyelo antes de enviar.`)
+              : L("Attachments changed since the document was built.", "Los anexos cambiaron desde que se armó el documento.")}{" "}
+            <button onClick={onRebuild} disabled={busy === "rebuild"} className="underline font-semibold">{busy === "rebuild" ? L("Rebuilding…", "Reconstruyendo…") : L("Rebuild document", "Reconstruir documento")}</button></Banner></div>}
           <div className="mt-4 flex flex-wrap gap-2">
             <button onClick={() => onPreview(null)} className="inline-flex items-center gap-1.5 text-sm font-semibold bg-gray-900 hover:bg-gray-800 text-white rounded-xl px-3 py-2"><ExternalLink size={14} />{L("Preview customer view", "Ver como el cliente")}</button>
           </div>
@@ -1514,7 +1525,7 @@ function SendStep({ p, setP, save, L, lang, busy, setError, attachments, totals,
         <div className="flex flex-wrap justify-end gap-2">
           <button onClick={async () => { try { await save({ recipients: p.recipients, valid_until: p.valid_until || null }); } catch (e) { setError(e.message); } }}
             className="text-sm border border-gray-200 rounded-xl px-4 py-2 text-gray-700">{L("Save draft", "Guardar borrador")}</button>
-          <PrimaryBtn busy={busy === "send"} onClick={async () => { try { await save({ recipients: p.recipients, valid_until: p.valid_until || null }); await onSend(); } catch (e) { setError(e.message); } }}>
+          <PrimaryBtn busy={busy === "send"} disabled={stale} onClick={async () => { try { await save({ recipients: p.recipients, valid_until: p.valid_until || null }); await onSend(); } catch (e) { setError(e.message); } }}>
             <Send size={14} />{(() => { const all = (p.recipients ?? []).length, k = (p.recipients ?? []).filter(r => r.send !== false).length;
               return k < all ? L(`Send to ${k} of ${all}`, `Enviar a ${k} de ${all}`) : L("Send to customer", "Enviar al cliente"); })()}
           </PrimaryBtn>
