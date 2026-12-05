@@ -1145,6 +1145,10 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   const ssCtx = useSystemSettings();
   const genModel       = ssCtx.settings["ai_model"]        ?? 'claude-haiku-5-5';
   const analysisModel  = ssCtx.settings["analysis_model"]  ?? 'claude-haiku-5-5';
+  // Live SAP checks (objects, existing development, test data, requirements and questions checked in SAP) and the
+  // Clean Core / solution review: their own models (Settings → AI); empty = the analysis model.
+  const sapVerifyModel = ssCtx.settings["sap_verify_model"] || analysisModel;
+  const cleanCoreModel = ssCtx.settings["clean_core_model"] || analysisModel;
   // Compiled-context analysis settings (Settings → Spec quality, spec_analysis_policy).
   const pol = specAnalysisPolicy(ssCtx.settings);
   const covGate = { minPct: pol.signoff.coverage_min_pct, partialIsGap: pol.signoff.partial_counts_as_gap };
@@ -2446,7 +2450,7 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
       for (let i = 0; i < list.length; i += bs) {
         const part = list.slice(i, i + bs);
         setRVerify({ running: true, done: i, total: list.length });
-        const raw = await callSap(sap, { feature: 'spec_requirements_sap', model: analysisModel,
+        const raw = await callSap(sap, { feature: 'spec_requirements_sap', model: sapVerifyModel,
           system: 'You are an SAP technical consultant with live, read-only access to the customer system. You check the requirements checklist of a case against the system. Respond ONLY with a valid JSON array.',
           messages: [{ role: 'user', content: promptFor(part, known) }], max_tokens: pol.max_tokens.requirement_verify }).catch(e => { if (isSapRequiredError(e)) throw e; lastErr = e?.message ?? String(e); return null; });
         const got = raw == null ? null : parseJsonArray(raw, 'requirements');
@@ -2515,7 +2519,7 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
         rules: sapVerifyRulesText(pol, ssCtx.settings, caseData.project_id), classic, classicUsed: !!classicMap,
         requirements: reqs, assumptions, lang: specLang() === 'es' ? 'es' : 'en' });
       setSolReviewRun({ step: L('Reviewing in SAP…', 'Revisando en SAP…') });
-      const raw = await callSap(sap, { feature: 'spec_solution_sap', model: analysisModel,
+      const raw = await callSap(sap, { feature: 'spec_solution_sap', model: cleanCoreModel,
         system: 'You are a senior SAP technical architect with live, read-only access to the customer system. You validate a proposed solution against the real system before it is sent to the customer. Respond ONLY with a valid JSON object.',
         messages: [{ role: 'user', content: sanitizeForJson(prompt) }], max_tokens: pol.max_tokens.solution_review });
       let parsed = parseSolutionReview(raw);
@@ -2524,7 +2528,7 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
         // reformatted — no new SAP query and nothing added that the text does not say.
         setSolReviewRun({ step: L('Reading the review…', 'Leyendo la revisión…') });
         try {
-          const fixed = await callClaude({ feature: 'spec_solution_sap', model: analysisModel,
+          const fixed = await callClaude({ feature: 'spec_solution_sap', model: cleanCoreModel,
             system: 'You convert a written review into the requested JSON object. Respond ONLY with the JSON object.',
             messages: [{ role: 'user', content: sanitizeForJson(solutionReviewReformatPrompt(respText(raw), specLang() === 'es' ? 'es' : 'en')) }],
             max_tokens: pol.max_tokens.solution_review });
@@ -2538,7 +2542,7 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
       if (sapTestEnvCfg && testDataOn()) {
         setSolReviewRun({ step: L(`Test data in ${sapTestEnvCfg.name}…`, `Datos de prueba en ${sapTestEnvCfg.name}…`) });
         const tSap = await requireSap(L('SAP review — test data', 'Revisión en SAP — datos de prueba'), { required: true, use: 'test_data' });
-        const tRaw = await callSap(tSap, { feature: 'spec_solution_sap', model: analysisModel,
+        const tRaw = await callSap(tSap, { feature: 'spec_solution_sap', model: cleanCoreModel,
           system: 'You are an SAP test lead with live, read-only access to the customer test system. You check that the data of the test scenarios exists. Respond ONLY with a valid JSON object.',
           messages: [{ role: 'user', content: sanitizeForJson(solutionTestDataPrompt({ caseTitle: caseData.title, specKey: key, md: md.slice(0, 60000),
             env: sapTestEnvCfg.name, client: sapTestEnvCfg.client, lang: specLang() === 'es' ? 'es' : 'en', maxRows: Math.min(200, Math.max(1, Number(sapTestEnvCfg.testDataMaxRows) || 50)) })) }],
@@ -2616,13 +2620,13 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
       const prompt = cleanCoreCheckPrompt({ caseTitle: caseData.title, description: caseData.description, summary: summaryIn, requirements: inS,
         rules: sap.live ? sapVerifyRulesText(pol, ssCtx.settings, caseData.project_id) : '', classic, live: sap.live, lang: outLang });
       setCcRun({ step: sap.live ? L('Verifying in SAP…', 'Verificando en SAP…') : L('Analyzing the documents…', 'Analizando los documentos…') });
-      const raw = await callSap(sap, { feature: 'spec_clean_core', model: analysisModel,
+      const raw = await callSap(sap, { feature: 'spec_clean_core', model: cleanCoreModel,
         system: 'You are a senior SAP technical architect and Clean Core expert. Respond ONLY with a valid JSON object.',
         messages: [{ role: 'user', content: sanitizeForJson(prompt) }], max_tokens: pol.max_tokens.clean_core_check });
       let parsed = parseCleanCoreCheck(raw, { env: sap.env ?? null, client: sap.client ?? null, live: !!sap.live });
       if (!parsed && respText(raw).trim() && !saidSapDown(raw)) {
         // Cut off or not JSON: reformat the text already written (no new SAP query).
-        const fixed = await callClaude({ feature: 'spec_clean_core', model: analysisModel,
+        const fixed = await callClaude({ feature: 'spec_clean_core', model: cleanCoreModel,
           system: 'You convert a written Clean Core analysis into the requested JSON object, adding nothing it does not say. Respond ONLY with the JSON object.',
           messages: [{ role: 'user', content: sanitizeForJson(`${prompt.slice(prompt.indexOf('Respond with ONLY'))}\n\nANALYSIS:\n${respText(raw).slice(0, 60000)}`) }],
           max_tokens: pol.max_tokens.clean_core_check }).catch(e => { if (e?.code === 'ai_limit_reached') throw e; return null; });
@@ -2729,7 +2733,7 @@ ${open.map(q => `- ${q.id} [${q.area ?? ''} · ${q.kind ?? ''}] ${q.text}${q.sou
 
 Respond with ONLY a JSON array, one item per question, no markdown fences:
 [{ "id": "Q-01", "verdict": "resolved" | "refuted" | "partial" | "customer", "answer": "the fact found / why the premise is wrong / the part answered (empty for customer)", "evidence": "tool + object or query → result", "question": "the rewritten question (only for partial)" }]${mixedLangNote(specLang(), lang, ['answer', 'question'], ['evidence'])}`;
-      const raw = await callSap(sap, { feature: 'spec_questions_sap', model: analysisModel,
+      const raw = await callSap(sap, { feature: 'spec_questions_sap', model: sapVerifyModel,
         system: 'You are an SAP technical consultant with live, read-only access to the customer system. You check questions against the system before they are sent to the customer. Respond ONLY with a valid JSON array.',
         messages: [{ role: 'user', content: prompt }], max_tokens: pol.max_tokens.question_verify });
       const parsed = parseJsonArray(raw, 'questions');
@@ -8144,7 +8148,7 @@ A markdown table with columns: BAdI | ${lang === 'es' ? 'Punto de ampliación' :
 Analysis to process:
 ${result}`;
                       const sapObjResult = await callSap(analyzeSap, { feature: 'sap_live_check', 
-                        model: analysisModel,
+                        model: sapVerifyModel,
                         system: 'You are an SAP consultant with live, read-only system access. Use the SAP tools to verify object existence, API release state (Clean Core) and existing extensions. Never change anything in the system. Be concise.',
                         messages: [{ role: 'user', content: sapObjPrompt }],
                         max_tokens: pol.max_tokens.live_check_objects,
@@ -8190,7 +8194,7 @@ ${String(result).slice(0, 12000)}
 
 OBJECTS ALREADY CHECKED:
 ${String(sapObjResult).slice(0, 8000)}`;
-                        const exResult = await callSap(analyzeSap, { feature: 'sap_live_check', model: analysisModel,
+                        const exResult = await callSap(analyzeSap, { feature: 'sap_live_check', model: sapVerifyModel,
                           system: 'You are an SAP consultant who finds the existing development of a case in a live system with read-only tools. Never change anything. Never invent an object: list only what the tools returned.',
                           messages: [{ role: 'user', content: exPrompt }], max_tokens: pol.max_tokens.live_check_existing }).catch(e => { if (isSapRequiredError(e)) throw e; return null; });
                         fullResult += exResult ? `\n\n${exResult}` : `\n\n## ${exHeading}\n${lang === 'es' ? 'No se pudo completar la búsqueda del desarrollo existente (la consulta a SAP no devolvió resultado).' : 'The search for existing development could not be completed (the SAP query returned no result).'}`;
@@ -8231,7 +8235,7 @@ ${ansQ.length ? `\nCUSTOMER ANSWERS:\n${ansQ.map(q => `- ${q.id}: ${q.text} → 
 
 OBJECTS ALREADY CHECKED:
 ${sapObjResult}`;
-                        const dataResult = await callSap(dataSap, { feature: 'sap_live_check', model: analysisModel,
+                        const dataResult = await callSap(dataSap, { feature: 'sap_live_check', model: sapVerifyModel,
                           system: 'You are an SAP consultant verifying test data in a live system with read-only queries. Never change anything. Be precise and concise.',
                           messages: [{ role: 'user', content: dataPrompt }], max_tokens: pol.max_tokens.live_check_data }).catch(e => { if (isSapRequiredError(e)) throw e; return null; });
                         supabase.rpc('log_sap_op', { p_case: caseData.id, p_kind: 'live_check' }).then(() => {}, () => {});

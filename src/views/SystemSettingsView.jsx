@@ -2085,7 +2085,8 @@ function buildContextPreview(ctx) {
 }
 
 function SettingsGenerationTab({ ssCtx }) {
-  const { t } = useT();
+  const { t, lang } = useT();
+  const L = (en, es) => (lang === 'es' ? es : en);
   const [activeProfile, setActiveProfile] = useState("basic");
   const [saving, setSaving] = useState(false);
   const [toast, setToast]   = useState(null);
@@ -2118,6 +2119,9 @@ function SettingsGenerationTab({ ssCtx }) {
       const merged = {
         ai_model:         resolveModel("ai_model",        "claude-haiku-5-5"),
         analysis_model:   resolveModel("analysis_model",  "claude-haiku-5-5"),
+        // '' = the analysis model
+        sap_verify_model: validModelVals.includes(ssCtx.settings["sap_verify_model"]) ? ssCtx.settings["sap_verify_model"] : '',
+        clean_core_model: validModelVals.includes(ssCtx.settings["clean_core_model"]) ? ssCtx.settings["clean_core_model"] : '',
         prototype_model:  resolveModel("prototype_model", "claude-haiku-5-5"),
         prototype_fallback_model: resolveModel("prototype_fallback_model", "claude-haiku-5-5"),
         // Implementation and testing models live in the implementation policy (Settings → Implementation); shown here too.
@@ -2181,10 +2185,12 @@ function SettingsGenerationTab({ ssCtx }) {
   async function handleSave() {
     setSaving(true);
     try {
-      const { ai_model, analysis_model, prototype_model, prototype_fallback_model, implementation_model, tech_test_model, context, ...genProfiles } = form;
+      const { ai_model, analysis_model, sap_verify_model, clean_core_model, prototype_model, prototype_fallback_model, implementation_model, tech_test_model, context, ...genProfiles } = form;
       await Promise.all([
         ssCtx.setSetting("ai_model",            ai_model),
         ssCtx.setSetting("analysis_model",      analysis_model),
+        ssCtx.setSetting("sap_verify_model",    sap_verify_model),
+        ssCtx.setSetting("clean_core_model",    clean_core_model),
         ssCtx.setSetting("prototype_model",     prototype_model),
         ssCtx.setSetting("prototype_fallback_model", prototype_fallback_model),
         ssCtx.setSetting("generation_context",  context),
@@ -2228,6 +2234,22 @@ function SettingsGenerationTab({ ssCtx }) {
           </select>
           <p className="text-xs text-gray-400 mt-1">{t("sys.analysis_model_hint")}</p>
         </div>
+        {[["sap_verify_model", L('Model for live SAP checks', 'Modelo para verificaciones SAP en vivo'),
+            L('Queries the connected SAP system during the analysis: objects named in the request, existing development, test data, and the requirements and customer questions checked in SAP. Mostly lookups with long tool results — the largest AI cost of the analysis, where a faster model saves the most. Empty = the analysis model.',
+              'Consulta el sistema SAP conectado durante el análisis: objetos del requerimiento, desarrollo existente, datos de prueba, y los requerimientos y preguntas verificados en SAP. Son sobre todo búsquedas con resultados largos — el mayor costo de IA del análisis, donde un modelo más rápido ahorra más. Vacío = el modelo de análisis.')],
+          ["clean_core_model", L('Model for Clean Core and solution review', 'Modelo para Clean Core y revisión de la solución'),
+            L('Decides the Clean Core level and confirms the extension point (released BAdI / API) in SAP, and reviews the proposed solution against the system. It shapes the solution: use a reliable model. Empty = the analysis model.',
+              'Decide el nivel Clean Core, confirma en SAP el punto de ampliación (BAdI / API liberada) y revisa la solución propuesta contra el sistema. Define la solución: use un modelo fiable. Vacío = el modelo de análisis.')]].map(([k, label, hint]) => (
+          <div key={k} className="mt-4">
+            <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>
+            <select value={form[k] ?? ''} onChange={e => setForm(p => ({ ...p, [k]: e.target.value }))}
+              className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm">
+              <option value="">{L('Same as the analysis model', 'Igual que el modelo de análisis')}</option>
+              {AI_MODELS.map(m => <option key={m.value} value={m.value}>{t(m.labelKey)}</option>)}
+            </select>
+            <p className="text-xs text-gray-400 mt-1">{hint}</p>
+          </div>
+        ))}
         {[["implementation_model", "sys.impl_model_label", "sys.impl_model_hint"], ["tech_test_model", "sys.test_model_label", "sys.test_model_hint"]].map(([k, lk, hk]) => (
           <div key={k} className="mt-4">
             <label className="block text-sm font-medium text-gray-700 mb-1">{t(lk)}</label>
