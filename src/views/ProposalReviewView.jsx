@@ -208,9 +208,53 @@ export default function ProposalReviewView({ token, embedded = false, defaultNam
             </div>
           ) : curView === "files" ? (
             <div className="rounded-2xl p-4" style={{ background: "rgba(255,255,255,.04)", border: "1px solid rgba(255,255,255,.1)" }}>
-              {/* List: the square icon box + the full file name, its case and type */}
-              <ul className="space-y-2">
-                {data.attachments.map(a => {
+              {/* One card per case: Clean Core result (non-technical) and open questions, then its documents */}
+              <div className="space-y-3">
+                {Object.values((data.attachments ?? []).reduce((g, a) => {
+                  const k = a.case_id ?? a.case_title ?? "-";
+                  (g[k] ??= { title: a.case_title, info: a.case_info, files: [] }).files.push(a);
+                  if (!g[k].info && a.case_info) g[k].info = a.case_info;
+                  return g;
+                }, {})).map((g, gi) => {
+                  const es = lang === "es";
+                  const cc = g.info?.clean_core;
+                  const nq = g.info?.open_questions;
+                  const ok = cc?.complies;
+                  return (
+                    <div key={gi} className="rounded-xl p-3" style={{ border: "1px solid rgba(255,255,255,.12)", background: "rgba(255,255,255,.03)" }}>
+                      {g.title && <div className="text-sm font-semibold text-white break-words">{g.title}</div>}
+                      {(cc || nq != null) && (
+                        <div className="flex flex-wrap items-center gap-2 mt-2">
+                          {cc && (
+                            <span className="text-xs font-semibold rounded-full px-2.5 py-1"
+                              style={ok === false ? { background: "rgba(245,158,11,.15)", color: "#FCD34D", border: "1px solid rgba(245,158,11,.35)" }
+                                : { background: "rgba(16,185,129,.15)", color: "#6EE7B7", border: "1px solid rgba(16,185,129,.35)" }}>
+                              Clean Core: {es ? "nivel" : "level"} {cc.level}
+                              {cc.requested_level ? ` (${es ? "solicitado" : "requested"} ${cc.requested_level})` : ""}
+                              {ok === true ? ` · ${es ? "cumple" : "complies"}` : ok === false ? ` · ${es ? "no cumple el nivel solicitado" : "does not meet the requested level"}` : ""}
+                            </span>
+                          )}
+                          {nq != null && (
+                            <span className="text-xs font-semibold rounded-full px-2.5 py-1"
+                              style={nq > 0 ? { background: "rgba(79,110,247,.15)", color: "#A5B4FC", border: "1px solid rgba(79,110,247,.35)" }
+                                : { background: "rgba(255,255,255,.06)", color: "#D1D5DB", border: "1px solid rgba(255,255,255,.15)" }}>
+                              {nq > 0 ? (es ? `${nq} preguntas pendientes` : `${nq} open questions`) : (es ? "Sin preguntas pendientes" : "No open questions")}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {cc?.summary && <p className="text-xs text-gray-300 mt-2 leading-relaxed">{cc.summary}</p>}
+                      {cc?.alternatives?.length > 0 && (
+                        <div className="mt-2">
+                          <div className="text-[11px] uppercase tracking-wide text-gray-500">{es ? "Alternativas" : "Alternatives"}</div>
+                          <ul className="mt-1 space-y-0.5">
+                            {cc.alternatives.map((x, i) => <li key={i} className="text-xs text-gray-300">{x.level ? `${es ? "Nivel" : "Level"} ${x.level}: ` : ""}{x.title}</li>)}
+                          </ul>
+                        </div>
+                      )}
+                      {nq > 0 && <p className="text-[11px] text-gray-500 mt-2">{es ? "Estimación preliminar: se ajusta al responder las preguntas." : "Preliminary estimate: adjusted once the questions are answered."}</p>}
+              <ul className="space-y-2 mt-3">
+                {g.files.map(a => {
                   const ext = (String(a.file_name ?? "").match(/\.([a-z0-9]{1,5})$/i)?.[1] ?? "").toLowerCase();
                   const name = String(a.file_name ?? "").replace(/\.[a-z0-9]{1,5}$/i, "");
                   return (
@@ -224,7 +268,6 @@ export default function ProposalReviewView({ token, embedded = false, defaultNam
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-semibold text-white break-words">{name.replace(/_+/g, " ").trim()}</span>
-                          {a.case_title && <span className="block text-xs text-gray-400 mt-0.5 break-words">{lang === "es" ? "Caso" : "Case"}: {a.case_title}</span>}
                         </span>
                         <span className="hidden sm:inline-flex items-center gap-1 text-xs font-semibold text-blue-300 flex-shrink-0 pr-1">{lang === "es" ? "Abrir" : "Open"} →</span>
                       </a>
@@ -232,6 +275,10 @@ export default function ProposalReviewView({ token, embedded = false, defaultNam
                   );
                 })}
               </ul>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           ) : (
             <div className="rounded-2xl overflow-hidden border border-white/10 bg-white min-h-[70vh]">

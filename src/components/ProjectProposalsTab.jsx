@@ -17,7 +17,7 @@ import { callClaude, buildEmailHtml, sendEmail, logEvent, publicAppOrigin } from
 import { costConfig, caseCurrency, fmtMoney, COMMON_CURRENCIES, fromUsd } from "../lib/costs.js";
 import {
   PROPOSAL_STATUS_META, OPEN_PROPOSAL_STATUSES, DEFAULT_COMMERCIALS, computeTotals, investmentMarkdown,
-  mergeInvestment, buildProposalHtml, htmlToText, caseHours, specHoursFromNotes, preliminaryInfo, assumptionsAnnexMarkdown,
+  mergeInvestment, buildProposalHtml, htmlToText, caseHours, specHoursFromNotes, preliminaryInfo, caseAnnexInfo, assumptionsAnnexMarkdown,
 } from "../lib/proposals.js";
 import { deckPrompt, parseDeck, buildDeckHtml, introSlides } from "../lib/proposalDeck.js";
 import { PREVIEW_KEY } from "../views/ProposalReviewView.jsx";
@@ -427,7 +427,8 @@ ${commercials.notes ? `Additional notes from the consultant: ${clip(commercials.
 
   function attachmentsList() {
     return propCases.flatMap(c => (docs[c.id] ?? []).filter(d => (p.sources?.[c.id]?.attach ?? []).includes(d.id))
-      .map(d => ({ doc_id: d.id, case_id: c.id, case_title: c.title, file_name: d.file_name, file_url: d.file_url, file_type: d.file_type })));
+      .map(d => ({ doc_id: d.id, case_id: c.id, case_title: c.title, file_name: d.file_name, file_url: d.file_url, file_type: d.file_type,
+        case_info: caseAnnexInfo(specs[c.id]?.notes) })));
   }
 
   async function saveDocument(narrative) {

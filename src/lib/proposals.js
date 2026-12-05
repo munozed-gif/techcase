@@ -39,6 +39,23 @@ export const DEFAULT_COMMERCIALS = {
  * Open customer questions of a case (notes.questions): 'open' or 'acknowledged' (generated on their assumption).
  * Returns { preliminary, open: [{id, text, assumption}], answered }.
  */
+/** Per-case info for the customer's annex cards: the Clean Core result (limited, non-technical version) and the number
+ *  of open customer questions. No technical detail: the cases are not approved yet. */
+export function caseAnnexInfo(notes) {
+  let n = notes;
+  if (typeof n === "string") { try { n = JSON.parse(n); } catch { n = null; } }
+  const cc = n?.cleanCoreCheck;
+  const pub = cc?.public;
+  const clean_core = cc?.level ? {
+    level: String(cc.level), requested_level: cc.requested_level ? String(cc.requested_level) : null,
+    complies: typeof cc.complies === "boolean" ? cc.complies : null,
+    summary: String(pub?.summary ?? "").trim() || null,
+    alternatives: (Array.isArray(pub?.alternatives) ? pub.alternatives : []).filter(a => a?.title)
+      .map(a => ({ level: a.level ? String(a.level) : null, title: String(a.title) })),
+  } : null;
+  return { clean_core, open_questions: preliminaryInfo(n).open.length };
+}
+
 export function preliminaryInfo(notes) {
   let n = notes;
   if (typeof n === "string") { try { n = JSON.parse(n); } catch { n = null; } }
@@ -122,18 +139,27 @@ export function computeTotals(cases, commercials, cfg, currency) {
     stdSub += stdAmount; arenaSub += arenaAmount; hStd += h.standard; hArena += h.arena;
   }
   const subtotal = c.basis === "standard" ? stdSub : arenaSub;
-  const contingency = round2(subtotal * (Number(c.contingencyPct) || 0) / 100);
+  // With preliminary estimates, the contingency covers only the cases still estimated on assumptions (open customer
+  // questions): it is removed or adjusted when the answers come and the estimate is recalculated.
+  const pct = (Number(c.contingencyPct) || 0) / 100;
+  const anyPrelim = out.lines.some(l => l.preliminary);
+  const prelimOnly = anyPrelim && c.contingencyScope !== "all";
+  const contBase = prelimOnly ? out.lines.filter(l => l.preliminary).reduce((s, l) => s + l.amount, 0) : subtotal;
+  const contingency = round2(contBase * pct);
   const discount = round2((subtotal + contingency) * (Number(c.discountPct) || 0) / 100);
   const preTax = round2(subtotal + contingency - discount);
   const tax = round2(preTax * (Number(c.taxPct) || 0) / 100);
-  // Spread contingency and discount over the cases in proportion to their amount.
-  const factor = subtotal > 0 ? preTax / subtotal : 0;
-  for (const l of out.lines) out.cases[l.id] = { ...l, budget: round2(l.amount * factor) };
+  // Each case's budget: its amount plus its share of the contingency, then the discount over all.
+  const dFactor = (subtotal + contingency) > 0 ? preTax / (subtotal + contingency) : 0;
+  for (const l of out.lines) {
+    const cont = (!prelimOnly || l.preliminary) ? l.amount * pct : 0;
+    out.cases[l.id] = { ...l, contingency: round2(cont), budget: round2((l.amount + cont) * dFactor) };
+  }
   return {
     ...out,
     standardSubtotal: round2(stdSub), arenaSubtotal: round2(arenaSub), savings: round2(stdSub - arenaSub),
     hoursStandard: round1(hStd), hoursArena: round1(hArena), subtotal: round2(subtotal),
-    contingency, discount, preTax, tax, total: round2(preTax + tax),
+    contingency, contingencyPrelimOnly: prelimOnly, discount, preTax, tax, total: round2(preTax + tax),
   };
 }
 
@@ -163,7 +189,8 @@ export function investmentMarkdown(totals, commercials, lang = "en") {
   const rows = totals.lines.map(l => `| ${l.title}${l.preliminary ? mark : ""} | ${h(l.hoursStandard)} | ${h(l.hoursArena)} | ${m(l.rate)} | ${m(l.amount)} |`);
   const extra = [];
   extra.push(`| ${L.sub} | ${h(totals.hoursStandard)} | ${h(totals.hoursArena)} |  | ${m(totals.subtotal)} |`);
-  if (totals.contingency) extra.push(`| ${L.cont} (${c.contingencyPct}%) |  |  |  | ${m(totals.contingency)} |`);
+  const contLabel = totals.contingencyPrelimOnly ? (es ? "Contingencia por supuestos pendientes" : "Contingency for pending assumptions") : L.cont;
+  if (totals.contingency) extra.push(`| ${contLabel} (${c.contingencyPct}%) |  |  |  | ${m(totals.contingency)} |`);
   if (totals.discount) extra.push(`| ${L.disc} (${c.discountPct}%) |  |  |  | -${m(totals.discount)} |`);
   if (totals.tax) extra.push(`| ${L.tax} (${c.taxPct}%) |  |  |  | ${m(totals.tax)} |`);
   extra.push(`| ${L.total} |  |  |  | **${m(totals.total)}** |`);
@@ -174,9 +201,13 @@ export function investmentMarkdown(totals, commercials, lang = "en") {
     `| ${L.arena} | ${h(totals.hoursArena)} | ${m(totals.arenaSubtotal)} |`,
     ...(totals.savings > 0 ? [`| ${L.save} | ${h(totals.hoursStandard - totals.hoursArena)} | ${m(totals.savings)} |`] : []),
   ];
-  const prelimNote = anyPrelim ? ["", es
+  const contNote = totals.contingencyPrelimOnly && totals.contingency
+    ? (es ? ` La contingencia por supuestos pendientes (${c.contingencyPct}%) se aplica solo a estas estimaciones y desaparece o se ajusta cuando se recalculan con las respuestas.`
+          : ` The contingency for pending assumptions (${c.contingencyPct}%) applies only to these estimates and is removed or adjusted when they are recalculated with the answers.`)
+    : "";
+  const prelimNote = anyPrelim ? ["", (es
     ? "*(preliminar)* Estimación preliminar: el caso tiene preguntas al cliente sin responder y se estimó con los supuestos indicados en el anexo «Supuestos y preguntas pendientes». Las horas y el importe se confirman o ajustan al recibir las respuestas."
-    : "*(preliminary)* Preliminary estimate: the case has customer questions still unanswered and was estimated on the assumptions listed in the annex \"Assumptions and open questions\". Hours and amount are confirmed or adjusted once the answers are received."] : [];
+    : "*(preliminary)* Preliminary estimate: the case has customer questions still unanswered and was estimated on the assumptions listed in the annex \"Assumptions and open questions\". Hours and amount are confirmed or adjusted once the answers are received.") + contNote] : [];
   return [L.title, L.intro, "", L.hdr, "|---|---|---|---|---|", ...rows, ...extra, ...prelimNote, "", ...cmp].join("\n");
 }
 
