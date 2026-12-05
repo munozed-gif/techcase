@@ -399,7 +399,10 @@ ${commercials.notes ? `Additional notes from the consultant: ${clip(commercials.
       .replace(/## (Effort & investment|Esfuerzo e inversión)[\s\S]*?(?=\n## |$)/, "[[INVESTMENT]]\n")
       .replace(/## (Acuerdo de nivel de servicio \(SLA\)|Service level agreement \(SLA\))[\s\S]*?(?=\n## |$)/, "[[SLA]]\n")
       .replace(/## (Premisas del servicio|Service premises)[\s\S]*?(?=\n## |$)/, "[[PREMISES]]\n")
-      .replace(/## (Planes y propuesta económica|Plans and economic proposal)[\s\S]*?(?=\n## |$)/, "[[INVESTMENT]]\n");
+      .replace(/## (Planes y propuesta económica|Plans and economic proposal)[\s\S]*?(?=\n## |$)/, "[[INVESTMENT]]\n")
+      // The assumptions annex is appended again on save (annexMd), with the current questions.
+      .replace(/\n*## (Supuestos y preguntas pendientes|Assumptions and open questions)[\s\S]*?(?=\n## |$)/, "")
+      .trimEnd();
   }
 
   // Short price line for emails and the document header.
