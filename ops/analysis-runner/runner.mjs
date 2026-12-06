@@ -9,6 +9,10 @@
 //   node runner.mjs                      run forever (poll the queue)
 //   node runner.mjs --once               process the queue until it is empty, then exit
 //
+// The key's scope (ops_tokens.scope) decides the jobs it claims: "analysis" → case analyses (analysis_all);
+// "implementation" → SAP implementation jobs (sap_impl: the SAP implementation tab runs the job's blueprint objects,
+// writing to SAP through /api/adt-write). Keep each key in its own file (RUNNER_KEY_FILE), e.g. runner-impl.key.
+//
 // Settings (environment or ./runner.env, KEY=value lines):
 //   ARENA_SUPABASE_REF   project ref (prod xwiduokkkoaxrhfyuwye, preprod chtqtuishqtypnknofmi)
 //   ARENA_APP_URL        platform URL for that project (prod https://www.arenasolutionsplatform.com)
@@ -36,7 +40,7 @@ if (args.has('--new-key')) {
   const key = randomBytes(32).toString('hex');
   writeFileSync(KEY_FILE, key, { mode: 0o600 });
   console.log(`Key saved in ${KEY_FILE} (keep it private).`);
-  console.log(`SHA-256 to register in the platform (ops_tokens, scope "analysis"):\n${createHash('sha256').update(key).digest('hex')}`);
+  console.log(`SHA-256 to register in the platform (ops_tokens, scope "analysis" or "implementation"):\n${createHash('sha256').update(key).digest('hex')}`);
   process.exit(0);
 }
 
@@ -98,7 +102,8 @@ async function runJob(browser, job, session) {
   try {
     // Protected preview deployments: a Vercel share link sets the access cookie first.
     if (process.env.ARENA_APP_SHARE_URL) await page.goto(process.env.ARENA_APP_SHARE_URL, { waitUntil: 'domcontentloaded', timeout: 120_000 });
-    await page.goto(`${APP}/?case=${job.case_id}&autorun=${job.id}`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
+    const kindParam = job.kind && job.kind !== 'analysis_all' ? `&autorun_kind=${encodeURIComponent(job.kind)}` : '';
+    await page.goto(`${APP}/?case=${job.case_id}&autorun=${job.id}${kindParam}`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
     while (Date.now() - started < JOB_TIMEOUT) {
       await sleep(10_000);
       if (Date.now() - lastBeat > 60_000) { await ops('heartbeat', { job: job.id }).catch(e => jlog(`heartbeat: ${e.message}`)); lastBeat = Date.now(); }
@@ -115,7 +120,7 @@ async function runJob(browser, job, session) {
         await sleep(5000);
         const again = (await ops('status', { job: job.id }).catch(() => ({}))).job;
         if (again && again.status !== 'running') { final = again; break; }
-        await ops('finish', { job: job.id, status: phase, error: phase === 'failed' ? 'The analysis stopped (see the case screen).' : null });
+        await ops('finish', { job: job.id, status: phase, error: phase === 'failed' ? 'The job stopped (see the case screen).' : null });
         final = { status: phase }; break;
       }
     }

@@ -92,3 +92,20 @@ Live SAP checks that the API would run through the MCP connector are done by tha
 - The automation user is an internal admin account of the platform; its AI usage appears in each case's Costs tab.
 - `DEBUG_SHOTS=1` saves a screenshot every 10 seconds (troubleshooting only).
 - Revoke a key: `update ops_tokens set revoked = true where token_hash = '<sha-256>'`.
+
+## SAP implementation jobs (kind `sap_impl`)
+
+The same runner can run blueprint objects of a case in SAP (the SAP implementation tab's "Run selected", same
+validations and `/api/adt-write` checks, same transport handling: the first write to a package other than `$TMP`
+creates the case's workbench transport).
+
+- Use a separate key with scope `implementation` (an `analysis` key never claims these jobs):
+  `RUNNER_KEY_FILE=./runner-impl.key node runner.mjs --new-key`, then register its SHA-256 in `ops_tokens`
+  with `scope = 'implementation'` and a short `expires_at`.
+- Queue a job (admins): `select * from sap_impl_enqueue('<case id>', array['<blueprint object id>', ...]);`
+  A job is tried once (`max_attempts = 1`): a retry could write the objects twice.
+- Run: `RUNNER_KEY_FILE=./runner-impl.key node runner.mjs --once` (add `--ai=session` to answer the code
+  generation from the operator session).
+- The case opens with `?case=<id>&autorun=<job>&autorun_kind=sap_impl` on the SAP implementation tab. The SAP
+  environment, package and transport are the case's own settings. The job's `detail` holds each object's status, the
+  transport and the last lines of the run log.

@@ -3,7 +3,9 @@
  *
  * The runner (a headless browser on the VM or an operator's machine) runs the queued case analyses with the SAME code
  * as the case screen, signed in as the platform automation user. It authenticates with a long-lived runner key whose
- * SHA-256 is in public.ops_tokens (scope "analysis"); the key itself never leaves the runner's machine.
+ * SHA-256 is in public.ops_tokens; the key itself never leaves the runner's machine. The key's scope decides the
+ * jobs it can see: "analysis" → analysis_all (case analysis), "implementation" → sap_impl (blueprint objects written
+ * to SAP through /api/adt-write, with the same validation as a consultant).
  *
  * POST { key, action, runner?, job?, status?, error? }
  *   claim     → retries stale jobs, claims the oldest queued job and returns it with a session of the automation user
@@ -19,6 +21,8 @@ async function sha256(s: string) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
+
+const KINDS_BY_SCOPE: Record<string, string[]> = { analysis: ["analysis_all"], implementation: ["sap_impl"] };
 
 const AUTOMATION_EMAIL = (Deno.env.get("OPS_AUTOMATION_EMAIL") ?? "automatizacion@arenasolutionsplatform.com").toLowerCase();
 const AUTOMATION_NAME = "Arena Automatización";
@@ -76,10 +80,11 @@ Deno.serve(async (req) => {
   if (!key || !action) return json(400, { error: "key and action are required" });
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-  const { data: tok } = await db.from("ops_tokens").select("id")
-    .eq("token_hash", await sha256(String(key))).eq("scope", "analysis").eq("revoked", false)
+  const { data: tok } = await db.from("ops_tokens").select("id, scope")
+    .eq("token_hash", await sha256(String(key))).in("scope", Object.keys(KINDS_BY_SCOPE)).eq("revoked", false)
     .gt("expires_at", new Date().toISOString()).maybeSingle();
   if (!tok) return json(401, { error: "Invalid or expired runner key" });
+  const kinds = KINDS_BY_SCOPE[tok.scope as string];
 
   try {
     if (action === "ping") { await markOnline(db, runner); return json(200, { ok: true }); }
@@ -87,7 +92,7 @@ Deno.serve(async (req) => {
     if (action === "claim") {
       const userId = await automationUser(db);
       await markOnline(db, runner);
-      const { data: jobs, error } = await db.rpc("analysis_job_claim", { p_runner: runner, p_user: userId, p_stale_minutes: Number(b?.stale_minutes) || 30 });
+      const { data: jobs, error } = await db.rpc("analysis_job_claim", { p_runner: runner, p_user: userId, p_stale_minutes: Number(b?.stale_minutes) || 30, p_kinds: kinds });
       if (error) return json(500, { error: error.message });
       const job = (jobs ?? [])[0];
       if (!job) return json(200, { job: null });
@@ -98,6 +103,9 @@ Deno.serve(async (req) => {
 
     const jobId = String(b?.job ?? "");
     if (!/^[0-9a-f-]{36}$/.test(jobId)) return json(400, { error: "job is required" });
+    // A key only acts on the jobs of its own kind.
+    const { data: own } = await db.from("analysis_jobs").select("kind").eq("id", jobId).maybeSingle();
+    if (!own || !kinds.includes(own.kind)) return json(404, { error: "Job not found for this key" });
 
     if (action === "heartbeat") {
       await db.from("analysis_jobs").update({ heartbeat_at: new Date().toISOString() }).eq("id", jobId).eq("status", "running");

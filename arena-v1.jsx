@@ -843,7 +843,7 @@ export default function App() {
     if (!cid || !/^[0-9a-f-]{36}$/i.test(cid)) return;
     // Queued analysis run by the analysis runner: the case runs "Run all analysis" when it opens.
     const job = params.get('autorun');
-    if (job) { setAutorun(job, cid); params.delete('autorun'); }
+    if (job) { setAutorun(job, cid, params.get('autorun_kind') || 'analysis_all'); params.delete('autorun'); params.delete('autorun_kind'); }
     setPendingCaseId(cid);
     setActiveView('cases');
     params.delete('case');

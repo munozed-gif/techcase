@@ -11,6 +11,7 @@ import {
   FlaskConical, Search, ClipboardList,
 } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
+import { pendingAutorun, markAutorunStarted, finishAutorun, reportAutorun } from "../lib/analysisAutorun.js";
 import { specPackage, specTransportDescription, pickPlanSpec } from "../lib/devPlanBase.js";
 import { PIPELINE_OBJECT_TYPE_DEFAULTS, TRANSPORT_ENV_DEFAULTS } from "../lib/sapPipelineDefaults.js";
 import { DEFAULT_MODULE_HINTS, UI_LAYER_RULE, uiLayerRule } from "../lib/moduleHints.js";
@@ -8703,6 +8704,52 @@ Output ONLY the ABAP source code, no explanations.`;
     if (runSignal.feedback !== undefined) runFeedbackRef.current = runSignal.feedback;
     if (subset.length) confirmAndRun(subset);
   }, [runSignal?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Queued SAP implementation (analysis_jobs kind 'sap_impl'): opened by the runner with
+  // ?case=<id>&autorun=<job>&autorun_kind=sap_impl. Runs the job's blueprint objects (options.objects) with the
+  // same run as "Run selected" — same validations, /api/adt-write checks and transport handling. Queuing the job
+  // (admins only) is the write confirmation, so the confirmation dialog is not shown. Reports the outcome.
+  const implAutorunRef = useRef(false);
+  useEffect(() => {
+    const ar = pendingAutorun(caseId, 'sap_impl');
+    if (!ar || implAutorunRef.current || running) return;
+    if (!objects.length || !sapConfig?.host) return;   // blueprint and SAP environment still loading
+    implAutorunRef.current = true;
+    markAutorunStarted();
+    (async () => {
+      await new Promise(r => setTimeout(r, 4000));   // let the case settings (package, transport) settle
+      await reportAutorun(ar.job, 'running', 'start');
+      const fail = async (step, error, detail = null) => {
+        await reportAutorun(ar.job, 'failed', step, error, detail);
+        finishAutorun('failed');
+      };
+      try {
+        const { data: jobRow } = await supabase.from('analysis_jobs').select('options').eq('id', ar.job).maybeSingle();
+        const ids = (jobRow?.options?.objects ?? []).map(String);
+        const subset = objectsRef.current.filter(o => ids.includes(o.id));
+        const env = { name: sapConfig?.name ?? null, host: sapConfig?.host ?? null, client: sapConfig?.client ?? null,
+          envType: sapConfig?.envType ?? null, autoImplEnabled: !!autoImplEnabled, package: packageReq || null, transport: transportReq || null };
+        if (!subset.length) return fail('objects', 'None of the job objects is in the blueprint of the case.', { env, ids });
+        if (!autoImplEnabled) return fail('env', 'Automatic implementation is off for the SAP environment of the case.', { env });
+        if (!canDevelop) return fail('permission', 'The automation user may not run the SAP implementation.', { env });
+        await reportAutorun(ar.job, 'running', 'run', null, { env, objects: subset.map(o => o.name) });
+        await handleRun(subset);
+        await new Promise(r => setTimeout(r, 2500));   // last status updates and the run record
+        const byId = Object.fromEntries(objectsRef.current.map(o => [o.id, o]));
+        const outcomes = subset.map(o => {
+          const cur = byId[o.id] ?? o;
+          return { id: o.id, name: cur.name, type: cur.type, status: cur.status, error: cur.error ?? null,
+            transport: cur.appliedTransport ?? null, appliedAt: cur.appliedAt ?? null };
+        });
+        const { data: trRow } = await supabase.from('system_settings').select('value').eq('key', 'sap_impl_transport').maybeSingle();
+        const detail = { env, outcomes, transport: trRow?.value?.[caseId] ?? outcomes.find(o => o.transport)?.transport ?? null,
+          log: runLogRef.current.slice(-60).map(e => `${e.ts} [${e.status ?? ''}] ${String(e.msg).slice(0, 400)}`) };
+        const ok = outcomes.every(o => o.status === 'done');
+        if (ok) { await reportAutorun(ar.job, 'done', 'run', null, detail); finishAutorun('done'); }
+        else await fail('run', outcomes.filter(o => o.status !== 'done').map(o => `${o.name}: ${o.status}${o.error ? ` — ${o.error}` : ''}`).join(' · ').slice(0, 1500), detail);
+      } catch (e) { await fail('run', e?.message ?? String(e)); }
+    })();
+  }, [objects.length, sapConfig?.host, running]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function toggleCheck(id, e) {
     e.stopPropagation();

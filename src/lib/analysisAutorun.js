@@ -13,17 +13,25 @@ function write(v) {
   if (typeof window !== 'undefined') window.__arenaAutorun = v ?? null;
 }
 
+// Kinds of job (analysis_jobs.kind): analysis_all → the Specification tab runs "Run all analysis";
+// sap_impl → the SAP implementation tab runs the job's blueprint objects (see SapBlueprintCanvas).
+const KINDS = ['analysis_all', 'sap_impl'];
+const kindOf = v => v?.kind ?? 'analysis_all';
+
 /** Deep link: keep the job for the case that is about to open. */
-export function setAutorun(job, caseId) {
+export function setAutorun(job, caseId, kind = 'analysis_all') {
   if (!/^[0-9a-f-]{36}$/i.test(String(job)) || !/^[0-9a-f-]{36}$/i.test(String(caseId))) return;
-  write({ job, case: caseId, phase: 'pending', at: new Date().toISOString() });
+  write({ job, case: caseId, kind: KINDS.includes(kind) ? kind : 'analysis_all', phase: 'pending', at: new Date().toISOString() });
 }
-/** The job waiting for this case (not started yet), or null. */
-export function pendingAutorun(caseId) {
+/** The job of this kind waiting for this case (not started yet), or null. */
+export function pendingAutorun(caseId, kind = 'analysis_all') {
   const v = read();
-  return v && v.case === caseId && v.phase === 'pending' ? v : null;
+  return v && v.case === caseId && v.phase === 'pending' && kindOf(v) === kind ? v : null;
 }
-export const isAutorunCase = caseId => { const v = read(); return !!v && v.case === caseId; };
+/** The case is open for a queued job (of this kind, when given). */
+export const isAutorunCase = (caseId, kind = null) => { const v = read(); return !!v && v.case === caseId && (!kind || kindOf(v) === kind); };
+/** The tab a queued job keeps open. */
+export const autorunTab = caseId => { const v = read(); return v && v.case === caseId ? (kindOf(v) === 'sap_impl' ? 'implementation' : 'spec') : null; };
 export function markAutorunStarted() { const v = read(); if (v) write({ ...v, phase: 'running' }); }
 /** The runner watches window.__arenaAutorun.phase (done | failed). */
 export function finishAutorun(phase) { const v = read(); if (v) write({ ...v, phase, finished: new Date().toISOString() }); }
