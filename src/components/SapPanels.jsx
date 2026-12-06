@@ -8730,6 +8730,10 @@ Output ONLY the ABAP source code, no explanations.`;
         const env = { name: sapConfig?.name ?? null, host: sapConfig?.host ?? null, client: sapConfig?.client ?? null,
           envType: sapConfig?.envType ?? null, autoImplEnabled: !!autoImplEnabled, package: packageReq || null, transport: transportReq || null };
         if (!subset.length) return fail('objects', 'None of the job objects is in the blueprint of the case.', { env, ids });
+        // options.expect { host?, client? }: the SAP system the job was queued for; any other → nothing is written.
+        const exp = jobRow?.options?.expect ?? {};
+        if ((exp.client && String(exp.client) !== String(env.client ?? '')) || (exp.host && !String(env.host ?? '').toLowerCase().includes(String(exp.host).toLowerCase())))
+          return fail('env', `The SAP environment of the case (${env.name ?? '?'} · ${env.host ?? '?'} · client ${env.client ?? '?'}) is not the one of the job (${exp.host ?? '*'} · client ${exp.client ?? '*'}).`, { env, expect: exp });
         if (!autoImplEnabled) return fail('env', 'Automatic implementation is off for the SAP environment of the case.', { env });
         if (!canDevelop) return fail('permission', 'The automation user may not run the SAP implementation.', { env });
         await reportAutorun(ar.job, 'running', 'run', null, { env, objects: subset.map(o => o.name) });
