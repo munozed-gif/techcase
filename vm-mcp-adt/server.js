@@ -928,11 +928,15 @@ app.post(['/sap-write', '/sap-write-mcp'], requireTicket('write'));
 app.post('/transport-release', requireTicket('release'));
 
 // Health endpoint (used by infrastructure check)
+const BRIDGE_STARTED_AT = new Date().toISOString();
 app.get('/health', (_req, res) => {
   res.json({
     status: 'ok',
     service: 'abap-adt-bridge',
     version: '1.0.0',
+    // What this build can do (to check from outside that the VM runs the current code) and when it started.
+    features: ['ddic-properties', 'class-language-version', 'message-class-texts'],
+    startedAt: BRIDGE_STARTED_AT,
     servers: {
       'abap-adt':          { available: existsSync(ADT_SCRIPTS['abap-adt']),          tools: 127 },
       'abap-adt-readonly': { available: existsSync(ADT_SCRIPTS['abap-adt-readonly']), tools: 16  },
