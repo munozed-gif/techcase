@@ -7,6 +7,8 @@ import { Check, Copy, HelpCircle, Loader2, Mail, Plus, X } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { buildEmailHtml } from "../lib/utils.js";
 import { qAreaName } from "../lib/questions.js";
+import { loadCustomerDirectory, saveCustomerContacts } from "../lib/customerDirectory.js";
+import { CustomerPersonBadges } from "./CustomerPersonBadges.jsx";
 
 const CLIENT_SIDE_ROLES = ['client', 'key_user', 'final_user', 'project_manager', 'internal_consultant'];
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -19,6 +21,7 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
   const [link, setLink] = useState(target.link ?? null);
   const [people, setPeople] = useState([]);
   const [extra, setExtra] = useState([{ name: '', email: '' }]);
+  const [customerId, setCustomerId] = useState(null);
   const [busy, setBusy] = useState(null);        // 'copy' | 'send'
   const [copied, setCopied] = useState(false);
   const [msg, setMsg] = useState(null);
@@ -50,6 +53,15 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
       if (c?.reviewer_email) add('rev', c.reviewer_name, c.reviewer_email, 'reviewer', L('Reviewer', 'Revisor'));
       // People it was already sent to by hand: listed again so it can be re-sent.
       (target.link?.recipients ?? []).forEach(r => add(`r:${r.email}`, r.name, r.email, 'manual', L('Sent before', 'Enviado antes')));
+      // The customer's directory: everyone of the customer, with or without an account (unchecked unless on the case).
+      const dir = await loadCustomerDirectory(null, caseId).catch(() => ({ people: [] }));
+      setCustomerId(dir.customerId ?? null);
+      for (const d of dir.people ?? []) {
+        const same = list.find(x => x.email.toLowerCase() === String(d.email).toLowerCase());
+        if (same) { same.dir = d; if (!same.name && d.full_name) same.name = d.full_name; continue; }
+        list.push({ key: `d:${d.email}`, name: d.full_name ?? '', email: d.email, role: d.role || 'key_user', label: L('Customer', 'Cliente'),
+          sent: sent.has(String(d.email).toLowerCase()), checked: false, dir: d });
+      }
       setPeople(list);
     })().catch(() => {});
   }, [caseId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -122,6 +134,8 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
       // Sent: uncheck them and clear the typed rows, so another click does not send the same e-mail again
       // (to re-send, check the person again). Typed people stay listed as sent.
       const typed = extra.filter(x => EMAIL_RE.test(x.email.trim()));
+      // People typed by hand stay in the customer's directory for the next sends.
+      if (customerId && typed.length) saveCustomerContacts(customerId, typed, caseId).catch(() => {});
       setPeople(p => [...p.map(x => (x.checked ? { ...x, sent: true, checked: false } : x)),
         ...typed.filter(x => !p.some(y => y.email.toLowerCase() === x.email.trim().toLowerCase()))
           .map(x => ({ key: `m:${x.email.trim()}`, name: x.name.trim(), email: x.email.trim(), role: 'manual', label: L('Typed', 'Escrito'), sent: true, checked: false }))]);
@@ -156,6 +170,7 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
                 <label key={p.key} className="flex items-center gap-2 text-xs rounded-lg border border-gray-100 dark:border-white/10 px-2 py-1.5 cursor-pointer">
                   <input type="checkbox" checked={p.checked} onChange={() => setPeople(list => list.map(x => (x.key === p.key ? { ...x, checked: !x.checked } : x)))} />
                   <span className="flex-1 min-w-0 truncate text-gray-700 dark:text-white/85">{p.name || p.email} <span className="text-gray-400">· {p.email}</span></span>
+                  {p.dir && <CustomerPersonBadges p={p.dir} L={L} />}
                   {p.sent && <span className="text-[10px] text-emerald-600 dark:text-emerald-300 inline-flex items-center gap-0.5"><Check size={10} />{L('sent', 'enviado')}</span>}
                   <span className="text-[10px] text-gray-400">{p.label}</span>
                 </label>
@@ -172,6 +187,7 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
               </div>
             ))}
             <button onClick={() => setExtra(a => [...a, { name: '', email: '' }])} className="text-[11px] text-blue-600 dark:text-blue-300 inline-flex items-center gap-1"><Plus size={11} />{L('Add a person', 'Agregar una persona')}</button>
+            {customerId && <p className="text-[10px] text-gray-400">{L("People typed here are saved in the customer's contacts for next time.", 'Las personas escritas aquí se guardan en los contactos del cliente para la próxima vez.')}</p>}
           </div>
         </div>
 

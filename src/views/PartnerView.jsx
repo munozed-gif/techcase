@@ -20,6 +20,8 @@ import { useT } from "../i18n/index.jsx";
 import { SolutionsEditor } from "../components/SolutionsEditor.jsx";
 import { CustomerSlaModal } from "../components/SlaPanels.jsx";
 import { CardCarousel } from "../components/CardCarousel.jsx";
+import { CustomerPersonBadges } from "../components/CustomerPersonBadges.jsx";
+import { loadCustomerDirectory, saveCustomerContacts } from "../lib/customerDirectory.js";
 import { DeliveryRequestsPanel, OpenTendersPanel } from "../components/SalesDelivery.jsx";
 import { errText as salesErr } from "../lib/sales.js";
 
@@ -229,103 +231,138 @@ function CustomerForm({ partnerId, initial, onSaved, onCancel }) {
 }
 
 function CustomerUsers({ customer, canManage, partnerName }) {
-  const [members, setMembers] = useState(null);
-  const [invites, setInvites] = useState([]);
-  const [users, setUsers] = useState({});
+  // The customer's directory: every person of the customer (name + e-mail), with or without an account or an
+  // invitation — the same list offered in every send of the platform (questions, technical report, ...).
+  const { lang } = useT();
+  const L = (en, es) => (lang === "es" ? es : en);
+  const [people, setPeople] = useState(null);
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("key_user");
   const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(null);
   const [nonce, setNonce] = useState(0);
+  const roleLabel = r => r === "account_owner" ? L("Customer account owner", "Dueño de la cuenta del cliente") : (CUSTOMER_ROLES.find(x => x.value === r)?.label ?? r);
 
   useEffect(() => {
     (async () => {
-      const [{ data: people }, { data: inv }] = await Promise.all([
-        supabase.rpc("customer_people", { p_customer: customer.id }),
-        canManage
-          ? supabase.from("customer_invites").select("id, email, role, status, created_at").eq("customer_id", customer.id).eq("status", "pending")
-          : Promise.resolve({ data: [] }),
-      ]);
-      setMembers((people ?? []).filter(x => x.role !== "account_owner"));
-      setInvites(inv ?? []);
-      setUsers(Object.fromEntries((people ?? []).map(x => [x.user_id, x])));
+      const { people: list, error } = await loadCustomerDirectory(customer.id);
+      if (error) setMsg({ kind: "error", text: errText(error) });
+      setPeople(list ?? []);
     })();
-  }, [customer.id, nonce, canManage, customer.client_user_id]);
+  }, [customer.id, nonce, customer.client_user_id]);
 
-  async function invite() {
-    setMsg(null);
-    const { data, error } = await supabase.rpc("invite_customer_member", { p_customer: customer.id, p_email: email, p_role: role });
-    if (error) { setMsg({ kind: "error", text: errText(error) }); return; }
-    let mailed = false;
-    if (data !== "linked") {
-      try {
-        const url = window.location.origin;
-        await sendEmail(email, `You're invited to ${customer.name} on the platform`, buildEmailHtml({
-          title: `Join ${customer.name}`,
-          preheader: `${partnerName ?? "Your consultant"} invited you to follow ${customer.name}'s projects`,
-          bodyHtml: `<p>${partnerName ?? "Your consultant"} invited you to follow the projects and cases of <b>${customer.name}</b>.</p>
-                     <p>Sign up with this email address (${email}); once your account is approved you'll see ${customer.name} automatically.</p>`,
-          ctaText: "Create your account", ctaUrl: url,
-        }));
-        mailed = true;
-      } catch { /* the invitation stays valid without the email */ }
-    }
-    setMsg({ kind: "ok", text: data === "linked"
-      ? `${email} already has an account — they now have access to ${customer.name}.`
-      : `Invitation saved${mailed ? " and emailed" : ""}. When ${email} signs up with that email, they get access to ${customer.name}.` });
-    setEmail(""); setNonce(n => n + 1);
+  async function invite(to, toRole, toName) {
+    setMsg(null); setBusy(`inv:${to}`);
+    try {
+      if (toName) await saveCustomerContacts(customer.id, [{ name: toName, email: to, role: toRole }]).catch(() => {});
+      const { data, error } = await supabase.rpc("invite_customer_member", { p_customer: customer.id, p_email: to, p_role: toRole });
+      if (error) { setMsg({ kind: "error", text: errText(error) }); return; }
+      let mailed = false;
+      if (data !== "linked") {
+        try {
+          const url = window.location.origin;
+          await sendEmail(to, `You're invited to ${customer.name} on the platform`, buildEmailHtml({
+            title: `Join ${customer.name}`,
+            preheader: `${partnerName ?? "Your consultant"} invited you to follow ${customer.name}'s projects`,
+            bodyHtml: `<p>${partnerName ?? "Your consultant"} invited you to follow the projects and cases of <b>${customer.name}</b>.</p>
+                       <p>Sign up with this email address (${to}); once your account is approved you'll see ${customer.name} automatically.</p>`,
+            ctaText: "Create your account", ctaUrl: url,
+          }));
+          mailed = true;
+        } catch { /* the invitation stays valid without the email */ }
+      }
+      setMsg({ kind: "ok", text: data === "linked"
+        ? L(`${to} already has an account — they now have access to ${customer.name}.`, `${to} ya tiene cuenta — ahora tiene acceso a ${customer.name}.`)
+        : L(`Invitation saved${mailed ? " and emailed" : ""}. When ${to} signs up with that email, they get access to ${customer.name}.`,
+            `Invitación guardada${mailed ? " y enviada por correo" : ""}. Cuando ${to} se registre con ese correo, tendrá acceso a ${customer.name}.`) });
+      setName(""); setEmail(""); setNonce(n => n + 1);
+    } finally { setBusy(null); }
   }
-  async function revoke(id) {
-    await supabase.from("customer_invites").update({ status: "revoked" }).eq("id", id);
+  async function addContact() {
+    setMsg(null); setBusy("add");
+    try {
+      await saveCustomerContacts(customer.id, [{ name, email, role }]);
+      setMsg({ kind: "ok", text: L(`${name || email} saved in the customer's contacts (not invited).`, `${name || email} guardado en los contactos del cliente (sin invitar).`) });
+      setName(""); setEmail(""); setNonce(n => n + 1);
+    } catch (e) { setMsg({ kind: "error", text: errText(e) }); }
+    setBusy(null);
+  }
+  async function revoke(to) {
+    await supabase.from("customer_invites").update({ status: "revoked" }).eq("customer_id", customer.id).eq("status", "pending").ilike("email", to);
     setNonce(n => n + 1);
   }
-  async function changeRole(userId, newRole) {
-    const { error } = await supabase.from("customer_members").update({ role: newRole }).eq("customer_id", customer.id).eq("user_id", userId);
+  async function removeContact(id) {
+    if (!window.confirm(L("Remove this person from the customer's contacts?", "¿Quitar a esta persona de los contactos del cliente?"))) return;
+    const { error } = await supabase.from("customer_contacts").delete().eq("id", id);
+    if (error) setMsg({ kind: "error", text: errText(error) }); else setNonce(n => n + 1);
+  }
+  async function changeRole(p, newRole) {
+    const q = p.has_access && p.user_id
+      ? supabase.from("customer_members").update({ role: newRole }).eq("customer_id", customer.id).eq("user_id", p.user_id)
+      : supabase.from("customer_contacts").update({ role: newRole, updated_at: new Date().toISOString() }).eq("id", p.contact_id);
+    const { error } = await q;
     if (error) setMsg({ kind: "error", text: errText(error) }); else setNonce(n => n + 1);
   }
 
-  if (!members) return <div className="text-sm text-gray-400 py-2">Loading…</div>;
-  const owner = customer.client_user_id ? users[customer.client_user_id] : null;
+  if (!people) return <div className="text-sm text-gray-400 py-2">Loading…</div>;
+  const okEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim());
   return (
     <div className="space-y-3">
       {msg && <Banner kind={msg.kind} onClose={() => setMsg(null)}>{msg.text}</Banner>}
       <div className="divide-y divide-gray-100 border border-gray-100 rounded-xl">
-        {owner && (
-          <div className="flex items-center justify-between px-3 py-2 text-sm">
-            <span>{owner.full_name ?? owner.email} <span className="text-gray-400">· {owner.email}</span></span>
-            <span className="text-xs text-gray-500">Customer account owner</span>
-          </div>
-        )}
-        {members.map(m => (
-          <div key={m.user_id} className="flex items-center justify-between px-3 py-2 text-sm gap-2">
-            <span className="truncate">{users[m.user_id]?.full_name || users[m.user_id]?.email || "Unknown user"} <span className="text-gray-400">· {users[m.user_id]?.email}</span></span>
-            {canManage
-              ? <select value={m.role} onChange={e => changeRole(m.user_id, e.target.value)} className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
-                  {CUSTOMER_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-                </select>
-              : <span className="text-xs text-gray-500">{CUSTOMER_ROLES.find(r => r.value === m.role)?.label ?? m.role}</span>}
-          </div>
-        ))}
-        {invites.map(i => (
-          <div key={i.id} className="flex items-center justify-between px-3 py-2 text-sm text-gray-500">
-            <span className="flex items-center gap-2"><Mail size={13} />{i.email} · invited as {CUSTOMER_ROLES.find(r => r.value === i.role)?.label ?? i.role}</span>
-            {canManage && <button onClick={() => revoke(i.id)} className="text-xs text-red-600 hover:underline">Revoke</button>}
-          </div>
-        ))}
-        {!owner && !members.length && !invites.length && <div className="px-3 py-3 text-sm text-gray-400">No customer users yet.</div>}
+        {people.map(p => {
+          const owner = p.role === "account_owner";
+          const editableRole = canManage && !owner && ((p.has_access && p.user_id) || p.contact_id);
+          return (
+            <div key={p.email} className="flex flex-wrap items-center justify-between px-3 py-2 text-sm gap-2">
+              <span className="min-w-0 flex-1">
+                <span className="truncate">{p.full_name || p.email}</span> <span className="text-gray-400">· {p.email}</span>
+                <span className="ml-2"><CustomerPersonBadges p={p} L={L} /></span>
+              </span>
+              <span className="flex items-center gap-2">
+                {editableRole
+                  ? <select value={p.role} onChange={e => changeRole(p, e.target.value)} className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
+                      {CUSTOMER_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+                    </select>
+                  : <span className="text-xs text-gray-500">{roleLabel(p.role)}</span>}
+                {canManage && !p.has_access && p.invite_status !== "pending" && (
+                  <button onClick={() => invite(p.email, p.role === "account_owner" ? "key_user" : p.role, p.full_name)} disabled={!!busy}
+                    className="inline-flex items-center gap-1 text-xs text-blue-600 hover:underline disabled:opacity-50"><UserPlus size={12} />{L("Invite", "Invitar")}</button>
+                )}
+                {canManage && p.invite_status === "pending" && !p.has_access && (
+                  <button onClick={() => revoke(p.email)} className="text-xs text-red-600 hover:underline">{L("Revoke", "Revocar")}</button>
+                )}
+                {p.contact_id && !p.has_access && p.invite_status !== "pending" && (
+                  <button onClick={() => removeContact(p.contact_id)} title={L("Remove from contacts", "Quitar de los contactos")} className="text-gray-400 hover:text-red-500"><X size={13} /></button>
+                )}
+              </span>
+            </div>
+          );
+        })}
+        {!people.length && <div className="px-3 py-3 text-sm text-gray-400">{L("No customer people yet.", "Aún no hay personas del cliente.")}</div>}
       </div>
-      {canManage && (
-        <div className="flex flex-wrap gap-2 items-center">
-          <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="user@customer.com"
-            className="flex-1 min-w-[180px] border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          <select value={role} onChange={e => setRole(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-2 text-sm bg-white">
-            {CUSTOMER_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-          </select>
-          <button onClick={invite} disabled={!email.includes("@")}
+      <div className="flex flex-wrap gap-2 items-center">
+        <input value={name} onChange={e => setName(e.target.value)} placeholder={L("Name", "Nombre")}
+          className="flex-1 min-w-[140px] border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+        <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="user@customer.com"
+          className="flex-1 min-w-[180px] border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+        <select value={role} onChange={e => setRole(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-2 text-sm bg-white">
+          {CUSTOMER_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+        </select>
+        <button onClick={addContact} disabled={!okEmail || !!busy}
+          className="inline-flex items-center gap-1 px-3 py-2 text-sm rounded-lg border border-gray-200 font-semibold disabled:opacity-50">
+          <Plus size={14} />{L("Add contact", "Agregar contacto")}
+        </button>
+        {canManage && (
+          <button onClick={() => invite(email.trim(), role, name.trim())} disabled={!okEmail || !!busy}
             className="inline-flex items-center gap-1 px-3 py-2 text-sm rounded-lg bg-blue-600 text-white font-semibold disabled:opacity-50">
-            <UserPlus size={14} />Invite
+            <UserPlus size={14} />{L("Invite", "Invitar")}
           </button>
-        </div>
-      )}
+        )}
+      </div>
+      <p className="text-[11px] text-gray-400">{L("Contacts are offered as recipients in every e-mail of the platform (questions, reports...) even without an account. Invite them when they should sign in.",
+        "Los contactos se ofrecen como destinatarios en todos los correos de la plataforma (preguntas, informes...) aunque no tengan cuenta. Invítalos cuando deban entrar a la plataforma.")}</p>
     </div>
   );
 }

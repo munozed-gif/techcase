@@ -35,6 +35,8 @@ import { EnvUsesCard, EnvUseChecks } from "./SapEnvUses.jsx";
 import { envForUse } from "../lib/sapEnvUses.js";
 import { getLifecycleStages, withProposalStage } from "../lib/businessConstants.js";
 import { useLifecycleTemplates } from "../hooks/useLifecycleHooks.js";
+import { loadCustomerDirectory, saveCustomerContacts } from "../lib/customerDirectory.js";
+import { CustomerPersonBadges } from "./CustomerPersonBadges.jsx";
 
 function useClientProfile(userId) {
   const [profile, setProfile] = useState(null);
@@ -10187,6 +10189,7 @@ function TechReportSection({ caseData, auth, settings, ssCtx, runs, objects, gen
   const [msg, setMsg] = useState(null);
   const [people, setPeople] = useState([]);         // [{ key, name, email, role, label, checked }]
   const [extra, setExtra] = useState([]);           // manual recipients [{ name, email }]
+  const [dirCustomer, setDirCustomer] = useState(null);   // the case's customer (its directory of people)
   const [open, setOpen] = useState(false);
   const inp = 'w-full bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-sm text-gray-800 dark:text-white/80 focus:outline-none focus:ring-2 focus:ring-blue-500';
   // Lifecycle of the case (its stages in order), kept in the report for the status roadmap of the customer page.
@@ -10215,6 +10218,14 @@ function TechReportSection({ caseData, auth, settings, ssCtx, runs, objects, gen
     if (c?.external_client_email) add('ext', c.external_client_name, c.external_client_email, 'external', L('Customer contact', 'Contacto del cliente'));
     if (c?.key_user_email) add('ku', c.key_user_name, c.key_user_email, 'key_user', 'Key user');
     if (c?.reviewer_email) add('rev', c.reviewer_name, c.reviewer_email, 'reviewer', L('Reviewer', 'Revisor'));
+    // The customer's directory: everyone of the customer, with or without an account (unchecked unless on the case).
+    const dir = await loadCustomerDirectory(null, caseId).catch(() => ({ people: [] }));
+    setDirCustomer(dir.customerId ?? null);
+    for (const d of dir.people ?? []) {
+      const same = list.find(x => x.email.toLowerCase() === String(d.email).toLowerCase());
+      if (same) { same.dir = d; continue; }
+      list.push({ key: `d:${d.email}`, name: d.full_name ?? '', email: d.email, role: d.role || 'key_user', label: L('Customer', 'Cliente'), checked: false, dir: d });
+    }
     setPeople(list);
   }
   useEffect(() => { loadReports(); loadPeople(); }, [caseId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -10424,6 +10435,9 @@ Answer ONLY with JSON:
         p_comment: toFunctional ? L('Technical tests report sent to the customer. The case moves to Functional Test; the results are recorded on the report page.', 'Informe de pruebas técnicas enviado al cliente. El caso pasa a Prueba funcional; los resultados se registran en la página del informe.') : comment,
         p_to_status: toFunctional });
       if (error) throw error;
+      // People typed by hand stay in the customer's directory for the next sends.
+      const typed = extra.filter(x => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.email.trim()));
+      if (dirCustomer && typed.length) saveCustomerContacts(dirCustomer, typed, caseId).then(() => loadPeople()).catch(() => {});
       try { await navigator.clipboard.writeText(data.url); } catch { /* ignore */ }
       setMsg(L(`Sent: ${data.emails} e-mail(s) queued${standby ? ', case on standby' : ''}${data.moved_to ? ', case moved to Functional Test (reload to see it)' : ''}. Link copied.`, `Enviado: ${data.emails} correo(s) en cola${standby ? ', caso en espera (standby)' : ''}${data.moved_to ? ', caso en Prueba funcional (recarga para verlo)' : ''}. Enlace copiado.`));
       setDraft(null); setOpen(false);
@@ -10604,6 +10618,7 @@ Answer ONLY with JSON:
               <label key={p.key} className="flex items-center gap-2 text-xs text-gray-700 dark:text-white/70 mb-0.5">
                 <input type="checkbox" checked={p.checked} onChange={e => setPeople(ps => ps.map((x, k) => k === i ? { ...x, checked: e.target.checked } : x))} />
                 {p.name || p.email} <span className="text-gray-400">· {p.email} · {p.label}</span>
+                {p.dir && <CustomerPersonBadges p={p.dir} L={L} />}
               </label>
             ))}
             {needsManual && <p className="text-xs text-amber-600 mt-1">{L('The case has no customer: enter the name and e-mail of the person who decides.', 'El caso no tiene cliente: indique el nombre y correo de la persona que decide.')}</p>}
