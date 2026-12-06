@@ -260,6 +260,62 @@ async function setDdicProperties({ host, username, password, client, objtype, ob
   }
 }
 
+// ── Message texts of a message class (MSAG) ──────────────────────────────────
+// createObject makes an empty message class and abap-adt-api has no call for its messages. Eclipse
+// keeps them in the class document itself (application/vnd.sap.adt.mc.messageclass+xml, one
+// <mc:messages> element per message): read it, add the missing messages, write it back with the same
+// stateful session (lock -> PUT -> unlock) and read it again to confirm SAP kept them.
+// messages: [{ msgno: '001', text: 'FU &1 enviada', selfExplanatory?: true }]
+// Returns { set: true, added, total } | { set: false, reason }; throws on SAP errors.
+const MC_TYPE = 'application/vnd.sap.adt.mc.messageclass+xml';
+const xmlAttr = s => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const mcMsgNos = xml => new Set([...String(xml).matchAll(/<(?:[\w-]+:)?messages\b[^>]*?\b(?:[\w-]+:)?msgno="(\d{1,3})"/g)].map(m => m[1].padStart(3, '0')));
+async function setMessageClassMessages({ host, username, password, client, objectUrl, messages, transport, overwrite }) {
+  const list = (Array.isArray(messages) ? messages : [])
+    .map(m => ({ msgno: String(m?.msgno ?? m?.number ?? '').replace(/\D/g, '').padStart(3, '0').slice(-3), text: String(m?.text ?? m?.msgtext ?? '').replace(/\s+/g, ' ').trim().slice(0, 73), self: m?.selfExplanatory !== false }))
+    .filter(m => /^\d{3}$/.test(m.msgno) && m.text);
+  if (!list.length) return { set: false, reason: 'no messages sent' };
+  const { ADTClient, session_types } = loadAdtApi();
+  const c = new ADTClient(host, username, password, client, 'EN', await adtClientOptions(host));
+  c.stateful = session_types.stateful;
+  try {
+    await c.login();
+    const h = c.httpClient;
+    const read = async () => String((await h.request(objectUrl, { headers: { Accept: MC_TYPE } }))?.body ?? '');
+    let xml = await read();
+    if (!/messageClass\b/.test(xml)) return { set: false, reason: 'the message class document could not be read through ADT' };
+    const have = mcMsgNos(xml);
+    const todo = list.filter(m => overwrite || !have.has(m.msgno));
+    if (!todo.length) return { set: false, reason: 'already defined in SAP' };
+    // Prefix of the MessageClass namespace as SAP wrote it (normally "mc").
+    const pfx = (xml.match(/xmlns:([\w-]+)="http:\/\/www\.sap\.com\/adt\/MessageClass"/) ?? [])[1] ?? 'mc';
+    for (const m of todo) {   // an overwritten message is removed first, then written again
+      if (have.has(m.msgno)) xml = xml.replace(new RegExp(`<${pfx}:messages\\b[^>]*?\\b${pfx}:msgno="0*${Number(m.msgno)}"[^>]*?(?:/>|>[\\s\\S]*?</${pfx}:messages>)\\s*`), '');
+    }
+    const els = todo.map(m => `<${pfx}:messages ${pfx}:msgno="${m.msgno}" ${pfx}:msgtext="${xmlAttr(m.text)}" ${pfx}:selfexplainatory="${m.self ? 'true' : 'false'}" ${pfx}:documented="false"/>`).join('');
+    const close = new RegExp(`</${pfx}:messageClass>\\s*$`);
+    if (close.test(xml)) xml = xml.replace(close, `${els}</${pfx}:messageClass>`);
+    else if (/\/>\s*$/.test(xml)) xml = xml.replace(/\s*\/>\s*$/, `>${els}</${pfx}:messageClass>`);   // empty class written as one element
+    else return { set: false, reason: 'unexpected message class document from SAP' };
+
+    const lock = await c.lock(objectUrl);
+    const handle = lock?.LOCK_HANDLE;
+    if (!handle) throw new Error('could not lock the message class to write its messages');
+    try {
+      await h.request(objectUrl, { method: 'PUT', body: xml, headers: { 'Content-Type': MC_TYPE, Accept: MC_TYPE },
+        qs: { lockHandle: handle, ...(transport ? { corrNr: transport } : {}) } });
+    } finally {
+      await c.unLock(objectUrl, handle).catch(() => {});
+    }
+    const after = mcMsgNos(await read());
+    const missing = todo.filter(m => !after.has(m.msgno)).map(m => m.msgno);
+    if (missing.length) throw new Error(`SAP accepted the write but these messages are not in the class: ${missing.join(', ')}`);
+    return { set: true, added: todo.length, total: after.size };
+  } finally {
+    await c.logout().catch(() => {});
+  }
+}
+
 // ── ABAP language version of a class ─────────────────────────────────────────
 // A class created in a package whose default is "ABAP for Cloud Development" can only use released
 // objects. A Clean Core exception (e.g. a subclass of a non-released view exit class) must be
@@ -1730,7 +1786,9 @@ app.post('/sap-write-mcp', async (req, res) => {
       // Skip entirely for skipActivation types — there's nothing to unlock/activate and the
       // implicit createObject lock will be released when the transport is released in SAP.
       let unlocked = false;
-      if (!skipActivation) {
+      // A new message class whose messages are written next: release createObject's lock too.
+      const msagWithTexts = skipActivation && /^MSAG/i.test(objtype ?? '') && Array.isArray(req.body?.ddicProperties?.messages) && !existedBefore;
+      if (!skipActivation || msagWithTexts) {
         try {
           console.log(`[bridge] [timing] doLock start (${_coElapsed()})`);
           const createLockHandle = await doLock();
@@ -1756,6 +1814,20 @@ app.post('/sap-write-mcp', async (req, res) => {
         } catch (e) {
           ddic = { set: false, error: (e?.message || String(e)).slice(0, 300) };
           console.warn(`[bridge] set DDIC properties failed for ${resolvedName}: ${ddic.error}`);
+        }
+      }
+      // Message classes: write the message texts (the class itself was created empty).
+      if (/^MSAG/i.test(objtype ?? '') && Array.isArray(req.body?.ddicProperties?.messages)) {
+        try {
+          console.log(`[bridge] [timing] set message texts start (${_coElapsed()})`);
+          ddic = await setMessageClassMessages({
+            host, username, password, client: sapClient, objectUrl,
+            messages: req.body.ddicProperties.messages, transport, overwrite: !!req.body?.overwriteDdic,
+          });
+          console.log(`[bridge] [timing] set message texts done (${_coElapsed()}): ${ddic.set ? `${ddic.added} added` : ddic.reason}`);
+        } catch (e) {
+          ddic = { set: false, error: (e?.message || String(e)).slice(0, 300) };
+          console.warn(`[bridge] set message texts failed for ${resolvedName}: ${ddic.error}`);
         }
       }
       let activateError = null;
@@ -1799,7 +1871,7 @@ app.post('/sap-write-mcp', async (req, res) => {
         ok: true, status: 200, createOnly: true, created: !existedBefore,
         package: parentName,
         transport: transport || null, transportSource,
-        note: `${objtype} ${resolvedName} ${existedBefore ? 'already existed' : 'created'} in SAP (pkg: ${parentName}).${ddic?.set ? ' Properties set.' : /^(DOMA|DTEL)/i.test(objtype ?? '') ? ' Set properties (data type, length, labels) in SE11.' : ''}`,
+        note: `${objtype} ${resolvedName} ${existedBefore ? 'already existed' : 'created'} in SAP (pkg: ${parentName}).${ddic?.set ? (ddic.added ? ` ${ddic.added} message text(s) written.` : ' Properties set.') : /^(DOMA|DTEL)/i.test(objtype ?? '') ? ' Set properties (data type, length, labels) in SE11.' : /^MSAG/i.test(objtype ?? '') ? ' Add the message texts in SE91.' : ''}`,
         verify,
         // Per-step outcome so the app can tell "done" apart from "written but not
         // activated / not confirmed". null = step not applicable or skipped by policy.

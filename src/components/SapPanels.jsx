@@ -714,6 +714,7 @@ function stripCodeFences(text) {
 // properties (type, length, domain, labels) that the bridge writes after creating them.
 // Ask the AI for those properties as JSON. `related` = other blueprint objects.
 function buildDdicPropsPrompt(type, obj, caseData, related = [], feedback = '') {
+  if (type === 'message_class') return buildMessageClassPrompt(obj, caseData, feedback);
   if (type !== 'domain' && type !== 'data_element') return null;
   const others = (related ?? [])
     .filter(o => o && o.id !== obj.id && ['domain', 'data_element', 'table', 'structure'].includes(o.type))
@@ -735,6 +736,19 @@ Rules: datatype is a DDIC type (CHAR, NUMC, DEC, INT4, DATS, TIMS, CURR, QUAN, C
 Return ONLY a JSON object (no markdown) with the data element's definition:
 {"domain":"ZD_EXAMPLE","dataType":"CHAR","length":4,"decimals":0,"labels":{"short":"Pay code","medium":"Payment code","long":"Payment terms code","heading":"Pay code"}}
 Rules: if a domain from the list above (or a standard SAP domain) fits, set "domain" to it and copy its dataType/length; otherwise set "domain":"" and give a DDIC dataType and length directly. Labels: short max 10, medium max 20, long max 40, heading max 55 characters, in the case's language.`;
+}
+
+// Message class: the messages (number + text) the bridge writes after creating the class.
+function buildMessageClassPrompt(obj, caseData, feedback = '') {
+  const prev = obj.previousCode ? `\nPrevious messages (revise them):\n${String(obj.previousCode).slice(0, 3000)}\n` : '';
+  const fb = feedback ? `\nFeedback to apply:\n${feedback}\n` : '';
+  return `SAP message class ${obj.name} (SE91).
+Description / spec: ${obj.description ?? ''}
+Case: ${caseData?.title ?? ''} · SAP module: ${caseData?.area_sap ?? 'general'}
+${prev}${fb}
+Return ONLY a JSON object (no markdown) with the messages of the class:
+{"messages":[{"msgno":"001","text":"Document &1 sent","selfExplanatory":true}]}
+Rules: the messages the description lists, with its numbers and texts, in the language of the description; when it gives no numbers, number them 001, 002, … Placeholders &1 … &4 where the description has variables. Text at most 73 characters. Do not invent messages the description does not ask for.`;
 }
 
 function parseDdicProps(text) {
@@ -5664,7 +5678,7 @@ const BP_TYPES = {
   structure:      { label: 'Structure',          short: 'STRU', ai: true,  phase: 'dictionary'  },
   domain:         { label: 'Domain',             short: 'DOMA', ai: false, phase: 'dictionary'  },
   data_element:   { label: 'Data Element',       short: 'DTEL', ai: false, phase: 'dictionary'  },
-  message_class:  { label: 'Message Class',      short: 'MSG',  ai: false, phase: 'dictionary'  },
+  message_class:  { label: 'Message Class',      short: 'MSG',  ai: true,  phase: 'dictionary'  },
   program:        { label: 'Program',            short: 'PROG', ai: true,  phase: 'development' },
   include:        { label: 'Include',            short: 'INCL', ai: true,  phase: 'development' },
   class:          { label: 'Class',              short: 'CLAS', ai: true,  phase: 'development' },
@@ -8249,7 +8263,7 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
                   runPromptsRef.current = { ...runPromptsRef.current, [obj.id]: { reused: true, at: new Date().toISOString() } };
                 } else {
                   updateObj(obj.id, { status: 'generating', error: null });
-                  addLog(`${obj.name}: generating ${obj.type === 'domain' ? 'domain' : 'data element'} definition...`, 'generating');
+                  addLog(`${obj.name}: generating ${obj.type === 'domain' ? 'domain definition' : obj.type === 'message_class' ? 'message texts' : 'data element definition'}...`, 'generating');
                   notePrompt(obj, { kind: 'definition', model: implModel,
                     system: 'You are an expert SAP ABAP Dictionary developer. Output only JSON.', prompt: _ddicPrompt });
                   const _resp = await callClaude({ feature: 'sap_implementation',  model: implModel,
@@ -8259,7 +8273,7 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
                 }
                 updateObj(obj.id, { generatedCode: JSON.stringify(_ddicProps, null, 2) });
                 const _d = _ddicProps;
-                addLog(`${obj.name}: definition — ${obj.type === 'domain'
+                addLog(`${obj.name}: definition — ${obj.type === 'message_class' ? `${_d.messages?.length ?? 0} message(s)` : obj.type === 'domain'
                   ? `${_d.datatype} ${_d.length}${_d.decimals ? ',' + _d.decimals : ''}${_d.fixValues?.length ? `, ${_d.fixValues.length} fixed values` : ''}`
                   : `${_d.domain ? 'domain ' + _d.domain : `${_d.dataType} ${_d.length}`}, label "${_d.labels?.medium ?? ''}"`}.`, 'generated');
               } catch (e) {
@@ -8280,7 +8294,7 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
             if (obj.regenerate) updateObj(obj.id, { regenerate: false });
             if (_r.ddic?.error) addLog(`${obj.name}: could not set the definition in SAP — ${_r.ddic.error}`, 'warn');
             else if (_r.ddic?.reason === 'already defined in SAP') addLog(`${obj.name}: already defined in SAP — kept as is.`, 'info');
-            else if (_r.ddic?.set) addLog(`${obj.name}: definition set in SAP ✓`, 'done');
+            else if (_r.ddic?.set) addLog(`${obj.name}: ${_r.ddic.added ? `${_r.ddic.added} message text(s) written in SAP ✓` : 'definition set in SAP ✓'}`, 'done');
             if (_r.ok) {
               const _ut = _r.transport || obj.transport || runTransport || null;
               if (!obj.transport) adoptTransport(_r.transport, _r.transportSource);
@@ -8290,6 +8304,11 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
               const _seTx = obj.type === 'message_class' ? 'SE91' : 'SE11';
               const _note = `${_verifyOk ? '✓ Confirmed in SAP.' : _verifySkipped ? '' : `⚠ Not confirmed in SAP${_r.verify?.status ? ` (HTTP ${_r.verify.status})` : ''} — check ${_seTx}.`}${_r.activateError ? ' Activation warning: ' + _r.activateError : ''}`.trim() || null;
               const _out = sapApplyOutcome(_r, obj.type);
+              // A message class without its texts is not finished: "unverified" until they are in SAP (Retry writes them).
+              if (obj.type === 'message_class' && _ddicProps?.messages?.length && !_r.ddic?.set && _r.ddic?.reason !== 'already defined in SAP') {
+                _out.status = 'unverified';
+                addLog(`${obj.name}: ⚠ the message texts are not in SAP${_r.ddic?.error ? ` — ${_r.ddic.error}` : _r.ddic?.reason ? ` (${_r.ddic.reason})` : ' (this bridge version does not write them yet)'}. Retry, or add them in SE91.`, 'warn');
+              }
               updateObj(obj.id, { status: _out.status, stage: null, sapSteps: _out.steps, ...(_out.status === 'done' ? { reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, draftBase: null } : {}), appliedAt: new Date().toISOString(), appliedCreated: true, appliedTransport: _ut, appliedPackage: _up, appliedNote: _note, appliedActivateError: _r.activateError || null });
               recordCaseTransport(caseId, _ut, obj.name, obj.type);
               addLog(`${obj.name}: ${_out.status === 'done' ? '✓' : '⚠'} ${_r.ddic?.set ? 'created with its definition' : 'ADT skeleton created'} (pkg: ${_up || '$TMP'}${_ut ? `, tr: ${_ut}` : ''}${_verifyOk ? ', confirmed ✓' : _verifySkipped ? '' : ' — not confirmed in SAP'}).${_r.ddic?.set || obj.type === 'message_class' ? '' : ' Set properties in SE11/SE91.'}`, _out.status === 'done' ? 'done' : 'warn');
