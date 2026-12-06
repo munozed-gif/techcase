@@ -935,7 +935,7 @@ app.get('/health', (_req, res) => {
     service: 'abap-adt-bridge',
     version: '1.0.0',
     // What this build can do (to check from outside that the VM runs the current code) and when it started.
-    features: ['ddic-properties', 'class-language-version', 'message-class-texts'],
+    features: ['ddic-properties', 'class-language-version', 'message-class-texts','msag-unlock-existing'],
     startedAt: BRIDGE_STARTED_AT,
     servers: {
       'abap-adt':          { available: existsSync(ADT_SCRIPTS['abap-adt']),          tools: 127 },
