@@ -1790,8 +1790,9 @@ app.post('/sap-write-mcp', async (req, res) => {
       // Skip entirely for skipActivation types — there's nothing to unlock/activate and the
       // implicit createObject lock will be released when the transport is released in SAP.
       let unlocked = false;
-      // A new message class whose messages are written next: release createObject's lock too.
-      const msagWithTexts = skipActivation && /^MSAG/i.test(objtype ?? '') && Array.isArray(req.body?.ddicProperties?.messages) && !existedBefore;
+      // A message class whose messages are written next: release the lock the MCP session holds on it
+      // (createObject's, from this run or an earlier one — the MCP session keeps it), or the texts cannot be written.
+      const msagWithTexts = skipActivation && /^MSAG/i.test(objtype ?? '') && Array.isArray(req.body?.ddicProperties?.messages);
       if (!skipActivation || msagWithTexts) {
         try {
           console.log(`[bridge] [timing] doLock start (${_coElapsed()})`);
