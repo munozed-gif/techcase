@@ -8710,14 +8710,18 @@ Output ONLY the ABAP source code, no explanations.`;
   // same run as "Run selected" — same validations, /api/adt-write checks and transport handling. Queuing the job
   // (admins only) is the write confirmation, so the confirmation dialog is not shown. Reports the outcome.
   const implAutorunRef = useRef(false);
+  // The run uses the state of the latest render (settings, package, transport), not of the render that started it.
+  const implLatestRef = useRef({});
+  implLatestRef.current = { handleRun, sapConfig, autoImplEnabled, canDevelop, packageReq, transportReq };
   useEffect(() => {
     const ar = pendingAutorun(caseId, 'sap_impl');
     if (!ar || implAutorunRef.current || running) return;
-    if (!objects.length || !sapConfig?.host) return;   // blueprint and SAP environment still loading
+    if (ssCtx.loading || !objects.length || !sapConfig?.host) return;   // settings, blueprint and SAP environment still loading
     implAutorunRef.current = true;
     markAutorunStarted();
     (async () => {
-      await new Promise(r => setTimeout(r, 4000));   // let the case settings (package, transport) settle
+      await new Promise(r => setTimeout(r, 6000));   // let the tab apply the loaded settings (package, transport)
+      const { handleRun, sapConfig, autoImplEnabled, canDevelop, packageReq, transportReq } = implLatestRef.current;
       await reportAutorun(ar.job, 'running', 'start');
       const fail = async (step, error, detail = null) => {
         await reportAutorun(ar.job, 'failed', step, error, detail);
@@ -8734,6 +8738,10 @@ Output ONLY the ABAP source code, no explanations.`;
         const exp = jobRow?.options?.expect ?? {};
         if ((exp.client && String(exp.client) !== String(env.client ?? '')) || (exp.host && !String(env.host ?? '').toLowerCase().includes(String(exp.host).toLowerCase())))
           return fail('env', `The SAP environment of the case (${env.name ?? '?'} · ${env.host ?? '?'} · client ${env.client ?? '?'}) is not the one of the job (${exp.host ?? '*'} · client ${exp.client ?? '*'}).`, { env, expect: exp });
+        // The case's package must be the one the tab uses (an empty package would write to $TMP).
+        const casePkg = String(settings['sap_impl_package']?.[caseId] ?? '').trim();
+        if (casePkg && casePkg !== String(packageReq ?? '').trim())
+          return fail('package', `The package of the run (${packageReq || '—'}) is not the package of the case (${casePkg}).`, { env });
         if (!autoImplEnabled) return fail('env', 'Automatic implementation is off for the SAP environment of the case.', { env });
         if (!canDevelop) return fail('permission', 'The automation user may not run the SAP implementation.', { env });
         await reportAutorun(ar.job, 'running', 'run', null, { env, objects: subset.map(o => o.name) });
@@ -8753,7 +8761,7 @@ Output ONLY the ABAP source code, no explanations.`;
         else await fail('run', outcomes.filter(o => o.status !== 'done').map(o => `${o.name}: ${o.status}${o.error ? ` — ${o.error}` : ''}`).join(' · ').slice(0, 1500), detail);
       } catch (e) { await fail('run', e?.message ?? String(e)); }
     })();
-  }, [objects.length, sapConfig?.host, running]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [objects.length, sapConfig?.host, running, ssCtx.loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function toggleCheck(id, e) {
     e.stopPropagation();
