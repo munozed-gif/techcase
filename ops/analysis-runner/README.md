@@ -71,6 +71,21 @@ journalctl -u arena-analysis-runner -f
 The platform shows the runner as online in **Analyze cases** while it polls. Per-job logs (and screenshots of failed
 runs) are in `logs/`.
 
+## AI answered by the operator session (no API credit)
+
+`node runner.mjs --once --ai=session` (or `AI_MODE=session`) runs the same jobs, but the AI calls of the screen
+(`POST /api/claude`) are intercepted in the headless browser and never reach the platform's AI proxy. Each call is
+written to `AI_QUEUE_DIR` (default `./ai-queue`) as `<id>.req.json` and a readable `<id>.prompt.md` (with its PDF or
+image attachments decoded), and the runner waits until the session that operates it (e.g. a Claude Code session)
+writes `<id>.res.md` (the answer text), `<id>.res.json` (a full Messages API body) or `<id>.err.txt` (fail the call).
+Live SAP checks that the API would run through the MCP connector are done by that session, read-only.
+
+- Only the runs of this runner use it; the platform UI keeps using the AI proxy (and its API credit).
+- A job takes longer (one session turn per AI call): the default time per case is 240 minutes in this mode.
+- Answered calls are listed in `ai-queue/usage.jsonl`; record them in `ai_usage_events` with model
+  `claude-session` and cost 0 so the case's Costs tab shows them.
+- The queue folder holds the requests as sent, tokens of the live SAP servers included: keep it private.
+
 ## Notes
 
 - One case at a time; a job that stops answering for 30 minutes is retried once, then marked failed.

@@ -16,11 +16,16 @@
 //   JOB_TIMEOUT_MIN      max minutes per case (default 45)
 //   POLL_SECONDS         seconds between queue checks when idle (default 30)
 //   CHROMIUM_PATH        optional Chromium binary
+//   AI_MODE              "session" (or the flag --ai=session): the AI calls of the screen are not sent to the
+//                        platform's AI proxy; they wait in AI_QUEUE_DIR for the operator session to answer them
+//                        (see ai-session.mjs). Default: the platform's AI proxy, as in the UI.
+//   AI_QUEUE_DIR         folder of the AI session queue (default ./ai-queue; keep it private: requests hold tokens)
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { enableSessionAi } from './ai-session.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const args = new Set(process.argv.slice(2));
@@ -46,7 +51,10 @@ if (existsSync(envFile)) {
 const REF = process.env.ARENA_SUPABASE_REF;
 const APP = (process.env.ARENA_APP_URL || '').replace(/\/$/, '');
 const RUNNER = process.env.RUNNER_NAME || hostname();
-const JOB_TIMEOUT = (Number(process.env.JOB_TIMEOUT_MIN) || 45) * 60_000;
+const AI_SESSION = args.has('--ai=session') || process.env.AI_MODE === 'session';
+const AI_QUEUE_DIR = process.env.AI_QUEUE_DIR || join(HERE, 'ai-queue');
+// Answered by the operator session, an AI step takes minutes instead of seconds: a longer default per case.
+const JOB_TIMEOUT = (Number(process.env.JOB_TIMEOUT_MIN) || (AI_SESSION ? 240 : 45)) * 60_000;
 const POLL = (Number(process.env.POLL_SECONDS) || 30) * 1000;
 if (!REF || !APP) { console.error('Set ARENA_SUPABASE_REF and ARENA_APP_URL (environment or runner.env).'); process.exit(1); }
 if (!existsSync(KEY_FILE)) { console.error('No runner.key — run: node runner.mjs --new-key'); process.exit(1); }
@@ -76,6 +84,13 @@ async function runJob(browser, job, session) {
   const page = await context.newPage();
   page.on('console', m => { if (m.type() === 'error') jlog(`console: ${m.text().slice(0, 500)}`); });
   page.on('pageerror', e => jlog(`pageerror: ${e.message}`));
+  // The console only says "status 400": log the URL and the start of the body of each failed request.
+  page.on('response', async r => {
+    if (r.status() < 400 || /favicon/.test(r.url())) return;
+    let b = ''; try { b = (await r.text()).slice(0, 400); } catch {}
+    jlog(`HTTP ${r.status()} ${r.request().method()} ${r.url().split('?')[0].slice(0, 160)} :: ${b}`);
+  });
+  if (AI_SESSION) await enableSessionAi(page, { app: APP, dir: AI_QUEUE_DIR, log: m => { jlog(m); log(m); } });
   page.on('dialog', async d => { jlog(`dialog (${d.type()}): ${d.message().slice(0, 300)} → accepted`); await d.accept().catch(() => {}); });
 
   const started = Date.now();
@@ -122,7 +137,7 @@ async function runJob(browser, job, session) {
 }
 
 async function main() {
-  log(`runner "${RUNNER}" → ${APP} (${REF})`);
+  log(`runner "${RUNNER}" → ${APP} (${REF})${AI_SESSION ? ` · AI: session (queue ${AI_QUEUE_DIR})` : ''}`);
   const { chromium } = await import('playwright');   // loaded here so --new-key works before npm install
   const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
   try {
