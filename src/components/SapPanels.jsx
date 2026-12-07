@@ -807,6 +807,37 @@ function parseDdicProps(text) {
 function buildDdicSourcePrompt(type, obj, caseData, related = []) {
   if (type !== 'table' && type !== 'structure') return null;
   const name = String(obj.name ?? '').toLowerCase();
+  // Draft table of a RAP business object: its fields are the elements of the root CDS view it depends on.
+  const draftRoot = rapDraftRoot(obj, related);
+  if (type === 'table' && draftRoot) {
+    return `Write the ABAP Dictionary DDL source for the DRAFT table ${obj.name} of the RAP business object ${String(draftRoot.name).toUpperCase()} (SAP S/4HANA, ADT table editor).
+Name: ${obj.name}
+Description / spec: ${obj.description ?? ''}
+Case: ${caseData?.title ?? ''} · SAP module: ${caseData?.area_sap ?? 'general'}
+
+ROOT CDS VIEW ${String(draftRoot.name).toUpperCase()} (its elements are the fields of the draft table):
+${String(draftRoot.generatedCode).slice(0, 12000)}
+
+Rules:
+- One field per element of the root view, named as the element's ALIAS in lowercase (e.g. alias LocationId → locationid), with the same type as the table field it reads (the same data element); key fields with "key … not null".
+- First field "key mandt : mandt not null;"; the last line of the field list is exactly: "%admin" : include sych_bdl_draft_admin_inc;
+- No other fields (no association or calculated elements that are not stored).
+- @AbapCatalog.deliveryClass : #A and @AbapCatalog.dataMaintenance : #RESTRICTED; @EndUserText.label at most 60 characters.
+- This is ABAP Dictionary DDL, not a CDS view. Output ONLY the DDL source: no markdown fences, no explanations.
+
+Format:
+@EndUserText.label : 'Draft table for …'
+@AbapCatalog.enhancement.category : #EXTENSIBLE_ANY
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table ${name} {
+  key mandt : mandt not null;
+  key <alias> : <data element> not null;
+  <alias>     : <data element>;
+  "%admin"    : include sych_bdl_draft_admin_inc;
+}`;
+  }
   const dtels = (related ?? [])
     .filter(o => o && o.id !== obj.id && (o.type === 'data_element' || o.type === 'domain' || o.type === 'structure'))
     .map(o => `- ${o.name} (${o.type})${o.description ? ': ' + String(o.description).slice(0, 140) : ''}`)
@@ -1332,6 +1363,13 @@ function sapIsCreateOnly(objectType) {
 // they are written inactive, and the whole group is activated together at the end of the run
 // (a CDS stack, its behavior and its service depend on each other).
 const RAP_TYPES = new Set(['cds_view', 'metadata_ext', 'behavior_def', 'behavior_pool', 'service_def', 'service_binding']);
+// A draft table of a RAP business object: a table that depends on a CDS view of the solution. Returns that root view
+// (with its generated source) or null. It is generated from the view's elements and reviewed like the RAP objects.
+function rapDraftRoot(obj, related = []) {
+  if (obj?.type !== 'table' || !/draft|borrador/i.test(`${obj.name ?? ''} ${obj.description ?? ''}`)) return null;
+  return (related ?? []).find(o => o && o.type === 'cds_view' && (obj.dependsOn ?? []).includes(o.id) && typeof o.generatedCode === 'string' && o.generatedCode.trim()) ?? null;
+}
+const isRapDraftTable = o => o?.type === 'table' && /draft|borrador/i.test(`${o.name ?? ''} ${o.description ?? ''}`);
 // Behavior pool: the main class and its local types (handler / saver classes) are generated as one text,
 // separated by this line, and written to the class's main source and its local types include.
 const RAP_LOCAL_TYPES_MARKER = '"@@ARENA_LOCAL_TYPES@@';
@@ -8419,7 +8457,7 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
         if (mv.on && modeOf(dep) === 'manual') return manualVerifyPasses(dep, mv);
         // RAP stack: an object is generated once the RAP objects it depends on have their source (in review or
         // written inactive) — the whole stack is reviewed, written inactive and activated together.
-        if (RAP_TYPES.has(obj.type) && obj.type !== 'service_binding' && RAP_TYPES.has(dep.type) && dep.generatedCode
+        if ((RAP_TYPES.has(obj.type) || isRapDraftTable(obj)) && obj.type !== 'service_binding' && (RAP_TYPES.has(dep.type) || isRapDraftTable(dep)) && dep.generatedCode
           && ['review', 'generated', 'inactive'].includes(dep.status)) return true;
         return dep.status === 'done' || dep.status === 'manual' || dep.status === 'skipped';
       });
@@ -8816,7 +8854,7 @@ Output ONLY the ABAP source code, no explanations.`;
         // the changes against the version in SAP; the consultant writes it with "Write to SAP".
         const _rbw = ['existing', 'all', 'off'].includes(implPol.review_before_write) ? implPol.review_before_write : 'existing';
         // RAP / CDS objects always stop for review, whatever the setting.
-        if (autoImplEnabled && sapConfig?.host && (RAP_TYPES.has(obj.type) || _rbw === 'all' || (_rbw === 'existing' && (existingSource != null || !!parentBlock)))) {
+        if (autoImplEnabled && sapConfig?.host && (RAP_TYPES.has(obj.type) || isRapDraftTable(obj) || _rbw === 'all' || (_rbw === 'existing' && (existingSource != null || !!parentBlock)))) {
           updateObj(obj.id, { status: 'review', reviewSource: existingSource, reviewNote: null, reviewAt: new Date().toISOString(), error: null });
           if (implPol.coverage_check === 'auto' || implPol.coverage_check == null) {
             await runCoverageCheck({ ...liveObj(obj), generatedCode: code });
