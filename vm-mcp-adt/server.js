@@ -206,6 +206,8 @@ async function setDdicProperties({ host, username, password, client, objtype, ob
     meta.language = meta.language || sapLang(language);
     meta.masterLanguage = meta.masterLanguage || meta.language;
     meta.responsible = meta.responsible || username.toUpperCase();
+    // Short description (DD01T / DD04T) in the logon language, when the app sends one.
+    if (props.description) meta.description = ddicLabel(props.description, 60);
 
     // Don't overwrite a definition someone already completed (e.g. in SE11/Eclipse)
     // unless the app asks for it (regeneration with feedback).
@@ -258,7 +260,7 @@ async function setDdicProperties({ host, username, password, client, objtype, ob
     } finally {
       await c.unLock(objectUrl, handle).catch(() => {});
     }
-    return { set: true, properties };
+    return { set: true, properties, language: sapLang(language) };
   } finally {
     await c.logout().catch(() => {});
   }
@@ -944,7 +946,7 @@ app.get('/health', (_req, res) => {
     service: 'abap-adt-bridge',
     version: '1.0.0',
     // What this build can do (to check from outside that the VM runs the current code) and when it started.
-    features: ['ddic-properties', 'class-language-version', 'message-class-texts', 'msag-unlock-existing', 'logon-language', 'message-class-translations'],
+    features: ['ddic-properties', 'class-language-version', 'message-class-texts', 'msag-unlock-existing', 'logon-language', 'message-class-translations', 'ddic-translations'],
     startedAt: BRIDGE_STARTED_AT,
     servers: {
       'abap-adt':          { available: existsSync(ADT_SCRIPTS['abap-adt']),          tools: 127 },
@@ -1826,6 +1828,23 @@ app.post('/sap-write-mcp', async (req, res) => {
             host, username, password, client: sapClient, objtype, objectUrl,
             props: req.body.ddicProperties, transport, overwrite: !!req.body?.overwriteDdic, language,
           });
+          // Texts in other languages ({ EN: { labels, fixValues, description } }): same definition, written with a
+          // logon in that language (labels / fixed value texts / description of that language).
+          const tr = req.body.ddicProperties.translations;
+          if (ddic?.set && tr && typeof tr === 'object') {
+            ddic.translations = {};
+            const { translations: _t, ...baseProps } = req.body.ddicProperties;
+            for (const [tl, tp] of Object.entries(tr)) {
+              const l2 = sapLang(tl);
+              if (l2 === language || !tp || typeof tp !== 'object') continue;
+              try {
+                ddic.translations[l2] = await setDdicProperties({ host, username, password, client: sapClient, objtype, objectUrl,
+                  props: { ...baseProps, ...tp }, transport, overwrite: true, language: l2 });
+                delete ddic.translations[l2].properties;
+              } catch (e) { ddic.translations[l2] = { set: false, error: (e?.message || String(e)).slice(0, 300) }; }
+              console.log(`[bridge] DDIC texts ${l2} of ${resolvedName}: ${JSON.stringify(ddic.translations[l2]).slice(0, 200)}`);
+            }
+          }
           console.log(`[bridge] [timing] set DDIC properties done (${_coElapsed()}): ${ddic.set ? 'set' : ddic.reason}`);
         } catch (e) {
           ddic = { set: false, error: (e?.message || String(e)).slice(0, 300) };

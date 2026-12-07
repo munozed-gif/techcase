@@ -8335,9 +8335,9 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
             if (obj.regenerate) updateObj(obj.id, { regenerate: false });
             if (_r.ddic?.error) addLog(`${obj.name}: could not set the definition in SAP — ${_r.ddic.error}`, 'warn');
             else if (_r.ddic?.reason === 'already defined in SAP') addLog(`${obj.name}: already defined in SAP — kept as is.`, 'info');
-            else if (_r.ddic?.set) addLog(`${obj.name}: ${_r.ddic.added ? `${_r.ddic.added} message text(s) written in SAP${_r.ddic.language ? ` (${_r.ddic.language})` : ''} ✓` : 'definition set in SAP ✓'}`, 'done');
+            else if (_r.ddic?.set) addLog(`${obj.name}: ${_r.ddic.added ? `${_r.ddic.added} message text(s) written in SAP` : 'definition set in SAP'}${_r.ddic.language ? ` (${_r.ddic.language})` : ''} ✓`, 'done');
             for (const [_tl, _tr] of Object.entries(_r.ddic?.translations ?? {}))
-              addLog(`${obj.name}: ${_tr?.set ? `${_tr.added} message text(s) written in ${_tl} ✓` : `⚠ texts in ${_tl} not written — ${_tr?.error || _tr?.reason || 'unknown'}`}`, _tr?.set ? 'done' : 'warn');
+              addLog(`${obj.name}: ${_tr?.set ? `${_tr.added ? `${_tr.added} message text(s)` : 'texts'} written in ${_tl} ✓` : `⚠ texts in ${_tl} not written — ${_tr?.error || _tr?.reason || 'unknown'}`}`, _tr?.set ? 'done' : 'warn');
             if (_r.ok) {
               const _ut = _r.transport || obj.transport || runTransport || null;
               if (!obj.transport) adoptTransport(_r.transport, _r.transportSource);
