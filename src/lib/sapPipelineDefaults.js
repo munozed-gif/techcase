@@ -19,6 +19,14 @@ export const PIPELINE_OBJECT_TYPE_DEFAULTS = {
   function_module: 'ai-generate',
   bapi:            'ai-generate',
   odata:           'manual',
+  // RAP / CDS: the AI writes the source; every RAP object stops for review before it is written.
+  cds_view:        'ai-generate',
+  metadata_ext:    'ai-generate',
+  behavior_def:    'ai-generate',
+  behavior_pool:   'ai-generate',
+  service_def:     'ai-generate',
+  // Binding: created through ADT with its properties (service definition, OData V4, UI/API), then published.
+  service_binding: 'adt-create-only',
   badi:            'ai-generate',
   enhancement:     'ai-generate',
   report:          'ai-generate',

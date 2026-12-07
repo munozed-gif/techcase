@@ -172,6 +172,14 @@ const SAP_ADT_OBJECT_MAP_DEFAULTS = {
   domain:        { pathTpl: null, urlTpl: '/sap/bc/adt/ddic/domains/{N}', objtype: 'DOMA/DD', createOnly: true, roToolHint: 'getdomain' },
   data_element:  { pathTpl: null, urlTpl: '/sap/bc/adt/ddic/dataelements/{N}', objtype: 'DTEL/DE', createOnly: true, roToolHint: 'getdataelement' },
   message_class: { pathTpl: null, urlTpl: '/sap/bc/adt/messageclass/{N}', objtype: 'MSAG/N', createOnly: true, roToolHint: 'getmessageclass' },
+  // RAP / CDS (S/4HANA, customer Z/Y objects created through ADT). The source is written and
+  // activated as a group at the end of the run (CDS stack + behavior + service depend on each other).
+  cds_view:      { pathTpl: '/sap/bc/adt/ddic/ddl/sources/{N}/source/main', urlTpl: '/sap/bc/adt/ddic/ddl/sources/{N}', objtype: 'DDLS/DF', createOnly: false, roToolHint: null, rap: true },
+  metadata_ext:  { pathTpl: '/sap/bc/adt/ddic/ddlx/sources/{N}/source/main', urlTpl: '/sap/bc/adt/ddic/ddlx/sources/{N}', objtype: 'DDLX/EX', createOnly: false, roToolHint: null, rap: true },
+  behavior_def:  { pathTpl: '/sap/bc/adt/bo/behaviordefinitions/{N}/source/main', urlTpl: '/sap/bc/adt/bo/behaviordefinitions/{N}', objtype: 'BDEF/BDO', createOnly: false, roToolHint: null, rap: true },
+  behavior_pool: { pathTpl: '/sap/bc/adt/oo/classes/{N}/source/main', urlTpl: '/sap/bc/adt/oo/classes/{N}', objtype: 'CLAS/OC', createOnly: false, roToolHint: 'getclass', rap: true },
+  service_def:   { pathTpl: '/sap/bc/adt/ddic/srvd/sources/{N}/source/main', urlTpl: '/sap/bc/adt/ddic/srvd/sources/{N}', objtype: 'SRVD/SRV', createOnly: false, roToolHint: null, rap: true },
+  service_binding: { pathTpl: null, urlTpl: '/sap/bc/adt/businessservices/bindings/{N}', objtype: 'SRVB/SVB', createOnly: true, roToolHint: null, rap: true },
   smartform:     { pathTpl: null, urlTpl: null, objtype: null, createOnly: false, roToolHint: null },
   odata:         { pathTpl: null, urlTpl: null, objtype: null, createOnly: false, roToolHint: null },
   config:        { pathTpl: null, urlTpl: null, objtype: null, createOnly: false, roToolHint: null },
@@ -624,7 +632,8 @@ Rules for the list:
 - Key-user custom fields (ZZ1_*, YY1_*) are created in the Custom Fields app: include them with type "config".
 - Objects the specification marks "Modify" / "Modificar" ALREADY EXIST in SAP: keep their exact SAP name and start the description with "[Modificar existente] " followed by what changes. Objects marked "Reuse" / "Reutilizar" are used as is: do NOT list them; mention them in the description of the objects that use them.
 - For a BAdI, add TWO objects: the BAdI implementation (type "badi", named as in the spec) AND its implementing class (type "class"), whose description states the BAdI, its enhancement spot, the interface, the method to implement and the logic (filters, what it reads and which fields it sets).
-- For an implicit enhancement or a class enhancement of a standard object (post-method / pre-method / source code plug-in), add TWO objects: (1) the enhancement implementation, type "enhancement", named as in the spec (e.g. ZXX_EI_...): created BY HAND in SE24 / ADT on the standard class and method — its description states the class, the method, the kind (post-method, or plug-in at the START of the method) and the package / transport; (2) its code, type "enhancement_code", named <name of (1)>_CODE, depending on (1): the pipeline writes the body by ADT — its description states the enhanced class and method, the parameters it uses and the logic.`;
+- For an implicit enhancement or a class enhancement of a standard object (post-method / pre-method / source code plug-in), add TWO objects: (1) the enhancement implementation, type "enhancement", named as in the spec (e.g. ZXX_EI_...): created BY HAND in SE24 / ADT on the standard class and method — its description states the class, the method, the kind (post-method, or plug-in at the START of the method) and the package / transport; (2) its code, type "enhancement_code", named <name of (1)>_CODE, depending on (1): the pipeline writes the body by ADT — its description states the enhanced class and method, the parameters it uses and the logic.
+- RAP / Fiori Elements apps (S/4HANA): do NOT use the type "odata". List each customer object of the stack with its own type, in this order: "cds_view" (interface / root views ZI_ / ZR_, then projection views ZC_), "behavior_def" (one per root view and one per projection, named exactly as the view it belongs to), "behavior_pool" (the implementation class ZBP_<root view>, only when the behavior has validations, determinations, actions or an unmanaged save), "metadata_ext" (UI annotations of the projection, named as the projection), "service_def" (ZUI_ / ZAPI_ …), "service_binding" (named as the service definition with _O4 / _O2; its description states the service definition, the OData version V4 / V2 and UI or Web API). Each description states the fields, keys, associations / compositions, the draft / ETag / numbering choices and the logic, so the source can be generated from it. Standard CDS views that are only read are NOT listed.`;
 
 async function buildSapMcpConfig(sapConfig, mcpServerUrl) {
   if (!sapConfig?.host) return undefined;
@@ -842,6 +851,67 @@ define structure ${name} {
 }`;
 }
 
+// Prompt of a RAP / CDS source (CDS view entity, behavior definition, behavior pool, metadata extension,
+// service definition). The other objects of the solution go with their generated source, so the names of
+// entities, fields, aliases and behaviors agree across the stack. Only customer (Z / Y) objects are written;
+// SAP standard objects are only read (released I_* views) and never changed.
+function buildRapSourcePrompt(type, obj, caseData, related = []) {
+  if (!['cds_view', 'metadata_ext', 'behavior_def', 'behavior_pool', 'service_def'].includes(type)) return null;
+  const N = String(obj.name ?? '').toUpperCase();
+  let budget = 40000;
+  const ctx = (related ?? [])
+    .filter(o => o && o.id !== obj.id && o.status !== 'skipped' && (RAP_TYPES.has(o.type) || ['table', 'structure', 'data_element', 'domain', 'message_class', 'class'].includes(o.type)))
+    .map(o => {
+      const src = typeof o.generatedCode === 'string' && o.generatedCode.trim() && budget > 0 ? o.generatedCode.slice(0, Math.min(6000, budget)) : '';
+      budget -= src.length;
+      return `- ${o.name} (${BP_TYPES[o.type]?.label ?? o.type})${o.description ? `: ${String(o.description).slice(0, 300)}` : ''}${src ? `\n  SOURCE:\n${src}` : ''}`;
+    }).join('\n');
+  const common = `Name: ${N}
+Description / spec: ${obj.description ?? ''}
+Case: ${caseData?.title ?? ''} · SAP module: ${caseData?.area_sap ?? 'general'}
+${ctx ? `\nOther objects of this solution (use exactly their names, fields and aliases; those with SOURCE are already generated):\n${ctx}\n` : ''}
+Rules (SAP S/4HANA, ABAP RESTful Application Programming Model, edited in ADT):
+- Only customer objects (Z / Y) are created. SAP standard objects are only read: use released CDS views (I_*) where they give the data; never a standard table when a released view exists; never change a standard object.
+- Field aliases in CamelCase, the same alias for the same field in every layer (interface, projection, metadata extension, behavior).
+- Output ONLY the source: no markdown fences, no explanations.`;
+  if (type === 'cds_view') {
+    return `Write the CDS source (DDLS) of ${N}.
+${common}
+- Use "define view entity" (never "define view" with @AbapCatalog.sqlViewName). A root view is "define root view entity"; a projection is "define [root] view entity … as projection on …" with "provider contract transactional_query" on the root projection.
+- Interface / root views (ZI_ / ZR_) select from the custom tables of the solution; key fields first; compositions to child entities and "association to parent" in the children.
+- Administrative fields (created by / at, last changed by / at, local last changed at) with the semantics annotations @Semantics.user.createdBy, @Semantics.systemDateTime.lastChangedAt, @Semantics.systemDateTime.localInstanceLastChangedAt … when the table has them.
+- @AccessControl.authorizationCheck: #NOT_REQUIRED unless the spec asks for an access control; @EndUserText.label at most 60 characters.
+- Projection views (ZC_) take @Metadata.allowExtensions: true so the UI annotations go in the metadata extension.`;
+  }
+  if (type === 'behavior_def') {
+    return `Write the behavior definition (BDEF) source of ${N}. Its name is the name of the CDS root entity it belongs to.
+${common}
+- For an interface / root view: "managed implementation in class zbp_<root> unique;" (the class of the solution, if there is one) and "strict ( 2 );", "with draft;" only if the spec asks for draft; "persistent table <custom table>"; "lock master"; "authorization master ( instance )" only when the spec needs it, otherwise "authorization master ( global )" with a global authorization method; "etag master <local last changed field>" when the table has one.
+- Field control: key fields "readonly" when they are numbered by the system ("numbering : managed" only for UUID keys), "mandatory" for fields the spec requires; administrative fields readonly.
+- "mapping for <table> { Alias = table_field; … }" for every field whose alias differs from the table field.
+- Validations, determinations and actions only when the spec asks for them, with the names used in the behavior pool.
+- For a projection (ZC_): "projection;" "strict ( 2 );" and "use create; use update; use delete;" (and "use action …") for what the app offers.`;
+  }
+  if (type === 'behavior_pool') {
+    return `Write the behavior pool class ${N} (behavior implementation of the root entity named in the description).
+${common}
+- Output TWO parts separated by ONE line that is exactly: ${RAP_LOCAL_TYPES_MARKER}
+  Part 1 (the global class): "CLASS ${N.toLowerCase()} DEFINITION PUBLIC ABSTRACT FINAL FOR BEHAVIOR OF <root entity>." … "ENDCLASS." "CLASS ${N.toLowerCase()} IMPLEMENTATION." "ENDCLASS."
+  Part 2 (local types): the local handler class "CLASS lhc_<alias> DEFINITION INHERITING FROM cl_abap_behavior_handler." with the FOR VALIDATE / FOR DETERMINE / FOR MODIFY (actions) / FOR GLOBAL AUTHORIZATION / FOR INSTANCE AUTHORIZATION methods the behavior definition declares, and its IMPLEMENTATION; a saver class (cl_abap_behavior_saver) only for an unmanaged or additional save.
+- Use EML (READ ENTITIES … IN LOCAL MODE, MODIFY ENTITIES) and fill failed / reported with the messages of the solution's message class (new_message( id = … number = … severity = if_abap_behv_message=>severity-error ) or the message class's texts).
+- ABAP for Cloud Development: only released APIs.`;
+  }
+  if (type === 'metadata_ext') {
+    return `Write the metadata extension (DDLX) source of ${N}: the UI annotations of the projection view of the same name.
+${common}
+- "@Metadata.layer: #CUSTOMER" and "annotate entity ${N} with { … }".
+- @UI.headerInfo (typeName, typeNamePlural, title), @UI.facet for the object page, @UI.lineItem / @UI.identification / @UI.selectionField with positions for the fields the spec shows; @UI.hidden for technical fields.`;
+  }
+  return `Write the service definition (SRVD) source of ${N}.
+${common}
+- "@EndUserText.label: '…'" then "define service ${N} { expose <projection entity> as <EntitySetAlias>; … }" for every projection (ZC_) the app uses (and value-help views if the spec has them).`;
+}
+
 // Description for the one transport a case's objects go into when the bridge has to
 // create it (SAP allows 60 characters). Template and length: Settings → SAP MCP ADT Policy → Implementation.
 // Default template text for a case (without the case's own description).
@@ -982,6 +1052,8 @@ async function sapWriteSourceDetail(config, objectType, objectName, source, tran
           createOnly,
           ...(opts.ddicProperties ? { ddicProperties: opts.ddicProperties, overwriteDdic: !!opts.overwriteDdic } : {}),
           ...(opts.abapLanguageVersion ? { abapLanguageVersion: opts.abapLanguageVersion } : {}),
+          ...(opts.deferActivation ? { deferActivation: true } : {}),
+          ...(opts.classIncludes ? { classIncludes: opts.classIncludes } : {}),
           ...(opts.deleteObject ? { deleteObject: true, ...(opts.allowBopf ? { allowBopf: true } : {}) } : {}),
           ...(opts.lockedTransport === 'stop' ? { lockedTransport: 'stop' } : {}),
           policy: policy ?? SAP_ADT_WRITE_POLICY_DEFAULTS,
@@ -1141,6 +1213,30 @@ async function sapLiveCheck(config) {
   } catch (e) { return { error: 0, message: e?.message ?? String(e) }; }
 }
 
+// Group activation of RAP objects written inactive, then publication of the service bindings (bridge feature
+// "rap-objects"). Validated on the server like a write: every object a customer object of the case's blueprint.
+async function sapActivateGroup(config, { caseId, objects, publish = [], timeoutS = 120 }) {
+  const proxyUrl = config.proxyUrl?.trim() || config._vpnProxyUrl?.trim();
+  const base = proxyUrl?.replace(/\/sap-proxy\/?$/, '');
+  if (!base || base.includes('/api/sap-proxy')) return { ok: false, error: 'the RAP group activation needs the ADT bridge (MCP type abap-adt)' };
+  try {
+    const r = await fetch('/api/adt-write', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(await bridgeAuthHeaders()) },
+      body: JSON.stringify({
+        bridgeUrl: base, host: config.host, username: config.username, password: config.password, client: config.client || '100',
+        language: sapLogonLanguage(config), caseId, name: objects[0]?.name,
+        activateGroup: objects, ...(publish.length ? { publish } : {}),
+      }),
+      signal: AbortSignal.timeout(Math.max(60, timeoutS) * 1000),
+    });
+    const raw = await r.text();
+    try { return JSON.parse(raw); } catch { return { ok: false, error: `Invalid response from bridge (HTTP ${r.status}): ${raw.slice(0, 200)}` }; }
+  } catch (e) {
+    return { ok: false, error: e.message?.slice(0, 160) || 'request failed' };
+  }
+}
+
 function sapObjectPath(objectType, objectName) {
   const n = (objectName ?? '').toUpperCase();
   switch (objectType) {
@@ -1157,6 +1253,13 @@ function sapObjectPath(objectType, objectName) {
     case 'structure':   return `/sap/bc/adt/ddic/structures/${n}/source/main`;
     case 'enhancement': return `/sap/bc/adt/enhancements/${n}/source/main`;
     case 'badi':        return `/sap/bc/adt/enhancements/badi_impl/${n}/source/main`;
+    // RAP / CDS sources
+    case 'cds_view':    return `/sap/bc/adt/ddic/ddl/sources/${n}/source/main`;
+    case 'metadata_ext':return `/sap/bc/adt/ddic/ddlx/sources/${n}/source/main`;
+    case 'behavior_def':return `/sap/bc/adt/bo/behaviordefinitions/${n}/source/main`;
+    case 'behavior_pool': return `/sap/bc/adt/oo/classes/${n}/source/main`;
+    case 'service_def': return `/sap/bc/adt/ddic/srvd/sources/${n}/source/main`;
+    case 'service_binding': return null;
     // Dictionary objects without ABAP source (properties set via ADT metadata, not source/main)
     case 'domain':
     case 'data_element':
@@ -1188,6 +1291,12 @@ function sapObjectUrl(objectType, objectName) {
     case 'domain':      return `/sap/bc/adt/ddic/domains/${n}`;
     case 'data_element':return `/sap/bc/adt/ddic/dataelements/${n}`;
     case 'message_class':return `/sap/bc/adt/messageclass/${n}`;
+    case 'cds_view':    return `/sap/bc/adt/ddic/ddl/sources/${n}`;
+    case 'metadata_ext':return `/sap/bc/adt/ddic/ddlx/sources/${n}`;
+    case 'behavior_def':return `/sap/bc/adt/bo/behaviordefinitions/${n}`;
+    case 'behavior_pool': return `/sap/bc/adt/oo/classes/${n}`;
+    case 'service_def': return `/sap/bc/adt/ddic/srvd/sources/${n}`;
+    case 'service_binding': return `/sap/bc/adt/businessservices/bindings/${n}`;
     default:            return `/sap/bc/adt/programs/programs/${n}`;
   }
 }
@@ -1204,13 +1313,49 @@ function sapAdtObjtype(objectType) {
     case 'domain':      return 'DOMA/DD';
     case 'data_element':return 'DTEL/DE';
     case 'message_class':return 'MSAG/N';
+    case 'cds_view':    return 'DDLS/DF';
+    case 'metadata_ext':return 'DDLX/EX';
+    case 'behavior_def':return 'BDEF/BDO';
+    case 'behavior_pool': return 'CLAS/OC';
+    case 'service_def': return 'SRVD/SRV';
+    case 'service_binding': return 'SRVB/SVB';
     default:            return null;
   }
 }
 
 // Types that are created via ADT metadata (no ABAP source/main), just createObject + activate
 function sapIsCreateOnly(objectType) {
-  return objectType === 'domain' || objectType === 'data_element' || objectType === 'message_class';
+  return objectType === 'domain' || objectType === 'data_element' || objectType === 'message_class' || objectType === 'service_binding';
+}
+
+// RAP / CDS object types. Their source always stops for the consultant's review before it is written,
+// they are written inactive, and the whole group is activated together at the end of the run
+// (a CDS stack, its behavior and its service depend on each other).
+const RAP_TYPES = new Set(['cds_view', 'metadata_ext', 'behavior_def', 'behavior_pool', 'service_def', 'service_binding']);
+// Behavior pool: the main class and its local types (handler / saver classes) are generated as one text,
+// separated by this line, and written to the class's main source and its local types include.
+const RAP_LOCAL_TYPES_MARKER = '"@@ARENA_LOCAL_TYPES@@';
+function splitBehaviorPool(code) {
+  const txt = String(code ?? '');
+  const i = txt.indexOf(RAP_LOCAL_TYPES_MARKER);
+  if (i < 0) return { main: txt, localTypes: null };
+  return { main: txt.slice(0, i).trimEnd() + '\n', localTypes: txt.slice(i + RAP_LOCAL_TYPES_MARKER.length).replace(/^[^\n]*\n/, '') };
+}
+// Properties of a service binding from its blueprint description: service definition, OData version, UI / API.
+// The description says e.g. "Binding OData V4 UI del servicio ZUI_E26MM_UBICVAL" — the service definition is the
+// Z/Y name after "servicio" / "service" / "SRVD", else the first other Z/Y name in the text.
+function serviceBindingProps(obj) {
+  const d = String(obj?.description ?? '');
+  const p = obj?.ddicProps && typeof obj.ddicProps === 'object' ? obj.ddicProps : {};
+  const self = String(obj?.name ?? '').toUpperCase();
+  const named = d.match(/(?:service definition|definici[oó]n de servicio|servicio|service|SRVD)\s*:?\s*([ZY][A-Z0-9_]{2,29})/i)?.[1];
+  const any = (d.toUpperCase().match(/\b[ZY][A-Z0-9_]{2,29}\b/g) ?? []).find(n => n !== self);
+  return {
+    serviceDefinition: String(p.serviceDefinition || named || any || '').toUpperCase(),
+    odataVersion: String(p.odataVersion || (/\bV2\b/i.test(d) ? 'V2' : 'V4')).toUpperCase(),
+    category: String(p.category || (/\b(web ?api|api)\b/i.test(d) && !/\bUI\b/.test(d) ? 'API' : 'UI')).toUpperCase(),
+    publish: p.publish !== false,
+  };
 }
 
 // Current source with the reason when there is none: { source } | { notFound: true } | { error }.
@@ -5739,6 +5884,12 @@ const BP_TYPES = {
   function_module:{ label: 'Function Module',    short: 'FM',   ai: true,  phase: 'development' },
   bapi:           { label: 'BAPI / RFC',         short: 'RFC',  ai: true,  phase: 'integration' },
   odata:          { label: 'OData Service',      short: 'ODATA',ai: false, phase: 'integration' },
+  cds_view:       { label: 'CDS View (RAP)',     short: 'DDLS', ai: true,  phase: 'development' },
+  behavior_def:   { label: 'Behavior Definition',short: 'BDEF', ai: true,  phase: 'development' },
+  behavior_pool:  { label: 'Behavior Pool',      short: 'BP',   ai: true,  phase: 'development' },
+  service_def:    { label: 'Service Definition', short: 'SRVD', ai: true,  phase: 'integration' },
+  service_binding:{ label: 'Service Binding',    short: 'SRVB', ai: true,  phase: 'integration' },
+  metadata_ext:   { label: 'Metadata Extension', short: 'DDLX', ai: true,  phase: 'ui'          },
   badi:           { label: 'BAdI Impl',          short: 'BADI', ai: true,  phase: 'enhancement' },
   enhancement:    { label: 'Enhancement',        short: 'ENHO', ai: true,  phase: 'enhancement' },
   enhancement_code: { label: 'Enhancement code', short: 'ENHC', ai: true, phase: 'enhancement' },
@@ -5998,6 +6149,7 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
   const [objects, setObjects] = useState(saved.objects ?? []);
   const [stopOnError, setStopOnError] = useState(saved.stopOnError ?? true);
   const [running, setRunning] = useState(false);
+  const [rapActivating, setRapActivating] = useState(false);   // RAP group activation in progress
   const [writeConfirm, setWriteConfirm] = useState(null); // { objects, onConfirm }
   const [runLog, setRunLog] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
@@ -8265,6 +8417,10 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
         // With manual-object verification on, a manual dependency counts only once it is verified in SAP
         // (or marked done); otherwise the old rule: a manual object never blocks.
         if (mv.on && modeOf(dep) === 'manual') return manualVerifyPasses(dep, mv);
+        // RAP stack: an object is generated once the RAP objects it depends on have their source (in review or
+        // written inactive) — the whole stack is reviewed, written inactive and activated together.
+        if (RAP_TYPES.has(obj.type) && obj.type !== 'service_binding' && RAP_TYPES.has(dep.type) && dep.generatedCode
+          && ['review', 'generated', 'inactive'].includes(dep.status)) return true;
         return dep.status === 'done' || dep.status === 'manual' || dep.status === 'skipped';
       });
       if (!depsDone) {
@@ -8305,6 +8461,12 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
           }
           addLog(`${obj.name}: ⚠ not approved yet (object review) — continuing.`, 'warn');
         }
+      }
+      // Service bindings are created and published by "Activate RAP group", once the stack is active.
+      if (obj.type === 'service_binding' && objMode !== 'manual') {
+        updateObj(obj.id, { status: 'blocked', error: L('Created and published with "Activate RAP group", after the CDS / behavior / service definition are written and activated.', 'Se crea y publica con "Activar grupo RAP", después de escribir y activar las CDS / behavior / definición de servicio.') });
+        addLog(L(`${obj.name}: service binding — created with "Activate RAP group".`, `${obj.name}: service binding — se crea con "Activar grupo RAP".`), 'blocked');
+        continue;
       }
       if (objMode === 'adt-create-only') {
         if (autoImplEnabled && sapConfig?.host) {
@@ -8396,6 +8558,17 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
         // Re-running an object that was written but not activated/confirmed:
         // re-apply the same code instead of generating new code.
         const _reuseCode = (obj.status === 'inactive' || obj.status === 'unverified') && obj.generatedCode ? obj.generatedCode : null;
+        // RAP: written inactive on purpose (activated with the group) or to be written again — never written
+        // here without the consultant's review.
+        if (RAP_TYPES.has(obj.type) && _reuseCode) {
+          if (obj.status === 'inactive' && obj.sapSteps?.activationDeferred) {
+            addLog(L(`${obj.name}: written inactive — activate it with "Activate RAP group".`, `${obj.name}: escrito inactivo — actívalo con "Activar grupo RAP".`), 'manual');
+          } else {
+            updateObj(obj.id, { status: 'review', reviewAt: new Date().toISOString() });
+            addLog(L(`${obj.name}: ⏸ back to review before writing it again.`, `${obj.name}: ⏸ vuelve a revisión antes de escribirlo otra vez.`), 'manual');
+          }
+          continue;
+        }
         let code;
         if (_reuseCode) {
           code = _reuseCode;
@@ -8406,7 +8579,10 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
         addLog(`${obj.name}: generating ABAP...`, 'generating');
         const standardsBlock = buildAbapStandardsPrompt(standards, obj.type, obj.name, null, caseData, runTransport, false);
         const ddicPrompt = buildDdicSourcePrompt(obj.type, obj, caseData, objectsRef.current.map(liveObj));
-        const basePrompt = ddicPrompt ?? `You are an SAP ABAP developer. Create ${obj.type} ${obj.name}.
+        const rapPrompt = ddicPrompt ? null : buildRapSourcePrompt(obj.type, obj, caseData, objectsRef.current.map(liveObj));
+        const basePrompt = ddicPrompt ?? (rapPrompt ? `${rapPrompt}
+
+${standardsBlock}` : null) ?? `You are an SAP ABAP developer. Create ${obj.type} ${obj.name}.
 Description: ${obj.description}
 Case: ${caseData.title}
 SAP Module: ${caseData.area_sap ?? 'general'}
@@ -8578,12 +8754,13 @@ Output ONLY the ABAP source code, no explanations.`;
           model: implModel,
           system: ddicPrompt
             ? 'You are an expert SAP ABAP Dictionary developer. Output only the DDL source, no markdown.'
+            : rapPrompt ? 'You are an expert SAP S/4HANA RAP developer (CDS, behavior definitions, ABAP for Cloud Development). Output only the source, no markdown.'
             : 'You are an expert SAP ABAP developer. Output only clean ABAP source code.',
           messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
           max_tokens: implNum(implPol, 'code_max_tokens', 256),
           mcp_servers: genMcpServers,
         };
-        notePrompt(obj, { kind: ddicPrompt ? 'ddl' : 'abap', model: implModel, system: callArgs.system, prompt });
+        notePrompt(obj, { kind: ddicPrompt ? 'ddl' : rapPrompt ? 'rap' : 'abap', model: implModel, system: callArgs.system, prompt });
         let resp;
         let _stop = null;
         callArgs.onStop = r => { _stop = r; };
@@ -8623,7 +8800,8 @@ Output ONLY the ABAP source code, no explanations.`;
         code = stripCodeFences(typeof resp === 'string' ? resp : (resp.content?.[0]?.text ?? ''));
         // Incomplete source (still cut, or a class / program without its end): never shown for review or written.
         const _cut = _stop === 'max_tokens' || /^```/.test(code)
-          || (!ddicPrompt && /^\s*CLASS\s+\S+\s+DEFINITION/im.test(code) && !/ENDCLASS\s*\.\s*$/i.test(code.replace(/("[^\n]*|^\*[^\n]*)$/gm, '').trim()));
+          || (!ddicPrompt && /^\s*CLASS\s+\S+\s+DEFINITION/im.test(code) && !/ENDCLASS\s*\.\s*$/i.test(code.replace(/("[^\n]*|^\*[^\n]*)$/gm, '').trim()))
+          || (rapPrompt && !/\}\s*;?\s*$|ENDCLASS\s*\.\s*$/i.test(code.replace(/("[^\n]*|^\*[^\n]*|\/\/[^\n]*)$/gm, '').trim()));
         if (_cut) {
           updateObj(obj.id, { status: 'error', incomplete: true, reviewSource: existingSource, generatedCode: code, error: L(`The generated code is incomplete (cut at ${callArgs.max_tokens} tokens) — not shown for writing. Raise "Code max tokens" (Settings → SAP MCP ADT Policy → Implementation) and generate again.`, `El código generado está incompleto (cortado en ${callArgs.max_tokens} tokens) — no se presenta para escribir. Sube "Code max tokens" (Configuración → SAP MCP ADT Policy → Implementación) y genera de nuevo.`) });
           addLog(L(`${obj.name}: ✗ the generated code is incomplete (cut) — not written.`, `${obj.name}: ✗ el código generado está incompleto (cortado) — no se escribe.`), 'error');
@@ -8637,7 +8815,8 @@ Output ONLY the ABAP source code, no explanations.`;
         // Review before writing (Settings → SAP MCP ADT Policy → Implementation): stop here and show
         // the changes against the version in SAP; the consultant writes it with "Write to SAP".
         const _rbw = ['existing', 'all', 'off'].includes(implPol.review_before_write) ? implPol.review_before_write : 'existing';
-        if (autoImplEnabled && sapConfig?.host && (_rbw === 'all' || (_rbw === 'existing' && (existingSource != null || !!parentBlock)))) {
+        // RAP / CDS objects always stop for review, whatever the setting.
+        if (autoImplEnabled && sapConfig?.host && (RAP_TYPES.has(obj.type) || _rbw === 'all' || (_rbw === 'existing' && (existingSource != null || !!parentBlock)))) {
           updateObj(obj.id, { status: 'review', reviewSource: existingSource, reviewNote: null, reviewAt: new Date().toISOString(), error: null });
           if (implPol.coverage_check === 'auto' || implPol.coverage_check == null) {
             await runCoverageCheck({ ...liveObj(obj), generatedCode: code });
@@ -8764,6 +8943,86 @@ Output ONLY the ABAP source code, no explanations.`;
 
   function handleRunAll() { confirmAndRun(objects); }
   function handleRunSelected() { confirmAndRun(objects.filter(o => checkedIds.has(o.id))); }
+
+  // ── RAP: activate the stack written inactive, then create, activate and publish the service bindings ──
+  const rapPending = objects.filter(o => RAP_TYPES.has(o.type) && o.status !== 'skipped'
+    && ((o.status === 'inactive' && o.sapSteps?.activationDeferred) || (o.type === 'service_binding' && o.status !== 'done' && o.aiCapable !== false)));
+  async function activateRapGroup() {
+    if (!sapConfig?.host || !autoImplEnabled || !canDevelop) return;
+    if (isProtectedSapEnv(sapConfig)) { addLog(`✗ ${sapConfig?.name ?? 'This environment'} is a QA/Production system — the platform does not write to it.`, 'error'); return; }
+    const all = objectsRef.current.map(liveObj);
+    const group = all.filter(o => RAP_TYPES.has(o.type) && o.type !== 'service_binding' && o.status === 'inactive' && o.sapSteps?.activationDeferred);
+    const open = all.filter(o => RAP_TYPES.has(o.type) && o.type !== 'service_binding' && !['done', 'skipped', 'manual'].includes(o.status) && !group.includes(o));
+    const bindings = all.filter(o => o.type === 'service_binding' && !['done', 'skipped'].includes(o.status) && o.aiCapable !== false);
+    if (!group.length && !bindings.length) return;
+    const msg = L(`Activate in SAP ${group.length} RAP object(s) written inactive${group.length ? ` (${group.map(o => o.name).join(', ')})` : ''}${bindings.length ? `, then create, activate and publish ${bindings.length} service binding(s) (${bindings.map(o => o.name).join(', ')})` : ''}?${open.length ? `\n\n⚠ Still not written: ${open.map(o => `${o.name} (${o.status})`).join(', ')} — the activation may fail without them.` : ''}`,
+      `¿Activar en SAP ${group.length} objeto(s) RAP escritos inactivos${group.length ? ` (${group.map(o => o.name).join(', ')})` : ''}${bindings.length ? `, y después crear, activar y publicar ${bindings.length} service binding(s) (${bindings.map(o => o.name).join(', ')})` : ''}?${open.length ? `\n\n⚠ Aún sin escribir: ${open.map(o => `${o.name} (${o.status})`).join(', ')} — la activación puede fallar sin ellos.` : ''}`);
+    if (!window.confirm(msg)) return;
+    setRapActivating(true);
+    try {
+      const _isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConfig?.mcp_type);
+      const _base = _isAdt ? String(await sapVerifyMcpUrl() || '').replace(/\/mcp\/?$/, '').replace(/\/$/, '') : '';
+      const cfg = _base ? { ...sapConfig, proxyUrl: `${_base}/sap-proxy` } : sapConfig;
+      const timeoutS = Math.max(120, implNum(implPolicy(settings), 'write_timeout_s', 1));
+      if (group.length) {
+        addLog(L(`RAP: activating ${group.length} object(s) together…`, `RAP: activando ${group.length} objeto(s) juntos…`), 'applying');
+        const r = await sapActivateGroup(cfg, { caseId: caseData.id, timeoutS,
+          objects: group.map(o => ({ name: String(o.name).toUpperCase(), objtype: sapAdtObjtype(o.type), url: sapObjectUrl(o.type, o.name) })) });
+        const sapMsgs = (r.messages ?? []).filter(m => /^[EAXW]$/i.test(m.type ?? '')).map(m => `${m.object ? `${m.object}: ` : ''}${m.text}`).filter(Boolean);
+        if (r.ok) {
+          for (const o of group) updateObj(o.id, { status: 'done', sapSteps: { ...(o.sapSteps ?? {}), activated: true, activationDeferred: false }, error: null, appliedActivateError: null });
+          addLog(L(`RAP: ✓ ${group.length} object(s) activated.`, `RAP: ✓ ${group.length} objeto(s) activados.`), 'done');
+          sapMsgs.slice(0, 8).forEach(m => addLog(`RAP: ${m}`, 'warn'));
+        } else {
+          const why = r.error || sapMsgs.slice(0, 6).join(' · ') || L('SAP did not activate the group', 'SAP no activó el grupo');
+          for (const o of group) updateObj(o.id, { appliedActivateError: why.slice(0, 600), error: L(`Group activation failed: ${why}`, `Falló la activación en grupo: ${why}`).slice(0, 700) });
+          addLog(L(`RAP: ✗ the group was not activated — ${why}`, `RAP: ✗ el grupo no se activó — ${why}`), 'error');
+          sapMsgs.slice(6, 14).forEach(m => addLog(`RAP: ${m}`, 'error'));
+          addLog(L('Fix the objects SAP names (Regenerate with notes → review → Write to SAP), then activate the group again.', 'Corrige los objetos que indica SAP (Regenerar con notas → revisión → Escribir en SAP) y vuelve a activar el grupo.'), 'info');
+          return;
+        }
+      }
+      for (const b of bindings) {
+        const live = liveObj(objectsRef.current.find(x => x.id === b.id) ?? b);
+        const deps = (live.dependsOn ?? []).map(id => liveObj(objectsRef.current.find(x => x.id === id))).filter(Boolean);
+        const notReady = deps.filter(d => !['done', 'skipped', 'manual'].includes(d.status));
+        if (notReady.length) { addLog(L(`${live.name}: waiting for ${notReady.map(d => d.name).join(', ')}.`, `${live.name}: esperando a ${notReady.map(d => d.name).join(', ')}.`), 'blocked'); continue; }
+        const props = serviceBindingProps(live);
+        if (!props.serviceDefinition) {
+          updateObj(live.id, { status: 'error', error: L('The description does not name its service definition (e.g. "service definition ZUI_…").', 'La descripción no indica su definición de servicio (p. ej. "definición de servicio ZUI_…").') });
+          addLog(L(`${live.name}: ✗ no service definition named in its description.`, `${live.name}: ✗ su descripción no indica la definición de servicio.`), 'error');
+          continue;
+        }
+        updateObj(live.id, { status: 'applying', stage: 'creating', applyingAt: new Date().toISOString(), error: null, generatedCode: JSON.stringify(props, null, 2) });
+        addLog(L(`${live.name}: creating the service binding (OData ${props.odataVersion} ${props.category}, ${props.serviceDefinition})…`, `${live.name}: creando el service binding (OData ${props.odataVersion} ${props.category}, ${props.serviceDefinition})…`), 'applying');
+        const policy = { ...SAP_ADT_WRITE_POLICY_DEFAULTS, ...(ssCtx.settings['sap_adt_write_policy'] ?? {}),
+          requirePackage: resolvePolicies(ssCtx.settings, caseValidationScope(caseData)).sap_require_package.mode === 'block' };
+        const w = await sapWriteSourceDetail(cfg, 'service_binding', live.name, null, live.transport || transportReq || undefined, live.package || packageReq || undefined,
+          live.description || undefined, policy, { ...SAP_ADT_CAPABILITIES_DEFAULTS, ...(ssCtx.settings['sap_adt_capabilities'] ?? {}) }, ssCtx.settings['sap_adt_object_map'] ?? {},
+          { ...implWriteOpts(ssCtx.settings), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), ddicProperties: props, deferActivation: true });
+        if (!w.ok) {
+          updateObj(live.id, { status: 'error', stage: null, error: w.error || `HTTP ${w.status}` });
+          addLog(`${live.name}: ✗ ${w.error || `HTTP ${w.status}`}`, 'error');
+          continue;
+        }
+        const usedTransport = w.transport || live.transport || transportReq || null;
+        recordCaseTransport(caseId, usedTransport, live.name, live.type);
+        const a = await sapActivateGroup(cfg, { caseId: caseData.id, timeoutS,
+          objects: [{ name: String(live.name).toUpperCase(), objtype: 'SRVB/SVB', url: sapObjectUrl('service_binding', live.name) }],
+          publish: props.publish ? [{ name: String(live.name).toUpperCase(), odataVersion: props.odataVersion }] : [] });
+        const pub = (a.published ?? [])[0];
+        const ok = a.ok && (!props.publish || pub?.ok);
+        updateObj(live.id, { status: ok ? 'done' : 'inactive', stage: null, appliedAt: new Date().toISOString(), appliedTransport: usedTransport,
+          appliedPackage: w.package || live.package || packageReq || null, sapSteps: { created: w.steps?.created ?? null, activated: !!a.ok, published: pub ? !!pub.ok : null },
+          error: ok ? null : (a.error || (a.messages ?? []).map(m => m.text).filter(Boolean).slice(0, 3).join(' · ') || pub?.text || L('not activated / published', 'no activado / publicado')) });
+        addLog(ok
+          ? L(`${live.name}: ✓ service binding created, activated${props.publish ? ' and published' : ''}.`, `${live.name}: ✓ service binding creado, activado${props.publish ? ' y publicado' : ''}.`)
+          : L(`${live.name}: ⚠ created but ${a.ok ? `not published — ${pub?.text ?? ''}` : `not activated — ${a.error ?? ''}`}`, `${live.name}: ⚠ creado pero ${a.ok ? `no publicado — ${pub?.text ?? ''}` : `no activado — ${a.error ?? ''}`}`), ok ? 'done' : 'warn');
+      }
+    } finally {
+      setRapActivating(false);
+    }
+  }
 
   // The pipeline wizard's Run step asks the canvas to run (same confirmation and run path).
   // runSignal.reset: regenerate those objects (even if done) using the feedback; the
@@ -8948,7 +9207,28 @@ Output ONLY the ABAP source code, no explanations.`;
       requirePackage: resolvePolicies(ssCtx.settings, caseValidationScope(caseData)).sap_require_package.mode === 'block' };
     const applyCaps   = { ...SAP_ADT_CAPABILITIES_DEFAULTS, ...(ssCtx.settings['sap_adt_capabilities'] ?? {}) };
     if (!(await keepSapPrevVersion(obj, applyCfg, code))) return;
-    const result = await sapWriteSourceDetail(applyCfg, obj.type, obj.name, code, obj.transport || transportReq || undefined, obj.package || packageReq || undefined, obj.description || undefined, applyPolicy, applyCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined, adtPath: objAdt(obj)?.path, adtObjtype: objAdt(obj)?.objtype, adtName: objAdt(obj)?.name });
+    // RAP: written inactive (the group is activated together); a behavior pool is split into the class and its local types.
+    const _rap = RAP_TYPES.has(obj.type);
+    const _bp = obj.type === 'behavior_pool' ? splitBehaviorPool(code) : null;
+    if (_bp) code = _bp.main;
+    const result = await sapWriteSourceDetail(applyCfg, obj.type, obj.name, code, obj.transport || transportReq || undefined, obj.package || packageReq || undefined, obj.description || undefined, applyPolicy, applyCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined, adtPath: objAdt(obj)?.path, adtObjtype: objAdt(obj)?.objtype, adtName: objAdt(obj)?.name,
+      ...(_rap ? { deferActivation: true } : {}), ...(_bp?.localTypes ? { classIncludes: { implementations: _bp.localTypes } } : {}) });
+    if (result.ok && _rap && result.steps?.activationDeferred) {
+      const usedTransport = result.transport || obj.transport || transportReq || null;
+      if (!obj.transport && !transportReq && result.transport && (!result.transportSource || result.transportSource === 'created')) onTransportCreated?.(result.transport);
+      updateObj(obj.id, { status: 'inactive', stage: null, sapSteps: { ...sapApplyOutcome(result, obj.type).steps, activated: null, activationDeferred: true },
+        reviewSource: null, reviewNote: null, reviewNotesAll: null, reviewRounds: 0, reviewPrevProposal: null, draftBase: null, rebuildBase: null,
+        appliedAt: new Date().toISOString(), error: null, appliedTransport: usedTransport, appliedPackage: result.package || obj.package || packageReq || null,
+        appliedNote: result.note || null, appliedCreated: result.created ?? true, appliedActivateError: null });
+      recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
+      addLog(L(`${obj.name}: ✓ written inactive in SAP${usedTransport ? ` (tr: ${usedTransport})` : ''} — activate the stack with "Activate RAP group".`, `${obj.name}: ✓ escrito inactivo en SAP${usedTransport ? ` (OT: ${usedTransport})` : ''} — activa el stack con "Activar grupo RAP".`), 'done');
+      if (result.verify && !result.verify.ok && !result.verify.skipped) addLog(`${obj.name}: ⚠ ${L('read back failed', 'la relectura falló')} — ${result.verify.reason || ''}`, 'warn');
+      return;
+    }
+    if (result.ok && _rap) {
+      // A bridge without the RAP support activated it on its own (no activationDeferred): say so.
+      addLog(L(`${obj.name}: ⚠ the ADT bridge does not support RAP group activation yet (feature "rap-objects") — redeploy it on the VM.`, `${obj.name}: ⚠ el puente ADT aún no soporta la activación en grupo RAP (feature "rap-objects") — vuelve a desplegarlo en la VM.`), 'warn');
+    }
     if (result.ok) {
       const usedTransport = result.transport || obj.transport || transportReq || null;
       if (!obj.transport && !transportReq && result.transport && (!result.transportSource || result.transportSource === 'created')) onTransportCreated?.(result.transport);
@@ -9120,6 +9400,13 @@ Output ONLY the ABAP source code, no explanations.`;
                 <button onClick={handleRunSelected}
                   className="flex items-center gap-1 px-3 py-1 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors">
                   <Play size={11} />Run Selected ({checkedIds.size})
+                </button>
+              )}
+              {rapPending.length > 0 && !running && autoImplEnabled && canDevelop && (
+                <button onClick={activateRapGroup} disabled={rapActivating}
+                  title={L('Activate together the RAP objects written inactive, then create, activate and publish the service bindings', 'Activa juntos los objetos RAP escritos inactivos y después crea, activa y publica los service bindings')}
+                  className="flex items-center gap-1 px-3 py-1 text-xs font-semibold rounded-lg bg-orange-50 text-orange-700 border border-orange-200 hover:bg-orange-100 disabled:opacity-50 transition-colors">
+                  {rapActivating ? <Loader2 size={11} className="animate-spin" /> : <Zap size={11} />}{L(`Activate RAP group (${rapPending.length})`, `Activar grupo RAP (${rapPending.length})`)}
                 </button>
               )}
               <button onClick={() => { if (running) { stopRef.current = true; } else { handleRunAll(); } }}
