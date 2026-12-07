@@ -1369,6 +1369,14 @@ function rapDraftRoot(obj, related = []) {
   if (obj?.type !== 'table' || !/draft|borrador/i.test(`${obj.name ?? ''} ${obj.description ?? ''}`)) return null;
   return (related ?? []).find(o => o && o.type === 'cds_view' && (obj.dependsOn ?? []).includes(o.id) && typeof o.generatedCode === 'string' && o.generatedCode.trim()) ?? null;
 }
+// A RAP / CDS source cut before its end: braces not balanced (a CDS view may end with WHERE / GROUP BY / HAVING
+// after its element list, so the last character says nothing), or a behavior pool without its final ENDCLASS.
+function rapSourceCut(type, code) {
+  const txt = String(code ?? '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '').replace(/'(?:[^'\n]|'')*'/g, "''");
+  if (type === 'behavior_pool') return !/ENDCLASS\s*\.\s*$/i.test(String(code ?? '').replace(/("[^\n]*|^\*[^\n]*)$/gm, '').trim());
+  const open = (txt.match(/\{/g) ?? []).length, close = (txt.match(/\}/g) ?? []).length;
+  return open === 0 || open !== close;
+}
 const isRapDraftTable = o => o?.type === 'table' && /draft|borrador/i.test(`${o.name ?? ''} ${o.description ?? ''}`);
 // Behavior pool: the main class and its local types (handler / saver classes) are generated as one text,
 // separated by this line, and written to the class's main source and its local types include.
@@ -8839,7 +8847,7 @@ Output ONLY the ABAP source code, no explanations.`;
         // Incomplete source (still cut, or a class / program without its end): never shown for review or written.
         const _cut = _stop === 'max_tokens' || /^```/.test(code)
           || (!ddicPrompt && /^\s*CLASS\s+\S+\s+DEFINITION/im.test(code) && !/ENDCLASS\s*\.\s*$/i.test(code.replace(/("[^\n]*|^\*[^\n]*)$/gm, '').trim()))
-          || (rapPrompt && !/\}\s*;?\s*$|ENDCLASS\s*\.\s*$/i.test(code.replace(/("[^\n]*|^\*[^\n]*|\/\/[^\n]*)$/gm, '').trim()));
+          || (rapPrompt && rapSourceCut(obj.type, code));
         if (_cut) {
           updateObj(obj.id, { status: 'error', incomplete: true, reviewSource: existingSource, generatedCode: code, error: L(`The generated code is incomplete (cut at ${callArgs.max_tokens} tokens) — not shown for writing. Raise "Code max tokens" (Settings → SAP MCP ADT Policy → Implementation) and generate again.`, `El código generado está incompleto (cortado en ${callArgs.max_tokens} tokens) — no se presenta para escribir. Sube "Code max tokens" (Configuración → SAP MCP ADT Policy → Implementación) y genera de nuevo.`) });
           addLog(L(`${obj.name}: ✗ the generated code is incomplete (cut) — not written.`, `${obj.name}: ✗ el código generado está incompleto (cortado) — no se escribe.`), 'error');
