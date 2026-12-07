@@ -953,7 +953,7 @@ app.get('/health', (_req, res) => {
     service: 'abap-adt-bridge',
     version: '1.0.0',
     // What this build can do (to check from outside that the VM runs the current code) and when it started.
-    features: ['ddic-properties', 'class-language-version', 'message-class-texts', 'msag-unlock-existing', 'logon-language', 'message-class-translations', 'ddic-translations', 'ddic-original-language-only'],
+    features: ['ddic-properties', 'class-language-version', 'message-class-texts', 'msag-unlock-existing', 'logon-language', 'message-class-translations', 'ddic-translations', 'ddic-original-language-only', 'create-in-logon-language'],
     startedAt: BRIDGE_STARTED_AT,
     servers: {
       'abap-adt':          { available: existsSync(ADT_SCRIPTS['abap-adt']),          tools: 127 },
@@ -1548,6 +1548,22 @@ app.post('/sap-write-mcp', async (req, res) => {
     const language   = sapLang(req.body?.language);
     const creds4Pool = { host, username, password, client: sapClient, serverType: 'abap-adt', language };
 
+    // Create an object with its original language and texts in the logon language. The MCP createObject
+    // sends adtcore:language="EN" whatever the logon language, so the object's description was kept in
+    // English (DD01T / DD04T / DD02T / T100A) beside the texts of the logon language. With a non-English
+    // logon the object is created here, with language / masterLanguage set to the logon language.
+    const createObject = async (args) => {
+      if (language === 'EN') return callTool('createObject', args);
+      const { ADTClient } = loadAdtApi();
+      const c = new ADTClient(host, username, password, sapClient, language, await adtClientOptions(host));
+      try {
+        await c.login();
+        await c.createObject({ objtype: args.objtype, name: args.name, parentName: args.parentName, description: args.description,
+          parentPath: args.parentPath, responsible: username.toUpperCase(), transport: args.transport ?? '', language, masterLanguage: language });
+        console.log(`[bridge] ${args.name} created with original language ${language}`);
+      } finally { try { await c.logout(); } catch {} }
+    };
+
     const parseMcpText = (result) => {
       try { return JSON.parse(result?.content?.[0]?.text ?? '{}'); }
       catch { return { raw: result?.content?.[0]?.text }; }
@@ -1745,7 +1761,7 @@ app.post('/sap-write-mcp', async (req, res) => {
         created = true;
       } else try {
         console.log(`[bridge] [timing] createObject calling MCP (${_coElapsed()})`);
-        await callTool('createObject', {
+        await createObject({
           objtype, name: resolvedName, parentName, description, parentPath,
           ...(transport ? { transport } : {}),
         });
@@ -1953,7 +1969,7 @@ app.post('/sap-write-mcp', async (req, res) => {
     if (existedBefore) console.log(`[bridge] ${resolvedName} already in SAP repository — skipping createObject`);
     if (autoCreate && objtype && resolvedName && !existedBefore) {
       try {
-        await callTool('createObject', {
+        await createObject({
           objtype, name: resolvedName, parentName, description, parentPath,
           ...(transport ? { transport } : {}),
         });
@@ -1975,7 +1991,7 @@ app.post('/sap-write-mcp', async (req, res) => {
       const msg = lockErr.message ?? '';
       if (/404|not found|does not exist/i.test(msg) && objtype && resolvedName) {
         try {
-          await callTool('createObject', {
+          await createObject({
             objtype, name: resolvedName, parentName, description, parentPath,
             ...(transport ? { transport } : {}),
           });
