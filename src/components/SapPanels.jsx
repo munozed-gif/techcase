@@ -192,6 +192,23 @@ function resolveObjectTypeConfig(objectType, objectName, globalObjectMap, envObj
 }
 
 // Layer 3: Write policy toggles (sent with every write request to the bridge)
+// Logon language of a SAP environment (env.language): texts written to SAP (message texts, DDIC labels,
+// descriptions) are in this language. Empty: the language of the user who runs the write (platform language).
+const SAP_LOGON_LANGUAGES = [
+  { code: 'ES', en: 'Spanish', es: 'Español' }, { code: 'EN', en: 'English', es: 'Inglés' },
+  { code: 'PT', en: 'Portuguese', es: 'Portugués' }, { code: 'DE', en: 'German', es: 'Alemán' },
+  { code: 'FR', en: 'French', es: 'Francés' }, { code: 'IT', en: 'Italian', es: 'Italiano' },
+];
+export function sapLogonLanguage(config) {
+  const env = String(config?.language ?? '').trim().toUpperCase();
+  if (/^[A-Z]{2}$/.test(env)) return env;
+  let user = '';
+  try { user = localStorage.getItem('tc_lang') || ''; } catch { /* private mode */ }
+  if (!user && typeof document !== 'undefined') user = document.documentElement.lang || '';
+  user = String(user).slice(0, 2).toUpperCase();
+  return /^[A-Z]{2}$/.test(user) ? user : 'EN';
+}
+
 const SAP_ADT_WRITE_POLICY_DEFAULTS = {
   requirePackage:          false, // Block write if no package configured (objects would go to $TMP)
   packageFromSpec:         true,  // App only: fill an empty package from the approved spec (SAP Implementation tab)
@@ -715,8 +732,10 @@ function stripCodeFences(text) {
 // Domains and data elements have no source in ADT: their definition is a set of
 // properties (type, length, domain, labels) that the bridge writes after creating them.
 // Ask the AI for those properties as JSON. `related` = other blueprint objects.
-function buildDdicPropsPrompt(type, obj, caseData, related = [], feedback = '') {
-  if (type === 'message_class') return buildMessageClassPrompt(obj, caseData, feedback);
+const _langName = c => ({ ES: 'Spanish', EN: 'English', PT: 'Portuguese', DE: 'German', FR: 'French', IT: 'Italian' })[c] ?? c;
+// language: SAP logon language of the write — the texts (labels, fixed values, messages) are written in it.
+function buildDdicPropsPrompt(type, obj, caseData, related = [], feedback = '', language = null) {
+  if (type === 'message_class') return buildMessageClassPrompt(obj, caseData, feedback, language);
   if (type !== 'domain' && type !== 'data_element') return null;
   const others = (related ?? [])
     .filter(o => o && o.id !== obj.id && ['domain', 'data_element', 'table', 'structure'].includes(o.type))
@@ -732,16 +751,16 @@ ${others ? `Other objects in this solution:\n${others}\n` : ''}${prev}${fb}`;
     return `${head}
 Return ONLY a JSON object (no markdown) with the domain's technical definition:
 {"datatype":"CHAR","length":4,"decimals":0,"outputLength":4,"lowercase":false,"fixValues":[{"low":"A","text":"Active"}]}
-Rules: datatype is a DDIC type (CHAR, NUMC, DEC, INT4, DATS, TIMS, CURR, QUAN, CUKY, UNIT, LANG, CLNT, STRG, RAW...). Use the length the spec gives; DATS=8, TIMS=6, CUKY=5, UNIT=3, LANG=1, CLNT=3. decimals only for DEC/CURR/QUAN. fixValues only if the spec lists allowed values (low max 10 chars, text max 60), otherwise [].`;
+Rules: datatype is a DDIC type (CHAR, NUMC, DEC, INT4, DATS, TIMS, CURR, QUAN, CUKY, UNIT, LANG, CLNT, STRG, RAW...). Use the length the spec gives; DATS=8, TIMS=6, CUKY=5, UNIT=3, LANG=1, CLNT=3. decimals only for DEC/CURR/QUAN. fixValues only if the spec lists allowed values (low max 10 chars, text max 60), otherwise [].${language ? ` Fixed value texts in ${_langName(language)} (the SAP logon language ${language}).` : ''}`;
   }
   return `${head}
 Return ONLY a JSON object (no markdown) with the data element's definition:
 {"domain":"ZD_EXAMPLE","dataType":"CHAR","length":4,"decimals":0,"labels":{"short":"Pay code","medium":"Payment code","long":"Payment terms code","heading":"Pay code"}}
-Rules: if a domain from the list above (or a standard SAP domain) fits, set "domain" to it and copy its dataType/length; otherwise set "domain":"" and give a DDIC dataType and length directly. Labels: short max 10, medium max 20, long max 40, heading max 55 characters, in the case's language.`;
+Rules: if a domain from the list above (or a standard SAP domain) fits, set "domain" to it and copy its dataType/length; otherwise set "domain":"" and give a DDIC dataType and length directly. Labels: short max 10, medium max 20, long max 40, heading max 55 characters, in ${language ? `${_langName(language)} (the SAP logon language ${language})` : "the case's language"}.`;
 }
 
 // Message class: the messages (number + text) the bridge writes after creating the class.
-function buildMessageClassPrompt(obj, caseData, feedback = '') {
+function buildMessageClassPrompt(obj, caseData, feedback = '', language = null) {
   const prev = obj.previousCode ? `\nPrevious messages (revise them):\n${String(obj.previousCode).slice(0, 3000)}\n` : '';
   const fb = feedback ? `\nFeedback to apply:\n${feedback}\n` : '';
   return `SAP message class ${obj.name} (SE91).
@@ -750,7 +769,7 @@ Case: ${caseData?.title ?? ''} · SAP module: ${caseData?.area_sap ?? 'general'}
 ${prev}${fb}
 Return ONLY a JSON object (no markdown) with the messages of the class:
 {"messages":[{"msgno":"001","text":"Document &1 sent","selfExplanatory":true}]}
-Rules: the messages the description lists, with its numbers and texts, in the language of the description; when it gives no numbers, number them 001, 002, … Placeholders &1 … &4 where the description has variables. Text at most 73 characters. Do not invent messages the description does not ask for.`;
+Rules: the messages the description lists, with its numbers and texts, in ${language ? `${_langName(language)} (the SAP logon language ${language}; translate them if the description is in another language)` : 'the language of the description'}; when it gives no numbers, number them 001, 002, … Placeholders &1 … &4 where the description has variables. Text at most 73 characters. Do not invent messages the description does not ask for.`;
 }
 
 function parseDdicProps(text) {
@@ -932,6 +951,8 @@ async function sapWriteSourceDetail(config, objectType, objectName, source, tran
           bridgeUrl: adtWriteBase,
           host: config.host, username: config.username,
           password: config.password, client: config.client || '100',
+          // Logon language: the environment's, else the user's (texts are written to SAP in it).
+          language: sapLogonLanguage(config),
           path: path || objCfg.url || (opts.deleteObject ? `/remove/${objectName}` : undefined),
           source: createOnly ? '' : source,
           transport: transportRequest,
@@ -1617,6 +1638,15 @@ function SapIntegrationPanel({ clientId, auth, editable = null }) {
                           <input value={env.client} onChange={e => updateEnvField(env.id, 'client', e.target.value)} disabled={!canEdit}
                             className="w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-gray-50 dark:disabled:bg-gray-800 bg-white dark:bg-gray-700 dark:text-gray-100 dark:placeholder-gray-500"
                             placeholder={t('sap.conn_ph_client')} />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{lang === 'es' ? 'Idioma de conexión' : 'Logon language'}</label>
+                          <select value={env.language ?? ''} onChange={e => updateEnvField(env.id, 'language', e.target.value)} disabled={!canEdit}
+                            title={lang === 'es' ? 'Idioma con el que la plataforma entra a SAP: los textos (mensajes, etiquetas, descripciones) se escriben en este idioma. Sin valor: el idioma del usuario.' : 'Language the platform logs on to SAP with: texts (messages, labels, descriptions) are written in it. Empty: the user\'s language.'}
+                            className="w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-gray-50 dark:disabled:bg-gray-800 bg-white dark:bg-gray-700 dark:text-gray-100">
+                            <option value="">{lang === 'es' ? 'Idioma del usuario' : "User's language"}</option>
+                            {SAP_LOGON_LANGUAGES.map(l => <option key={l.code} value={l.code}>{l.code} — {lang === 'es' ? l.es : l.en}</option>)}
+                          </select>
                         </div>
                         <div>
                           <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{t('sap.conn_username')}</label>
@@ -4418,6 +4448,15 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy }) {
                             <input value={env.client} onChange={e => updateEnvField(env.id, 'client', e.target.value)} disabled={!canEdit}
                               className="w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-gray-50 dark:disabled:bg-gray-800 bg-white dark:bg-gray-700 dark:text-gray-100 dark:placeholder-gray-500"
                               placeholder={t('sap.conn_ph_client')} />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{lang === 'es' ? 'Idioma de conexión' : 'Logon language'}</label>
+                            <select value={env.language ?? ''} onChange={e => updateEnvField(env.id, 'language', e.target.value)} disabled={!canEdit}
+                              title={lang === 'es' ? 'Idioma con el que la plataforma entra a SAP: los textos (mensajes, etiquetas, descripciones) se escriben en este idioma. Sin valor: el idioma del usuario.' : 'Language the platform logs on to SAP with: texts (messages, labels, descriptions) are written in it. Empty: the user\'s language.'}
+                              className="w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-gray-50 dark:disabled:bg-gray-800 bg-white dark:bg-gray-700 dark:text-gray-100">
+                              <option value="">{lang === 'es' ? 'Idioma del usuario' : "User's language"}</option>
+                              {SAP_LOGON_LANGUAGES.map(l => <option key={l.code} value={l.code}>{l.code} — {lang === 'es' ? l.es : l.en}</option>)}
+                            </select>
                           </div>
                           <div>
                             <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{t('sap.conn_username')}</label>
@@ -8255,7 +8294,7 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
             // so the bridge can set it and SAP can activate them.
             let _ddicProps = null;
             const _ddicPrompt = buildDdicPropsPrompt(obj.type, obj, caseData, objectsRef.current.map(liveObj),
-              (runFeedbackRef.current ?? (settings['sap_impl_feedback'] ?? {})[caseId] ?? '').trim());
+              (runFeedbackRef.current ?? (settings['sap_impl_feedback'] ?? {})[caseId] ?? '').trim(), sapLogonLanguage(sapConfig));
             if (_ddicPrompt) {
               try {
                 const _reuse = ['inactive', 'unverified', 'error'].includes(obj.status) && obj.generatedCode ? obj.generatedCode : null;
@@ -8296,7 +8335,9 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
             if (obj.regenerate) updateObj(obj.id, { regenerate: false });
             if (_r.ddic?.error) addLog(`${obj.name}: could not set the definition in SAP — ${_r.ddic.error}`, 'warn');
             else if (_r.ddic?.reason === 'already defined in SAP') addLog(`${obj.name}: already defined in SAP — kept as is.`, 'info');
-            else if (_r.ddic?.set) addLog(`${obj.name}: ${_r.ddic.added ? `${_r.ddic.added} message text(s) written in SAP ✓` : 'definition set in SAP ✓'}`, 'done');
+            else if (_r.ddic?.set) addLog(`${obj.name}: ${_r.ddic.added ? `${_r.ddic.added} message text(s) written in SAP${_r.ddic.language ? ` (${_r.ddic.language})` : ''} ✓` : 'definition set in SAP ✓'}`, 'done');
+            for (const [_tl, _tr] of Object.entries(_r.ddic?.translations ?? {}))
+              addLog(`${obj.name}: ${_tr?.set ? `${_tr.added} message text(s) written in ${_tl} ✓` : `⚠ texts in ${_tl} not written — ${_tr?.error || _tr?.reason || 'unknown'}`}`, _tr?.set ? 'done' : 'warn');
             if (_r.ok) {
               const _ut = _r.transport || obj.transport || runTransport || null;
               if (!obj.transport) adoptTransport(_r.transport, _r.transportSource);

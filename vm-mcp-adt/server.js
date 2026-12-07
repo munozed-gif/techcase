@@ -184,14 +184,18 @@ async function adtClientOptions(host) {
 }
 
 // Returns { set: true } | { set: false, reason } ; throws on SAP errors.
-async function setDdicProperties({ host, username, password, client, objtype, objectUrl, props, transport, overwrite }) {
+// Logon language of a write (two-letter ISO code, e.g. ES): the app sends the environment's language, else the user's.
+const DEFAULT_SAP_LANGUAGE = (process.env.SAP_LANGUAGE || 'EN').toUpperCase();
+const sapLang = v => { const x = String(v ?? '').trim().toUpperCase(); return /^[A-Z]{2}$/.test(x) ? x : DEFAULT_SAP_LANGUAGE; };
+
+async function setDdicProperties({ host, username, password, client, objtype, objectUrl, props, transport, overwrite, language }) {
   const isDoma = /^DOMA/i.test(objtype ?? '');
   const isDtel = /^DTEL/i.test(objtype ?? '');
   if (!isDoma && !isDtel) return { set: false, reason: 'not a domain or data element' };
   if (!props || typeof props !== 'object') return { set: false, reason: 'no properties sent' };
 
   const { ADTClient, session_types } = loadAdtApi();
-  const c = new ADTClient(host, username, password, client, 'EN', await adtClientOptions(host));
+  const c = new ADTClient(host, username, password, client, sapLang(language), await adtClientOptions(host));
   c.stateful = session_types.stateful;
   try {
     await c.login();
@@ -199,7 +203,7 @@ async function setDdicProperties({ host, username, password, client, objtype, ob
     try { current = isDoma ? await c.getDomainProperties(objectUrl) : await c.getDataElementProperties(objectUrl); }
     catch { current = isDoma ? await c.getDomainProperties(objectUrl, 'inactive') : await c.getDataElementProperties(objectUrl, 'inactive'); }
     const meta = { ...current.metaData };
-    meta.language = meta.language || 'EN';
+    meta.language = meta.language || sapLang(language);
     meta.masterLanguage = meta.masterLanguage || meta.language;
     meta.responsible = meta.responsible || username.toUpperCase();
 
@@ -270,13 +274,14 @@ async function setDdicProperties({ host, username, password, client, objtype, ob
 const MC_TYPE = 'application/vnd.sap.adt.mc.messageclass+xml';
 const xmlAttr = s => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const mcMsgNos = xml => new Set([...String(xml).matchAll(/<(?:[\w-]+:)?messages\b[^>]*?\b(?:[\w-]+:)?msgno="(\d{1,3})"/g)].map(m => m[1].padStart(3, '0')));
-async function setMessageClassMessages({ host, username, password, client, objectUrl, messages, transport, overwrite }) {
+async function setMessageClassMessages({ host, username, password, client, objectUrl, messages, transport, overwrite, language }) {
   const list = (Array.isArray(messages) ? messages : [])
     .map(m => ({ msgno: String(m?.msgno ?? m?.number ?? '').replace(/\D/g, '').padStart(3, '0').slice(-3), text: String(m?.text ?? m?.msgtext ?? '').replace(/\s+/g, ' ').trim().slice(0, 73), self: m?.selfExplanatory !== false }))
     .filter(m => /^\d{3}$/.test(m.msgno) && m.text);
   if (!list.length) return { set: false, reason: 'no messages sent' };
   const { ADTClient, session_types } = loadAdtApi();
-  const c = new ADTClient(host, username, password, client, 'EN', await adtClientOptions(host));
+  // The texts are written in the logon language (T100-SPRSL).
+  const c = new ADTClient(host, username, password, client, sapLang(language), await adtClientOptions(host));
   c.stateful = session_types.stateful;
   try {
     await c.login();
@@ -284,8 +289,12 @@ async function setMessageClassMessages({ host, username, password, client, objec
     const read = async () => String((await h.request(objectUrl, { headers: { Accept: MC_TYPE } }))?.body ?? '');
     let xml = await read();
     if (!/messageClass\b/.test(xml)) return { set: false, reason: 'the message class document could not be read through ADT' };
+    // Logon language other than the class's original language: the document shows the original texts, so the
+    // texts of this language are written over them (a translation), whatever the numbers already there.
+    const master = (xml.match(/adtcore:masterLanguage="([A-Za-z]{2})"/) ?? [])[1]?.toUpperCase() ?? null;
+    const translation = !!master && master !== sapLang(language);
     const have = mcMsgNos(xml);
-    const todo = list.filter(m => overwrite || !have.has(m.msgno));
+    const todo = list.filter(m => overwrite || translation || !have.has(m.msgno));
     if (!todo.length) return { set: false, reason: 'already defined in SAP' };
     // Prefix of the MessageClass namespace as SAP wrote it (normally "mc").
     const pfx = (xml.match(/xmlns:([\w-]+)="http:\/\/www\.sap\.com\/adt\/MessageClass"/) ?? [])[1] ?? 'mc';
@@ -310,7 +319,7 @@ async function setMessageClassMessages({ host, username, password, client, objec
     const after = mcMsgNos(await read());
     const missing = todo.filter(m => !after.has(m.msgno)).map(m => m.msgno);
     if (missing.length) throw new Error(`SAP accepted the write but these messages are not in the class: ${missing.join(', ')}`);
-    return { set: true, added: todo.length, total: after.size };
+    return { set: true, added: todo.length, total: after.size, language: sapLang(language), ...(master ? { masterLanguage: master } : {}) };
   } finally {
     await c.logout().catch(() => {});
   }
@@ -491,7 +500,7 @@ const CLIENT_IDLE_MS = Number(process.env.SAP_CONNECTION_IDLE_MINUTES ?? 15) * 6
 // Pool key of a SAP connection (same format getClient() uses), in the current request's network.
 // The SAP client (mandante) is part of the key: the same user on another client of the same server
 // is a different session (a pooled login to client 100 must never answer for client 120).
-function poolKeyFor(host, user, serverType, client) { return `${host}|${client ?? ''}|${user}|${serverType}|${currentNet()?.id ?? 'vm'}`; }
+function poolKeyFor(host, user, serverType, client, language) { const l = language ? String(language).toUpperCase() : DEFAULT_SAP_LANGUAGE; return `${host}|${client ?? ''}|${user}|${serverType}|${currentNet()?.id ?? 'vm'}${l !== DEFAULT_SAP_LANGUAGE ? `|${l}` : ''}`; }
 function touchClient(key) { const m = clientMeta.get(key); if (m) m.lastUsed = Date.now(); }
 function closeClient(key, why) {
   const c = clientPool.get(key);
@@ -523,13 +532,13 @@ async function getClient(creds) {
   const sapUser     = creds?.username   || process.env.SAP_USER     || '';
   const sapPassword = creds?.password   || process.env.SAP_PASSWORD || '';
   const sapClient   = creds?.client     || process.env.SAP_CLIENT   || '100';
-  const sapLanguage = process.env.SAP_LANGUAGE || 'EN';
+  const sapLanguage = creds?.language ? sapLang(creds.language) : DEFAULT_SAP_LANGUAGE;
   const serverType  = creds?.serverType || 'abap-adt';
 
   const adtScript = ADT_SCRIPTS[serverType] ?? ADT_SCRIPTS['abap-adt'];
 
   const vnet = currentNet();
-  const key = poolKeyFor(sapUrl, sapUser, serverType, sapClient);
+  const key = poolKeyFor(sapUrl, sapUser, serverType, sapClient, sapLanguage);
   // Fast path — subprocess already connected
   if (clientPool.has(key)) { touchClient(key); return clientPool.get(key); }
 
@@ -935,7 +944,7 @@ app.get('/health', (_req, res) => {
     service: 'abap-adt-bridge',
     version: '1.0.0',
     // What this build can do (to check from outside that the VM runs the current code) and when it started.
-    features: ['ddic-properties', 'class-language-version', 'message-class-texts','msag-unlock-existing'],
+    features: ['ddic-properties', 'class-language-version', 'message-class-texts', 'msag-unlock-existing', 'logon-language', 'message-class-translations'],
     startedAt: BRIDGE_STARTED_AT,
     servers: {
       'abap-adt':          { available: existsSync(ADT_SCRIPTS['abap-adt']),          tools: 127 },
@@ -1526,7 +1535,9 @@ app.post('/sap-write-mcp', async (req, res) => {
     const objectSourceUrl = adtPath;
     const resolvedName    = objName || objectUrl.split('/').pop()?.toUpperCase() || '';
 
-    const creds4Pool = { host, username, password, client: sapClient, serverType: 'abap-adt' };
+    // Logon language of the write: the app sends the environment's language, else the user's.
+    const language   = sapLang(req.body?.language);
+    const creds4Pool = { host, username, password, client: sapClient, serverType: 'abap-adt', language };
 
     const parseMcpText = (result) => {
       try { return JSON.parse(result?.content?.[0]?.text ?? '{}'); }
@@ -1562,7 +1573,7 @@ app.post('/sap-write-mcp', async (req, res) => {
         }
         return result;
       }
-      const poolKey = poolKeyFor(host, username, 'abap-adt', sapClient);
+      const poolKey = poolKeyFor(host, username, 'abap-adt', sapClient, language);
       async function respawn() {
         try { clientPool.get(poolKey)?.close?.(); } catch {}
         clientPool.delete(poolKey);
@@ -1813,7 +1824,7 @@ app.post('/sap-write-mcp', async (req, res) => {
           console.log(`[bridge] [timing] set DDIC properties start (${_coElapsed()})`);
           ddic = await setDdicProperties({
             host, username, password, client: sapClient, objtype, objectUrl,
-            props: req.body.ddicProperties, transport, overwrite: !!req.body?.overwriteDdic,
+            props: req.body.ddicProperties, transport, overwrite: !!req.body?.overwriteDdic, language,
           });
           console.log(`[bridge] [timing] set DDIC properties done (${_coElapsed()}): ${ddic.set ? 'set' : ddic.reason}`);
         } catch (e) {
@@ -1827,9 +1838,22 @@ app.post('/sap-write-mcp', async (req, res) => {
           console.log(`[bridge] [timing] set message texts start (${_coElapsed()})`);
           ddic = await setMessageClassMessages({
             host, username, password, client: sapClient, objectUrl,
-            messages: req.body.ddicProperties.messages, transport, overwrite: !!req.body?.overwriteDdic,
+            messages: req.body.ddicProperties.messages, transport, overwrite: !!req.body?.overwriteDdic, language,
           });
-          console.log(`[bridge] [timing] set message texts done (${_coElapsed()}): ${ddic.set ? `${ddic.added} added` : ddic.reason}`);
+          console.log(`[bridge] [timing] set message texts done (${_coElapsed()}): ${ddic.set ? `${ddic.added} added (${language})` : ddic.reason}`);
+          // Texts in other languages ({ EN: [{ msgno, text }] }): written with a logon in that language, replacing what is there.
+          const tr = req.body.ddicProperties.translations;
+          if (tr && typeof tr === 'object') {
+            ddic.translations = {};
+            for (const [tl, msgs] of Object.entries(tr)) {
+              const l2 = sapLang(tl);
+              if (l2 === language || !Array.isArray(msgs) || !msgs.length) continue;
+              try {
+                ddic.translations[l2] = await setMessageClassMessages({ host, username, password, client: sapClient, objectUrl, messages: msgs, transport, overwrite: true, language: l2 });
+              } catch (e) { ddic.translations[l2] = { set: false, error: (e?.message || String(e)).slice(0, 300) }; }
+              console.log(`[bridge] message texts ${l2}: ${JSON.stringify(ddic.translations[l2]).slice(0, 200)}`);
+            }
+          }
         } catch (e) {
           ddic = { set: false, error: (e?.message || String(e)).slice(0, 300) };
           console.warn(`[bridge] set message texts failed for ${resolvedName}: ${ddic.error}`);
