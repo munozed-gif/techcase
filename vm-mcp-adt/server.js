@@ -1913,7 +1913,9 @@ app.post('/sap-write-mcp', async (req, res) => {
           verified: verify.skipped ? null : verify.ok === true,
         },
         ...(activateError ? { activateError } : {}),
-        ...(ddic ? { ddic: { set: !!ddic.set, ...(ddic.reason ? { reason: ddic.reason } : {}), ...(ddic.error ? { error: ddic.error } : {}) } } : {}),
+        ...(ddic ? { ddic: { set: !!ddic.set, ...(ddic.reason ? { reason: ddic.reason } : {}), ...(ddic.error ? { error: ddic.error } : {}),
+          ...(ddic.added ? { added: ddic.added } : {}), ...(ddic.language ? { language: ddic.language } : {}),
+          ...(ddic.translations ? { translations: ddic.translations } : {}) } } : {}),
       });
     }
 
