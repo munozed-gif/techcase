@@ -6779,13 +6779,17 @@ Header comments, the change marks of the modification rules, formatting and remo
   const [cleanupRunning, setCleanupRunning] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   // "Remove in SAP" of a cleanup object (Settings → Implementation → Remove cleanup objects in SAP).
-  async function deleteFromSap(o) {
-    if (!sapConfig?.host || !autoImplEnabled) return;
-    if (isProtectedSapEnv(sapConfig)) { alert(L('This is a QA / production system: the platform never removes objects there.', 'Es un sistema de QA / producción: la plataforma nunca elimina objetos ahí.')); return; }
+  // confirmed: a queued job (the admin confirmed it when queuing it) — no prompt. Returns true when removed.
+  async function deleteFromSap(o, { confirmed = false } = {}) {
+    if (!sapConfig?.host || !autoImplEnabled) return false;
+    if (isProtectedSapEnv(sapConfig)) { if (!confirmed) alert(L('This is a QA / production system: the platform never removes objects there.', 'Es un sistema de QA / producción: la plataforma nunca elimina objetos ahí.')); return false; }
+    if (!confirmed) {
     const typed = window.prompt(L(`Removing ${o.name} in SAP (${sapConfig.name ?? sapConfig.host}) cannot be undone. A copy of its source is kept in the blueprint. Type the object name to confirm:`, `Eliminar ${o.name} en SAP (${sapConfig.name ?? sapConfig.host}) no tiene vuelta atrás. Se guarda una copia de su código en el blueprint. Escribe el nombre del objeto para confirmar:`), '');
     if (typed == null) return;
-    if (typed.trim().toUpperCase() !== String(o.name).toUpperCase()) { alert(L('The name does not match — nothing was removed.', 'El nombre no coincide — no se eliminó nada.')); return; }
+    if (typed.trim().toUpperCase() !== String(o.name).toUpperCase()) { alert(L('The name does not match — nothing was removed.', 'El nombre no coincide — no se eliminó nada.')); return false; }
+    }
     setDeletingId(o.id);
+    let removed = false;
     addLog(L(`${o.name}: removing it in SAP (checks: customer object, case package, not used by other objects)…`, `${o.name}: eliminando en SAP (comprobaciones: objeto de cliente, paquete del caso, no usado por otros objetos)…`), 'applying');
     try {
       const _isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(sapConfig?.mcp_type);
@@ -6803,13 +6807,15 @@ Header comments, the change marks of the modification rules, formatting and remo
           if (r.transport) recordCaseTransport(caseData.id, r.transport, o.name, o.type);
         }
         updateObj(o.id, { removedInSap: { at: new Date().toISOString(), by: auth?.profile?.full_name ?? null, transport: r.transport ?? null, type: r.type ?? null, alreadyGone: !!r.alreadyGone, backup: r.backup ?? null } });
-        await verifyCleanup();
+        removed = true;
+        if (!confirmed) await verifyCleanup();
       } else {
         addLog(L(`${o.name}: ✗ not removed — ${r?.error ?? 'unknown error'}`, `${o.name}: ✗ no se eliminó — ${r?.error ?? 'error desconocido'}`), 'error');
       }
     } catch (e) {
       addLog(L(`${o.name}: ✗ not removed — ${e?.message ?? e}`, `${o.name}: ✗ no se eliminó — ${e?.message ?? e}`), 'error');
     } finally { setDeletingId(null); }
+    return removed;
   }
   async function verifyCleanup() {
     const objs = objectsRef.current.map(liveObj).filter(x => x.obsolete);
@@ -8774,7 +8780,7 @@ Output ONLY the ABAP source code, no explanations.`;
   const implAutorunRef = useRef(false);
   // The run uses the state of the latest render (settings, package, transport), not of the render that started it.
   const implLatestRef = useRef({});
-  implLatestRef.current = { handleRun, sapConfig, autoImplEnabled, canDevelop, packageReq, transportReq };
+  implLatestRef.current = { handleRun, deleteFromSap, sapConfig, autoImplEnabled, canDevelop, packageReq, transportReq };
   useEffect(() => {
     const ar = pendingAutorun(caseId, 'sap_impl');
     if (!ar || implAutorunRef.current || running) return;
@@ -8783,7 +8789,7 @@ Output ONLY the ABAP source code, no explanations.`;
     markAutorunStarted();
     (async () => {
       await new Promise(r => setTimeout(r, 6000));   // let the tab apply the loaded settings (package, transport)
-      const { handleRun, sapConfig, autoImplEnabled, canDevelop, packageReq, transportReq } = implLatestRef.current;
+      const { handleRun, deleteFromSap, sapConfig, autoImplEnabled, canDevelop, packageReq, transportReq } = implLatestRef.current;
       await reportAutorun(ar.job, 'running', 'start');
       const fail = async (step, error, detail = null) => {
         await reportAutorun(ar.job, 'failed', step, error, detail);
@@ -8793,9 +8799,14 @@ Output ONLY the ABAP source code, no explanations.`;
         const { data: jobRow } = await supabase.from('analysis_jobs').select('options').eq('id', ar.job).maybeSingle();
         const ids = (jobRow?.options?.objects ?? []).map(String);
         const subset = objectsRef.current.filter(o => ids.includes(o.id));
+        // options.remove: cleanup objects of the blueprint to remove in SAP, in this order (dependents first),
+        // with the same server validation as "Remove in SAP" (only objects marked as cleanup of the case).
+        const removeIds = (jobRow?.options?.remove ?? []).map(String);
+        const toRemove = removeIds.map(id => objectsRef.current.find(o => o.id === id)).filter(Boolean);
         const env = { name: sapConfig?.name ?? null, host: sapConfig?.host ?? null, client: sapConfig?.client ?? null,
           envType: sapConfig?.envType ?? null, autoImplEnabled: !!autoImplEnabled, package: packageReq || null, transport: transportReq || null };
-        if (!subset.length) return fail('objects', 'None of the job objects is in the blueprint of the case.', { env, ids });
+        if (!subset.length && !toRemove.length) return fail('objects', 'None of the job objects is in the blueprint of the case.', { env, ids, removeIds });
+        if (toRemove.length !== removeIds.length) return fail('objects', 'Some objects to remove are not in the blueprint of the case.', { env, removeIds });
         // options.expect { host?, client? }: the SAP system the job was queued for; any other → nothing is written.
         const exp = jobRow?.options?.expect ?? {};
         if ((exp.client && String(exp.client) !== String(env.client ?? '')) || (exp.host && !String(env.host ?? '').toLowerCase().includes(String(exp.host).toLowerCase())))
@@ -8806,6 +8817,23 @@ Output ONLY the ABAP source code, no explanations.`;
           return fail('package', `The package of the run (${packageReq || '—'}) is not the package of the case (${casePkg}).`, { env });
         if (!autoImplEnabled) return fail('env', 'Automatic implementation is off for the SAP environment of the case.', { env });
         if (!canDevelop) return fail('permission', 'The automation user may not run the SAP implementation.', { env });
+        if (toRemove.length) {
+          await reportAutorun(ar.job, 'running', 'remove', null, { env, remove: toRemove.map(o => o.name) });
+          const removed = [];
+          for (const o of toRemove) {
+            if (!(await deleteFromSap(o, { confirmed: true }))) {
+              const detail = { env, removed, log: runLogRef.current.slice(-60).map(e => `${e.ts} [${e.status ?? ''}] ${String(e.msg).slice(0, 400)}`) };
+              return fail('remove', `${o.name}: not removed in SAP${removed.length ? ` (removed before it: ${removed.join(', ')})` : ''}.`, detail);
+            }
+            removed.push(o.name);
+          }
+          if (!subset.length) {
+            await new Promise(r => setTimeout(r, 2500));
+            await reportAutorun(ar.job, 'done', 'remove', null, { env, removed, log: runLogRef.current.slice(-60).map(e => `${e.ts} [${e.status ?? ''}] ${String(e.msg).slice(0, 400)}`) });
+            finishAutorun('done');
+            return;
+          }
+        }
         await reportAutorun(ar.job, 'running', 'run', null, { env, objects: subset.map(o => o.name) });
         await handleRun(subset);
         await new Promise(r => setTimeout(r, 2500));   // last status updates and the run record
