@@ -203,7 +203,10 @@ async function setDdicProperties({ host, username, password, client, objtype, ob
     try { current = isDoma ? await c.getDomainProperties(objectUrl) : await c.getDataElementProperties(objectUrl); }
     catch { current = isDoma ? await c.getDomainProperties(objectUrl, 'inactive') : await c.getDataElementProperties(objectUrl, 'inactive'); }
     const meta = { ...current.metaData };
-    meta.language = meta.language || sapLang(language);
+    // The texts are those of the logon language: say so in the document (SAP otherwise keeps them in the
+    // object's original language), and keep the original language as it is.
+    meta.masterLanguage = meta.masterLanguage || meta.language || sapLang(language);
+    meta.language = sapLang(language);
     meta.masterLanguage = meta.masterLanguage || meta.language;
     meta.responsible = meta.responsible || username.toUpperCase();
     // Short description (DD01T / DD04T) in the logon language, when the app sends one.
@@ -260,6 +263,23 @@ async function setDdicProperties({ host, username, password, client, objtype, ob
     } finally {
       await c.unLock(objectUrl, handle).catch(() => {});
     }
+    // Read the texts back in this language: SAP may have kept them in the original language instead.
+    try {
+      let after;
+      try { after = isDoma ? await c.getDomainProperties(objectUrl, 'inactive') : await c.getDataElementProperties(objectUrl, 'inactive'); }
+      catch { after = isDoma ? await c.getDomainProperties(objectUrl) : await c.getDataElementProperties(objectUrl); }
+      const ap = after?.properties ?? {};
+      const norm = x => String(x ?? '').trim();
+      let ok = true;
+      if (isDoma) {
+        const want = properties.valueInformation?.fixValues ?? [];
+        const got = ap.valueInformation?.fixValues ?? [];
+        ok = want.every(w => !w.text || got.some(g => norm(g.low) === norm(w.low) && norm(g.text) === norm(w.text)));
+      } else {
+        ok = norm(ap.fieldLabels?.longFieldLabel) === norm(properties.fieldLabels.longFieldLabel);
+      }
+      if (!ok) return { set: false, language: sapLang(language), error: `SAP did not keep the texts in ${sapLang(language)} (original language ${meta.masterLanguage}) — translate them in SE63` };
+    } catch (e) { console.warn(`[bridge] DDIC texts read-back failed: ${(e?.message || String(e)).slice(0, 120)}`); }
     return { set: true, properties, language: sapLang(language) };
   } finally {
     await c.logout().catch(() => {});
@@ -946,7 +966,7 @@ app.get('/health', (_req, res) => {
     service: 'abap-adt-bridge',
     version: '1.0.0',
     // What this build can do (to check from outside that the VM runs the current code) and when it started.
-    features: ['ddic-properties', 'class-language-version', 'message-class-texts', 'msag-unlock-existing', 'logon-language', 'message-class-translations', 'ddic-translations'],
+    features: ['ddic-properties', 'class-language-version', 'message-class-texts', 'msag-unlock-existing', 'logon-language', 'message-class-translations', 'ddic-translations', 'ddic-texts-verified'],
     startedAt: BRIDGE_STARTED_AT,
     servers: {
       'abap-adt':          { available: existsSync(ADT_SCRIPTS['abap-adt']),          tools: 127 },
@@ -1831,7 +1851,8 @@ app.post('/sap-write-mcp', async (req, res) => {
           // Texts in other languages ({ EN: { labels, fixValues, description } }): same definition, written with a
           // logon in that language (labels / fixed value texts / description of that language).
           const tr = req.body.ddicProperties.translations;
-          if (ddic?.set && tr && typeof tr === 'object') {
+          // Also when SAP did not keep the logon-language texts (ddic.language set): the other languages still go in.
+          if ((ddic?.set || ddic?.language) && tr && typeof tr === 'object') {
             ddic.translations = {};
             const { translations: _t, ...baseProps } = req.body.ddicProperties;
             for (const [tl, tp] of Object.entries(tr)) {
