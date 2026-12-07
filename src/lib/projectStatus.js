@@ -150,7 +150,7 @@ export function statusDeckHtml({ project, customer, cases, map, waiting, lang = 
     <p class="by">${esc(L("Prepared by", "Preparado por"))} ${esc(preparedBy || partnerName || "")}</p></div></section>`);
   const tiles = [[L("Cases", "Casos"), s.total, "#4F6EF7"], [L("Finished", "Terminados"), s.done, "#10b981"], [L("In progress", "En curso"), s.active, "#60a5fa"], [L("Pending on your side", "Pendientes de su parte"), s.waitingItems.length, "#f59e0b"]];
   slides.push(`<section class="slide"><div class="inner"><div class="kicker">${esc(L("Summary", "Resumen"))}</div>
-    <h2>${esc(es ? `${pct(s.done)} % de los casos terminados` : `${pct(s.done)}% of the cases finished`)}</h2>
+    <h2>${esc(s.done ? (es ? `${pct(s.done)} % de los casos terminados` : `${pct(s.done)}% of the cases finished`) : (es ? `${s.active} caso${s.active === 1 ? "" : "s"} en curso` : `${s.active} case${s.active === 1 ? "" : "s"} in progress`))}</h2>
     ${note?.trim() ? `<p class="lead">${esc(note.trim())}</p>` : ""}
     <div class="kpis">${tiles.map(([l, v, c]) => `<div class="kpi" style="border-top-color:${c}"><div class="kv">${v}</div><div class="kl">${esc(l)}</div></div>`).join("")}</div>
     ${donut(s, L)}</div></section>`);
@@ -235,7 +235,7 @@ export function statusEmail({ project, cases, map, waiting, lang = "es", note = 
     title, preheader: es ? `${s.total} casos · ${s.done} terminados · ${s.waitingItems.length} pendientes de su parte` : `${s.total} cases · ${s.done} finished · ${s.waitingItems.length} pending on your side`,
     bodyHtml: `<p>${es ? "Hola" : "Hello"} {{name}},</p>`
       + `<p>${es ? `Le compartimos el estatus del proyecto <b>${esc(project?.name ?? "")}</b>: ${s.total} caso(s), ${s.done} terminado(s) y ${s.active} en curso.` : `Here is the status of the project <b>${esc(project?.name ?? "")}</b>: ${s.total} case(s), ${s.done} finished and ${s.active} in progress.`}</p>`
-      + (note?.trim() ? `<p style="color:#334155">${esc(note.trim())}</p>` : "")
+      + (note?.trim() ? `<p>${esc(note.trim())}</p>` : "")
       + `<table role="presentation" style="border-collapse:collapse;margin:6px 0 12px;font-size:14px">${rows}</table>`
       + (s.waitingItems.length ? `<p style="background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:10px 12px;color:#92400e">${es ? `Hay <b>${s.waitingItems.length}</b> acción(es) pendiente(s) de su parte en ${s.waitingCases} caso(s) (preguntas por responder, resultados por aceptar o documentos por revisar). En la página de estatus encontrará el enlace de cada una.` : `There are <b>${s.waitingItems.length}</b> action(s) pending on your side in ${s.waitingCases} case(s) (questions to answer, results to accept or documents to review). The status page has the link to each one.`}</p>` : "")
       + `<p>${es ? "La página muestra el detalle actualizado de cada caso mientras el enlace esté vigente." : "The page shows the up-to-date detail of each case while the link is valid."}</p>`,
