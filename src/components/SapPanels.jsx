@@ -714,6 +714,19 @@ async function sapGetCsrfToken(config) {
 // SAP object short texts (adtcore:description) are limited to 60 characters;
 // longer ones fail with "The description is too long" (ExceptionInvalidData).
 // Collapse whitespace and cut at a word boundary when possible.
+// Short text of an object created in SAP (DD01T / DD04T / T100T ...): the definition's own description when there is
+// one, else the blueprint description without its context prefix ("Paquete X. Spec C TM-001 (...)."), up to its
+// first ':' / ';' / sentence end.
+function sapObjectShortText(description, ddicProperties) {
+  const own = String(ddicProperties?.description ?? '').trim();
+  if (own) return sapShortText(own);
+  let s = String(description ?? '').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^\[[^\]]*\]\s*/, '').replace(/^Paquete\s+\S+?\.\s*/i, '').replace(/^Package\s+\S+?\.\s*/i, '')
+    .replace(/^Spec\b[^.]*?(\([^)]*\))?[^.]*\.\s*/i, '');
+  const first = s.split(/\s*[:;]\s|\.\s/)[0] || s;
+  return sapShortText(first);
+}
+
 function sapShortText(text, max = 60) {
   const s = String(text ?? '').replace(/\s+/g, ' ').trim();
   if (s.length <= max) return s;
@@ -963,7 +976,7 @@ async function sapWriteSourceDetail(config, objectType, objectName, source, tran
           // Server-side validation (/api/adt-write): which case and blueprint type this is for
           caseId: opts.caseId || undefined,
           objectType,
-          description: sapShortText(description),
+          description: sapObjectShortText(description, opts.ddicProperties),
           objtype: objCfg.objtype,
           autoCreate: !!(objCfg.objtype) && !objCfg._explicit,
           createOnly,
