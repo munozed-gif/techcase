@@ -147,6 +147,7 @@ import HHInviteView from "./src/views/HHInviteView.jsx";
 import ProspectInviteView from "./src/views/ProspectInviteView.jsx";
 import TechReportView from "./src/views/TechReportView.jsx";
 import CleanCoreReportView from "./src/views/CleanCoreReportView.jsx";
+import ProjectStatusView from "./src/views/ProjectStatusView.jsx";
 import { DeviceAppearance } from "./src/components/DeviceAppearance.jsx";
 import ProposalReviewView, { ProposalPreviewPage } from "./src/views/ProposalReviewView.jsx";
 import { LegalPage, LegalGate, LegalFooter } from "./src/components/Legal.jsx";
@@ -740,13 +741,15 @@ const _unsubscribeMatch = typeof window !== 'undefined' && window.location.pathn
 const _techReportMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/tech-report\/([0-9a-f-]{36})\/?$/);
 // Intercept /clean-core/:token — Clean Core report of the request for the customer (accept, ask for estimates)
 const _cleanCoreMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/clean-core\/([0-9a-f-]{36})\/?$/);
+// Intercept /project-status/:token — status of the selected cases of a project for the customer (live, no login)
+const _projectStatusMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/project-status\/([0-9a-f-]{36})\/?$/);
 // /landing and /video — always the public landing (also for visitors who signed in before on this browser, who get
 // the login at /); /video scrolls to the promotional video and plays it. Linked from the invitation e-mails.
 const _landingMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/(landing|video)\/?$/);
 // Visits to the pages of the links sent by e-mail (Settings → Visits → "Links sent").
 {
   const _linkKind = _reviewMatch ? 'review' : _approveMatch ? 'approve' : _questionsMatch ? 'questions' : _proposalMatch ? 'proposal'
-    : _techReportMatch ? 'tech_report' : _prospectInviteMatch ? 'invite' : null;
+    : _techReportMatch ? 'tech_report' : _projectStatusMatch ? 'project_status' : _prospectInviteMatch ? 'invite' : null;
   if (_linkKind) trackLinkVisit(_linkKind);
 }
 
@@ -922,6 +925,7 @@ export default function App() {
   if (_unsubscribeMatch) return devA(withLegal(<ProspectInviteView token={_unsubscribeMatch[1]} unsubscribe />));
   if (_techReportMatch) return withLegal(<TechReportView token={_techReportMatch[1]} />);
   if (_cleanCoreMatch) return withLegal(<CleanCoreReportView token={_cleanCoreMatch[1]} />);
+  if (_projectStatusMatch) return withLegal(<ProjectStatusView token={_projectStatusMatch[1]} />);
   if (_landingMatch) return (
     <SystemSettingsProvider>
       <LandingView focusVideo={_landingMatch[1] === 'video'} onSignIn={() => {
