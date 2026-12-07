@@ -117,6 +117,7 @@ const NAME_MAX = {
   table: 16, structure: 30, domain: 30, data_element: 30, message_class: 20,
   class: 30, interface: 30, program: 30, report: 30, include: 30,
   function_module: 30, function_group: 26, cds_view: 30, badi: 30, enhancement: 30,
+  metadata_ext: 30, behavior_def: 30, behavior_pool: 30, service_def: 30, service_binding: 26,
 };
 
 /** Returns a list of problems (empty = OK). */

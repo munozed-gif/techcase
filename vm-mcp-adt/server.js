@@ -953,7 +953,7 @@ app.get('/health', (_req, res) => {
     service: 'abap-adt-bridge',
     version: '1.0.0',
     // What this build can do (to check from outside that the VM runs the current code) and when it started.
-    features: ['ddic-properties', 'class-language-version', 'message-class-texts', 'msag-unlock-existing', 'logon-language', 'message-class-translations', 'ddic-translations', 'ddic-original-language-only', 'create-in-logon-language'],
+    features: ['ddic-properties', 'class-language-version', 'message-class-texts', 'msag-unlock-existing', 'logon-language', 'message-class-translations', 'ddic-translations', 'ddic-original-language-only', 'create-in-logon-language', 'rap-objects'],
     startedAt: BRIDGE_STARTED_AT,
     servers: {
       'abap-adt':          { available: existsSync(ADT_SCRIPTS['abap-adt']),          tools: 127 },
@@ -1506,6 +1506,17 @@ app.post('/sap-write-mcp', async (req, res) => {
         return res.json({ ok: false, step: 'delete', error: String(e?.message ?? e).slice(0, 300) });
       }
     }
+    // Group activation of RAP objects written inactive (deferActivation), then publication of the bindings.
+    if (Array.isArray(req.body?.activateGroup)) {
+      try {
+        const r = await rapActivateGroup({ host, username, password, client: sapClient, language: req.body?.language,
+          objects: req.body.activateGroup, publish: req.body?.publish });
+        console.log(`[bridge] activate group (${req.body.activateGroup.length}): ${JSON.stringify(r).slice(0, 400)}`);
+        return res.json(r);
+      } catch (e) {
+        return res.json({ ok: false, step: 'activateGroup', error: String(e?.message ?? e).slice(0, 300) });
+      }
+    }
     const adtPath    = req.body?.path;
     const source     = req.body?.source;
     let   transport  = req.body?.transport || null;
@@ -1552,7 +1563,14 @@ app.post('/sap-write-mcp', async (req, res) => {
     // sends adtcore:language="EN" whatever the logon language, so the object's description was kept in
     // English (DD01T / DD04T / DD02T / T100A) beside the texts of the logon language. With a non-English
     // logon the object is created here, with language / masterLanguage set to the logon language.
+    const deferActivation = req.body?.deferActivation === true;
     const createObject = async (args) => {
+      if (RAP_OBJTYPE_RE.test(String(args.objtype ?? ''))) {
+        await rapCreateObject({ host, username, password, client: sapClient, language, objtype: args.objtype, name: args.name,
+          parentName: args.parentName, description: args.description, transport: args.transport ?? '', props: req.body?.ddicProperties });
+        console.log(`[bridge] ${args.name} (${args.objtype}) created with original language ${language}`);
+        return;
+      }
       if (language === 'EN') return callTool('createObject', args);
       const { ADTClient } = loadAdtApi();
       const c = new ADTClient(host, username, password, sapClient, language, await adtClientOptions(host));
@@ -1903,7 +1921,7 @@ app.post('/sap-write-mcp', async (req, res) => {
         }
       }
       let activateError = null;
-      const activationAttempted = !skipActivation && unlocked && effectivePolicy.activateAfterWrite !== false && effectiveCaps.hasActivation !== false;
+      const activationAttempted = !skipActivation && !deferActivation && unlocked && effectivePolicy.activateAfterWrite !== false && effectiveCaps.hasActivation !== false;
       if (activationAttempted) {
         try {
           console.log(`[bridge] [timing] activate start (${_coElapsed()})`);
@@ -1952,7 +1970,8 @@ app.post('/sap-write-mcp', async (req, res) => {
           existed: existedBefore,
           unlocked: skipActivation ? null : unlocked,
           propertiesSet: ddic ? (ddic.set ? true : (ddic.error ? false : null)) : null,
-          activated: skipActivation ? null : (activationAttempted ? !activateError : (unlocked ? null : false)),
+          activated: skipActivation || deferActivation ? null : (activationAttempted ? !activateError : (unlocked ? null : false)),
+          ...(deferActivation ? { activationDeferred: true } : {}),
           verified: verify.skipped ? null : verify.ok === true,
         },
         ...(activateError ? { activateError } : {}),
@@ -2020,6 +2039,19 @@ app.post('/sap-write-mcp', async (req, res) => {
       try { await callTool('unLock', { objectUrl, lockHandle }); } catch {}
       return res.json({ ok: false, step: 'setObjectSource', error: e.message?.slice(0, 300) });
     }
+    // Behavior pool: the handler / saver classes go in the class's local types include (CCIMP).
+    const localTypes = req.body?.classIncludes?.implementations;
+    if (typeof localTypes === 'string' && localTypes.trim() && /^CLAS/i.test(objtype ?? '')) {
+      try {
+        await callTool('setObjectSource', {
+          objectSourceUrl: `${objectUrl}/includes/implementations`, source: localTypes, lockHandle,
+          ...(transport ? { transport } : {}),
+        });
+      } catch (e) {
+        try { await callTool('unLock', { objectUrl, lockHandle }); } catch {}
+        return res.json({ ok: false, step: 'setObjectSource', error: `local types: ${e.message?.slice(0, 280)}` });
+      }
+    }
 
     // 4. unLock (best-effort)
     let unlocked = false;
@@ -2070,7 +2102,7 @@ app.post('/sap-write-mcp', async (req, res) => {
 
     // 5b. activateByName (conditional on policy, non-fatal)
     let activateError = null;
-    const activationAttempted = effectivePolicy.activateAfterWrite !== false && effectiveCaps.hasActivation !== false;
+    const activationAttempted = !deferActivation && effectivePolicy.activateAfterWrite !== false && effectiveCaps.hasActivation !== false;
     if (activationAttempted) {
       try {
         await activateOrThrow(callTool, resolvedName, objectUrl);
@@ -2079,8 +2111,20 @@ app.post('/sap-write-mcp', async (req, res) => {
       }
     }
 
-    const verify = (effectivePolicy.verifyAfterWrite !== false && effectiveCaps.hasRoMcp !== false)
-      ? await verifyWithRO(host, username, password, sapClient, objtype, resolvedName)
+    // RAP objects: the R/O server has no reader for them, so the object is read back over HTTP.
+    const verifyRapViaHttp = async () => {
+      try {
+        const _vRes = await sapFetch(`${host}${objectSourceUrl}`, {
+          headers: { Authorization: 'Basic ' + Buffer.from(`${username}:${password}`).toString('base64'), 'sap-client': sapClient, Accept: 'text/plain, */*' },
+          signal: AbortSignal.timeout(15000),
+        });
+        return { ok: _vRes.ok, method: 'http-get', status: _vRes.status, ...(_vRes.ok ? {} : { reason: `SAP returned HTTP ${_vRes.status}` }) };
+      } catch (e) { return { ok: false, reason: e.message?.slice(0, 100) }; }
+    };
+    const verify = effectivePolicy.verifyAfterWrite === false
+      ? { ok: false, skipped: true, reason: 'verifyAfterWrite disabled in policy' }
+      : RAP_OBJTYPE_RE.test(objtype ?? '') ? await verifyRapViaHttp()
+      : effectiveCaps.hasRoMcp !== false ? await verifyWithRO(host, username, password, sapClient, objtype, resolvedName)
       : { ok: false, skipped: true, reason: 'verifyAfterWrite disabled in policy' };
     res.json({
       ok: true, status: 200, transport: transport || null, transportSource, verify,
@@ -2091,6 +2135,7 @@ app.post('/sap-write-mcp', async (req, res) => {
         ...(existedBefore ? { existed: true } : {}),
         unlocked,
         activated: activationAttempted ? !activateError : null,
+        ...(deferActivation ? { activationDeferred: true } : {}),
         verified: verify.skipped ? null : verify.ok === true,
         ...(languageVersion ? { languageVersion: languageVersion.set === true } : {}),
       },
@@ -2272,6 +2317,102 @@ function parseAdtPath(adtPath) {
   if ((m = p.match(/\/sap\/bc\/adt\/ddic\/(?:db)?tables\/([^/]+)\/source\/main/)))
     return { type: 'table', name: m[1] };
   return null;
+}
+
+// ── RAP / CDS objects (customer Z/Y objects only, created through ADT like Eclipse does) ──────
+// CDS views (DDLS), metadata extensions (DDLX), service definitions (SRVD) are created with abap-adt-api's
+// createObject in the logon language. abap-adt-api cannot create behavior definitions (BDEF) and creates
+// OData V2 bindings only, so those two are created here with the same ADT POST and their own XML.
+// Nothing here changes SAP standard objects: the names are checked (Z / Y) before anything is sent.
+const RAP_OBJTYPE_RE = /^(DDLS|DDLX|SRVD|BDEF|SRVB)\//i;
+const isCustomerName = n => /^(Z|Y)[A-Z0-9_]*$/.test(String(n ?? '').toUpperCase());
+
+async function rapCreateObject({ host, username, password, client, language, objtype, name, parentName, description, transport, props }) {
+  const t = String(objtype ?? '').toUpperCase();
+  const N = String(name ?? '').toUpperCase();
+  if (!isCustomerName(N)) throw new Error(`${N}: only customer objects (Z / Y) are created`);
+  const lang = sapLang(language);
+  const { ADTClient } = loadAdtApi();
+  const c = new ADTClient(host, username, password, client, lang, await adtClientOptions(host));
+  try {
+    await c.login();
+    if (t === 'DDLS/DF' || t === 'DDLX/EX' || t === 'SRVD/SRV') {
+      await c.createObject({ objtype: t, name: N, parentName, description, parentPath: `/sap/bc/adt/packages/${encodeURIComponent(parentName)}`,
+        responsible: username.toUpperCase(), transport: transport ?? '', language: lang, masterLanguage: lang });
+      return { created: true };
+    }
+    const head = `adtcore:description="${xmlAttr(description || N)}" adtcore:name="${N}" adtcore:type="${t}" adtcore:language="${lang}" adtcore:masterLanguage="${lang}" adtcore:responsible="${xmlAttr(username.toUpperCase())}"`;
+    const pkg = `<adtcore:packageRef adtcore:name="${xmlAttr(parentName)}"/>`;
+    const post = (path, body) => c.httpClient.request(path, { method: 'POST', body, headers: { 'Content-Type': 'application/*' }, qs: transport ? { corrNr: transport } : {} });
+    if (t === 'BDEF/BDO') {
+      // Behavior definition: its name is the root CDS entity's. The source (managed / unmanaged …) is written next,
+      // so the template only has to be accepted; without it if this release does not know the template property.
+      const impl = String(props?.implementationType ?? 'managed').toLowerCase();
+      const tpl = `<adtcore:adtTemplate><adtcore:adtProperty adtcore:key="implementation_type">${xmlAttr(impl)}</adtcore:adtProperty></adtcore:adtTemplate>`;
+      const xml = inner => `<?xml version="1.0" encoding="UTF-8"?><blue:blueSource xmlns:blue="http://www.sap.com/wbobj/blue" xmlns:adtcore="http://www.sap.com/adt/core" ${head}>${inner}${pkg}</blue:blueSource>`;
+      try { await post('/sap/bc/adt/bo/behaviordefinitions', xml(tpl)); }
+      catch (e) {
+        if (/already exist/i.test(e?.message ?? '')) throw e;
+        console.warn(`[bridge] BDEF ${N} with template refused (${String(e?.message ?? e).slice(0, 150)}) — retrying without it`);
+        await post('/sap/bc/adt/bo/behaviordefinitions', xml(''));
+      }
+      return { created: true };
+    }
+    if (t === 'SRVB/SVB') {
+      // Service binding OData V4 (UI or Web API) of a service definition.
+      const srvd = String(props?.serviceDefinition ?? '').toUpperCase();
+      if (!isCustomerName(srvd)) throw new Error(`${N}: the binding needs its customer service definition (Z / Y), got "${srvd}"`);
+      const v2 = String(props?.odataVersion ?? 'V4').toUpperCase() === 'V2';
+      const category = String(props?.category ?? 'UI').toUpperCase() === 'API' ? '1' : '0';
+      const xml = `<?xml version="1.0" encoding="UTF-8"?><srvb:serviceBinding xmlns:srvb="http://www.sap.com/adt/ddic/ServiceBindings" xmlns:adtcore="http://www.sap.com/adt/core" ${head}>${pkg}`
+        + `<srvb:services srvb:name="${N}"><srvb:content srvb:version="0001"><srvb:serviceDefinition adtcore:name="${srvd}"/></srvb:content></srvb:services>`
+        + `<srvb:binding srvb:category="${category}" srvb:type="ODATA" srvb:version="${v2 ? 'V2' : 'V4'}"><srvb:implementation adtcore:name=""/></srvb:binding></srvb:serviceBinding>`;
+      await post('/sap/bc/adt/businessservices/bindings', xml);
+      return { created: true };
+    }
+    throw new Error(`${t} is not a RAP object type`);
+  } finally { try { await c.logout(); } catch {} }
+}
+
+// Activates a group of objects in one ADT call (CDS stack + behavior + service depend on each other, so
+// one by one they cannot be activated), then publishes the service bindings. Only customer objects (Z / Y).
+async function rapActivateGroup({ host, username, password, client, language, objects, publish }) {
+  const list = (Array.isArray(objects) ? objects : []).map(o => ({
+    name: String(o?.name ?? '').toUpperCase(), objtype: String(o?.objtype ?? ''), url: String(o?.url ?? ''),
+  })).filter(o => o.name && o.url.startsWith('/sap/bc/adt/'));
+  const bad = list.filter(o => !isCustomerName(o.name));
+  if (bad.length) throw new Error(`only customer objects (Z / Y) are activated: ${bad.map(o => o.name).join(', ')}`);
+  if (!list.length) throw new Error('no objects to activate');
+  const { ADTClient } = loadAdtApi();
+  const c = new ADTClient(host, username, password, client, sapLang(language), await adtClientOptions(host));
+  try {
+    await c.login();
+    const r = await c.activate(list.map(o => ({ 'adtcore:uri': o.url, 'adtcore:type': o.objtype || undefined, 'adtcore:name': o.name })), true);
+    const msgs = (r?.messages ?? []).map(m => ({ type: m.type, text: String(m.shortText ?? '').trim(), object: m.objDescr ?? '' }));
+    const inactive = (r?.inactive ?? []).map(i => i?.object?.['adtcore:name']).filter(Boolean);
+    const out = { ok: r?.success === true, activated: r?.success === true ? list.map(o => o.name) : [], inactive, messages: msgs.slice(0, 40), published: [] };
+    if (out.ok) {
+      for (const p of (Array.isArray(publish) ? publish : [])) {
+        const name = String(p?.name ?? '').toUpperCase();
+        if (!isCustomerName(name)) continue;
+        const v = String(p?.odataVersion ?? 'V4').toUpperCase() === 'V2' ? 'odatav2' : 'odatav4';
+        try {
+          const resp = await c.httpClient.request(`/sap/bc/adt/businessservices/${v}/publishjobs`, {
+            method: 'POST', headers: { Accept: 'application/*', 'Content-Type': 'application/xml' },
+            qs: { servicename: name, serviceversion: String(p?.version ?? '0001') },
+            body: `<adtcore:objectReferences xmlns:adtcore="http://www.sap.com/adt/core"><adtcore:objectReference adtcore:name="${name}"/></adtcore:objectReferences>`,
+          });
+          const body = String(resp?.body ?? '');
+          const sev = (body.match(/<SEVERITY>([^<]*)<\/SEVERITY>/) ?? [])[1] ?? '';
+          const txt = (body.match(/<SHORT_TEXT>([^<]*)<\/SHORT_TEXT>/) ?? [])[1] ?? '';
+          out.published.push({ name, ok: !/ERROR|^E$/i.test(sev), severity: sev, text: txt.slice(0, 200) });
+        } catch (e) {
+          out.published.push({ name, ok: false, text: String(e?.message ?? e).slice(0, 200) });
+        }
+      }
+    }
+    return out;
+  } finally { try { await c.logout(); } catch {} }
 }
 
 // activateByName returns { success, messages, inactive } instead of throwing when SAP
