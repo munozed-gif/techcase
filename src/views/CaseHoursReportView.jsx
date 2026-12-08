@@ -8,6 +8,7 @@ import { NovaLandingMark } from "./LandingView.jsx";
 import { NovaLogo } from "../components/Sidebar.jsx";
 import { Tm } from "../components/BrandMark.jsx";
 import { CardCarousel } from "../components/CardCarousel.jsx";
+import { phaseProgress } from "../lib/caseStatus.js";
 import { BG, BG_LIGHT, LIGHT_CSS, SIDEBAR_BG, usePublicTheme } from "../components/PublicPageTheme.js";
 
 const T = {
@@ -46,6 +47,7 @@ export default function CaseHoursReportView({ token }) {
   const [error, setError] = useState(null);
   const [slide, setSlide] = useState(null);
   const [showInfo, setShowInfo] = useState(false);
+  const [openPhases, setOpenPhases] = useState({});
   const dark = usePublicTheme(true);
   const mainRef = useRef(null);
   const [mainH, setMainH] = useState(600);
@@ -93,7 +95,16 @@ export default function CaseHoursReportView({ token }) {
   const est = r1(plan.reduce((s, a) => s + (Number(a.est_hours) || 0), 0));
   const logged = r1(plan.reduce((s, a) => s + (Number(a.logged) || 0), 0));
   const snap = data.snapshot ?? {};
-  const prog = snap.progress ?? {};
+  // Progress computed live, the same way as the case's Status tab: the phases (names and colors) as the team set them,
+  // the hours logged per activity (previous-plan activities included in their phase).
+  const prog = (() => {
+    const defs = [...(snap.phaseDefs ?? snap.progress?.phases ?? [])];
+    for (const a of acts) if (a.phase && !defs.some(d => d.key === a.phase)) defs.push({ key: a.phase, label: a.phase, color: '#64748b' });
+    const all = acts.map(a => ({ ...a, task_no: a.no, progress_pct: a.progress, est_hours: a.est_hours }));
+    const entries = all.filter(a => Number(a.logged) > 0).map(a => ({ activity_id: a.id, hours: Number(a.logged) }));
+    try { return phaseProgress({ activities: all.filter(a => !a.previous), allActivities: all, timeEntries: entries, phases: defs }); }
+    catch { return snap.progress ?? {}; }
+  })();
   const milestones = snap.milestones ?? [];
   const brand = data.platform?.name || 'Arena Solutions Platform';
   const daysLeft = data.expires_at ? Math.ceil((new Date(data.expires_at) - Date.now()) / 86400000) : null;
@@ -118,15 +129,43 @@ export default function CaseHoursReportView({ token }) {
         </div>
         {(prog.phases ?? []).length > 0 && (
           <div className={tile}>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">{L.perPhase}{snap.at ? ` · ${L.asOf(fmtD(snap.at))}` : ''}</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">{L.perPhase}</p>
             <div className="space-y-2">
-              {prog.phases.map(p => (
-                <div key={p.key} className="grid grid-cols-[minmax(0,9rem)_1fr_auto] items-center gap-2 text-xs">
-                  <span className="text-slate-200 truncate">{p.label}</span>
-                  <span className="h-3 rounded-full bg-slate-800/60 overflow-hidden"><span className="block h-full rounded-full" style={{ width: `${p.pct}%`, background: p.color }} /></span>
-                  <span className="text-slate-100 font-semibold">{p.pct}% <span className="text-slate-500 font-normal">· {p.customer ? L.customer : `${p.hours}/${p.estHours} h`}</span></span>
+              {prog.phases.map(p => {
+                const isOpen = openPhases[p.key] ?? p.key === 'development';
+                return (
+                <div key={p.key}>
+                  <button type="button" onClick={() => setOpenPhases(o => ({ ...o, [p.key]: !isOpen }))}
+                    className="w-full grid grid-cols-[minmax(0,9rem)_1fr_auto] items-center gap-2 text-xs text-left rounded-md hover:bg-white/5 -mx-1 px-1 py-0.5">
+                    <span className="flex items-center gap-1 text-slate-200 min-w-0">
+                      <ChevronRight size={12} className={`flex-shrink-0 text-slate-500 transition-transform ${isOpen ? 'rotate-90' : ''}`} /><span className="truncate">{p.label}</span>
+                    </span>
+                    <span className="h-3 rounded-full bg-slate-800/60 overflow-hidden"><span className="block h-full rounded-full" style={{ width: `${p.pct}%`, background: p.color }} /></span>
+                    <span className="text-slate-100 font-semibold whitespace-nowrap">{p.pct}% <span className="text-slate-500 font-normal">· {p.customer ? `${p.done}/${p.count} · ${L.customer}` : `${p.done}/${p.count} · ${p.hours}/${p.estHours} h`}</span></span>
+                  </button>
+                  {isOpen && (p.items?.length ?? 0) > 0 && (
+                    <div className="mt-1.5 mb-2 ml-3 pl-3 border-l-2 space-y-1.5" style={{ borderColor: p.color }}>
+                      {p.items.map(it => (
+                        <div key={it.id} className="grid grid-cols-[minmax(0,1fr)_4rem_auto] items-center gap-2 text-[11px]">
+                          <span className={`min-w-0 truncate ${it.previous ? 'text-slate-500' : 'text-slate-300'}`} title={it.title}>
+                            {it.no != null && <span className="text-slate-500 mr-1">{it.no}.</span>}{it.title}
+                            {it.previous && <span className="ml-1.5 text-[10px] text-amber-300">({L.prevTag})</span>}
+                          </span>
+                          {it.pct != null
+                            ? <span className="h-1.5 rounded-full bg-slate-800/60 overflow-hidden"><span className="block h-full rounded-full" style={{ width: `${it.pct}%`, background: p.color, opacity: 0.85 }} /></span>
+                            : <span />}
+                          <span className="text-right whitespace-nowrap text-slate-400">
+                            {it.pct != null && <b className="text-slate-200 mr-1.5">{it.pct}%</b>}
+                            {it.customer ? (it.outcome === 'passed' ? L.passed : it.outcome === 'needs_adjustment' ? L.adjust : L.pending)
+                              : it.estHours != null ? `${it.hours}/${it.estHours} h` : `${it.hours} h`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}

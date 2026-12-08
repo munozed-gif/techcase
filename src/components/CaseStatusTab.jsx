@@ -57,8 +57,28 @@ export function CaseStatusTab({ caseData, auth, lang, activities, allActivities,
       openHtml(caseHoursDocumentHtml({ caseData, milestones, progress, activities: actRows, entries, lang, note, preparedBy: auth.profile?.full_name, ...ctx }));
     } finally { setBusy(null); }
   }
+  // What the customer link shows of the case as of now: the milestones and the progress (the page recomputes the hours
+  // live; it takes the phase names and colors from phaseDefs).
+  const buildSnapshot = () => ({ at: new Date().toISOString(), milestones,
+    phaseDefs: (phases ?? []).map(ph => ({ key: ph.key, label: phaseLabel?.(ph) ?? ph.label, color: ph.color })),
+    progress: { overall: progress.overall, estHours: progress.estHours, hours: progress.hours, phases: progress.phases } });
+  // Keep the links that are still valid up to date with the case: each time the tab shows a different status than the
+  // one the links carry, their snapshot is refreshed (the customer sees the same as this tab).
+  useEffect(() => {
+    if (loading || !data || !links.length) return;
+    const snap = buildSnapshot();
+    const sig = x => JSON.stringify({ m: x?.milestones ?? null, d: x?.phaseDefs ?? null, p: x?.progress ?? null });
+    const stale = links.filter(l => l.status !== "revoked" && new Date(l.expires_at) > new Date() && sig(l.snapshot) !== sig(snap));
+    if (!stale.length) return;
+    const t = setTimeout(() => {
+      Promise.all(stale.map(l => supabase.from("case_hours_links").update({ snapshot: snap }).eq("id", l.id)))
+        .then(() => setLinks(ls => ls.map(l => stale.some(x => x.id === l.id) ? { ...l, snapshot: snap } : l)));
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [loading, data, links, milestones, progress]); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function createLink() {
-    const snapshot = { at: new Date().toISOString(), milestones, progress: { overall: progress.overall, estHours: progress.estHours, hours: progress.hours, phases: progress.phases } };
+    const snapshot = buildSnapshot();
     const { data: l, error } = await supabase.from("case_hours_links").insert({
       case_id: caseData.id, case_title: caseData.title ?? "", note: note.trim() || null, snapshot,
       platform: { name: settings?.platform_name || "Arena Solutions Platform", lang },
