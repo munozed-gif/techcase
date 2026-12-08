@@ -22,6 +22,7 @@ import {
 import { deckPrompt, parseDeck, buildDeckHtml, introSlides } from "../lib/proposalDeck.js";
 import { PREVIEW_KEY, ProposalPreviewPage } from "../views/ProposalReviewView.jsx";
 import { ProposalCasesApproval } from "./ProposalCaseApproval.jsx";
+import { DeviceAppearance } from "./DeviceAppearance.jsx";
 import { STATUS_LABEL_KEYS } from "../lib/uiUtils.jsx";
 import { resolveCatalog, computeServiceTotals, servicePlanMarkdown, slaMarkdown, premisesMarkdown, mergeServiceSections, termName } from "../lib/servicePlans.js";
 
@@ -905,7 +906,8 @@ Rules: NEVER write prices, rates, amounts or hours (the platform adds the hours)
       {/* Proposal document (collapsible) — in the document step it is already shown with its editor */}
       {inlinePreview && (
         <div className="fixed inset-0 z-[200] overflow-y-auto" style={{ background: "#0B0F1A" }}>
-          <ProposalPreviewPage id={p.id} data={inlinePreview} onClose={() => setInlinePreview(null)} />
+          {/* Like the customer's link: follows the appearance of this device, not the user's theme (restored on close) */}
+          <DeviceAppearance><ProposalPreviewPage id={p.id} data={inlinePreview} onClose={() => setInlinePreview(null)} /></DeviceAppearance>
         </div>
       )}
       {isDraft && step === "send" && <RecipientsPanel p={p} setP={setP} L={L} attachments={attachmentsList()} onPreview={openCustomerPreview} />}
