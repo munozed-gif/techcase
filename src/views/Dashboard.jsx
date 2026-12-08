@@ -853,7 +853,7 @@ function Dashboard({ auth, onNavigate }) {
                   {startingSoon.map(c => {
                     const d = Math.ceil((new Date(c.start_date + "T00:00:00") - Date.now()) / 86400000);
                     const late = d < 0;
-                    const consultant = c.case_assignments?.[0]?.consultant?.full_name ?? t("fallback.unassigned");
+                    const consultant = (c.case_assignments?.find(a => a.is_active !== false && !a.released_at) ?? null)?.consultant?.full_name ?? t("fallback.unassigned");
                     return (
                       <div key={c.id} className="flex items-center justify-between p-4 cursor-pointer hover:bg-gray-50" onClick={() => setSelectedCase(c)}>
                         <div className="flex items-center gap-3 min-w-0">

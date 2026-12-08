@@ -6272,10 +6272,10 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
       if (c.parent_case_id) {
         const { data: parent } = await supabase
           .from('cases')
-          .select('case_assignments(users(full_name, email))')
+          .select('case_assignments(is_active, released_at, users(full_name, email))')
           .eq('id', c.parent_case_id)
           .single();
-        const consultant = parent?.case_assignments?.[0]?.users;
+        const consultant = (parent?.case_assignments ?? []).find(a => a.is_active !== false && !a.released_at)?.users;
         if (consultant) setParentConsultant(consultant);
       }
     }

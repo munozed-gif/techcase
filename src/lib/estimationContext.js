@@ -30,14 +30,29 @@ export function caseLiveCheckOn(caseData, settings, env) {
   return (settings?.generation_context ?? {}).sap_live_check === true;
 }
 
+/** The case's current consultant assignment: the first active one (a released consultant no longer counts). */
+export function activeAssignment(caseData) {
+  const list = caseData?.case_assignments ?? [];
+  return list.find(a => a && a.is_active !== false && !a.released_at && !a.unassigned_at) ?? null;
+}
+
+/** A consultant profile's expertise level as an estimation seniority ('Mid-Level' → mid, 'lead' → senior). */
+export function normalizeSeniority(v) {
+  const s = String(v ?? '').trim().toLowerCase().replace(/[\s_-]*level$/, '').replace(/[\s_]+/g, '-');
+  if (SENIORITY_LEVELS.includes(s)) return s;
+  return { 'semi-senior': 'mid', semisenior: 'mid', intermediate: 'mid', medio: 'mid', lead: 'senior', principal: 'expert', experto: 'expert' }[s] ?? null;
+}
+
 /** Seniority used for the estimate: the assigned consultant's, else the case's expected one, else
  *  estimation_factors.default_seniority (default mid). */
 export async function caseSeniority(caseData, settings) {
-  const assigned = caseData?.case_assignments?.[0]?.consultant_id ?? caseData?.case_assignments?.[0]?.users?.id ?? null;
+  const a = activeAssignment(caseData);
+  const assigned = a?.consultant_id ?? a?.users?.id ?? null;
   if (assigned) {
     try {
       const { data } = await supabase.from('consultant_profiles').select('expertise_level').eq('id', assigned).maybeSingle();
-      if (SENIORITY_LEVELS.includes(data?.expertise_level)) return { seniority: data.expertise_level, source: 'consultant' };
+      const lvl = normalizeSeniority(data?.expertise_level);
+      if (lvl) return { seniority: lvl, source: 'consultant' };
     } catch { /* fall through */ }
   }
   if (SENIORITY_LEVELS.includes(caseData?.expected_seniority)) return { seniority: caseData.expected_seniority, source: 'case' };

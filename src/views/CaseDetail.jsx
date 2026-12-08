@@ -70,7 +70,7 @@ import {
 } from "../lib/businessConstants.js";
 import { resolveGate, caseValidationScope } from "../lib/validationPolicies.js";
 import { applyArenaEstimate, arenaHours, estimateTotals, IMPL_MODE_LABEL, SENIORITY_LABEL, SENIORITY_LEVELS, estimationFactors } from "../lib/estimation.js";
-import { caseEstimationContext } from "../lib/estimationContext.js";
+import { caseEstimationContext, activeAssignment } from "../lib/estimationContext.js";
 import { setAiContext } from "../lib/utils.js";
 import { CaseCostsTab } from "../components/CaseCostsTab.jsx";
 import { TimeRangeFields } from "../components/ui.jsx";
@@ -224,14 +224,15 @@ function CaseDetail({ caseData: caseDataProp, auth, onStatusChange, onDelete, on
     } finally { setRecalcingEstimate(false); }
   }
   // Auto: when the seniority the estimate should use differs from the one stored on the activities.
-  const _assignedId = caseData.case_assignments?.[0]?.consultant_id ?? null;
+  const _assignedId = activeAssignment(caseData)?.consultant_id ?? null;
   useEffect(() => {
     if (!(activities ?? []).some(a => a.est_hours_manual != null)) return;
     let alive = true;
     (async () => {
       const ctx = await caseEstimationContext(caseData, cdSettings, { isStaff: auth.isAdmin || auth.isManager }).catch(() => null);
       if (!alive || !ctx) return;
-      if ((activities ?? []).some(a => a.est_hours_manual != null && a.seniority && a.seniority !== ctx.seniority)) {
+      // Activities with the spec's Arena hours (arena_source 'spec') keep them: they do not trigger a recalculation.
+      if ((activities ?? []).some(a => a.est_hours_manual != null && a.arena_source !== 'spec' && a.seniority && a.seniority !== ctx.seniority)) {
         recalcArenaEstimate({ silent: true });
       }
     })();
@@ -2246,6 +2247,7 @@ Keep each section concise.${buildSectionConstraint('dev_plan', genProfile)}${bui
           est_hours_manual: a.est_hours_manual ?? null,
           impl_mode: a.impl_mode ?? null,
           seniority: a.seniority ?? null,
+          arena_source: a.arena_source ?? null,
           activity_type: 'task',
           plan_version: planVersion,
           status: 'pending',
@@ -2288,6 +2290,7 @@ Keep each section concise.${buildSectionConstraint('dev_plan', genProfile)}${bui
           est_hours_manual: a.est_hours_manual ?? null,
           impl_mode: a.impl_mode ?? null,
           seniority: a.seniority ?? null,
+          arena_source: a.arena_source ?? null,
           status: 'pending',
           progress_pct: 0,
           phase: a.phase,
@@ -3225,7 +3228,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                   if (auth.isConsultant) {
                     if (caseData.client?.id) setClientRatingModal({ caseId: caseData.id, caseTitle: caseData.title, clientId: caseData.client.id, clientName: caseData.client.full_name ?? 'Client' });
                   } else {
-                    const ratee = { id: caseData.case_assignments?.[0]?.users?.id, name: caseData.case_assignments?.[0]?.users?.full_name, role: "consultant" };
+                    const ratee = { id: activeAssignment(caseData)?.users?.id, name: activeAssignment(caseData)?.users?.full_name, role: "consultant" };
                     if (ratee.id) setRatingModal({ caseId: caseData.id, caseTitle: caseData.title, rateeId: ratee.id, rateeName: ratee.name, rateeRole: ratee.role, raterRole: auth.role });
                   }
                 }
@@ -4957,7 +4960,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                             if (i !== idx) return it;
                             const manual = Math.max(0.5, Math.min(40, Number(e.target.value) || 0.5));
                             const ec = p.estCtx;
-                            return { ...it, est_hours_manual: manual, est_hours: ec ? arenaHours(manual, it.impl_mode, ec.seniority, ec.factors, { liveCheck: ec.liveCheck }) : manual };
+                            return { ...it, arena_source: null, est_hours_manual: manual, est_hours: ec ? arenaHours(manual, it.impl_mode, ec.seniority, ec.factors, { liveCheck: ec.liveCheck }) : manual };
                           }) }))}
                           className="w-14 text-xs text-gray-600 text-right bg-gray-100 hover:bg-gray-200 focus:bg-white border border-transparent focus:border-blue-400 rounded px-1.5 py-1 focus:outline-none transition-colors"
                         />

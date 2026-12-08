@@ -1209,7 +1209,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
     caseEstimationContext(caseData, ssCtx.settings, { isStaff: auth.isAdmin || auth.isManager })
       .then(c => { if (alive) setSpecEstCtx(c); }).catch(() => {});
     return () => { alive = false; };
-  }, [caseData.id, caseData.expected_seniority, caseData.case_assignments?.[0]?.consultant_id, ssCtx.settings?.estimation_factors, ssCtx.settings?.case_sap_live_check, ssCtx.settings?.generation_context]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [caseData.id, caseData.expected_seniority, caseData.case_assignments?.find(a => a.is_active !== false && !a.released_at)?.consultant_id, ssCtx.settings?.estimation_factors, ssCtx.settings?.case_sap_live_check, ssCtx.settings?.generation_context]); // eslint-disable-line react-hooks/exhaustive-deps
   // Hours are calculated by the platform after generation (src/lib/specHours.js): the AI only gives
   // each technical object a complexity.
   const specHoursNote = '\nTIME ESTIMATION: do NOT calculate or invent hours. The platform calculates every hour of this section (standard and Arena) from the technical objects (type × complexity), the test-matrix size and the consultant factors, and replaces this table. Keep this heading and the table skeleton below with [h] placeholders.\n';
