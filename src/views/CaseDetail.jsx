@@ -6107,9 +6107,10 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
         );
       })()}
 
-                    {/* Time Log Tab — uses time_logs table via TimeLogPanel */}
+                    {/* Time tab — the case's time_entries (the same hours the counter and the progress use) */}
                     {tab.id === "time" && (
-        <TimeLogPanel caseId={caseData.id} caseTitle={caseData.title} auth={auth} />
+        <TimeLogPanel caseId={caseData.id} auth={auth} entries={timeEntries} activities={allActivities ?? []}
+          onAdd={addTimeEntry} onChanged={refetchTimeEntries} />
       )}
                     {tab.id === "costs" && perms.can("view_case_costs") && (
         <CaseCostsTab caseData={caseData} activities={activities} settings={cdSettings} lang={lang} auth={auth} />
