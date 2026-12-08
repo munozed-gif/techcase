@@ -90,7 +90,7 @@ export default function CaseHoursReportView({ token }) {
 
   const fmtD = iso => { if (!iso) return null; try { return new Date(String(iso).length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString(loc, { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return iso; } };
   const acts = data.activities ?? [];
-  const plan = acts.filter(a => !a.customer_run);
+  const plan = acts.filter(a => !a.customer_run).sort((x, y) => (y.previous ? 1 : 0) - (x.previous ? 1 : 0) || (Number(x.no) || 0) - (Number(y.no) || 0));
   const tests = acts.filter(a => a.customer_run);
   const est = r1(plan.reduce((s, a) => s + (Number(a.est_hours) || 0), 0));
   const logged = r1(plan.reduce((s, a) => s + (Number(a.logged) || 0), 0));
@@ -196,7 +196,7 @@ export default function CaseHoursReportView({ token }) {
               {plan.map(a => (
                 <tr key={a.id} className="border-t border-white/10">
                   <td className="py-1.5 pr-2 text-slate-500">{a.no}</td><td className="py-1.5 pr-2 text-slate-200">{a.title}{a.previous && <span className="ml-1 text-[10px] text-amber-300">({L.prevTag})</span>}</td>
-                  <td className="py-1.5 pr-2 text-right text-slate-300 whitespace-nowrap">{a.previous ? '—' : `${r1(a.est_hours)} h`}</td><td className="py-1.5 text-right text-slate-100 whitespace-nowrap">{r1(a.logged)} h</td>
+                  <td className="py-1.5 pr-2 text-right text-slate-300 whitespace-nowrap">{`${r1(a.est_hours)} h`}</td><td className="py-1.5 text-right text-slate-100 whitespace-nowrap">{r1(a.logged)} h</td>
                 </tr>
               ))}
               <tr className="border-t border-white/15 font-bold"><td /><td className="py-1.5 text-slate-100">Total</td><td className="py-1.5 pr-2 text-right text-slate-100">{est} h</td><td className="py-1.5 text-right text-slate-100">{logged} h</td></tr>

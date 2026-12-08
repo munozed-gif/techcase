@@ -138,39 +138,37 @@ export function caseMilestones({ caseData, data, activities = [], blueprint = []
 export function phaseProgress({ activities = [], allActivities = null, timeEntries = [], phases = [], labelOf }) {
   const acts = activities.filter(a => a.status !== "cancelled" && a.status !== "superseded");
   const loggedOf = a => timeEntries.filter(e => e.activity_id === a.id).reduce((s, e) => s + (Number(e.hours) || 0), 0);
-  // Billable hours of a phase: those of the current plan plus those logged on a previous version of the plan (or on
-  // activities cancelled later) of the same phase — the work was done and billed.
+  const billableOf = a => timeEntries.filter(e => e.activity_id === a.id && e.is_billable !== false).reduce((s, e) => s + (Number(e.hours) || 0), 0);
+  // Activities of a previous version of the plan (or cancelled later) with billable hours logged: the work was done and
+  // billed, so they count in their phase like the current plan's — their estimate, their hours and their progress.
   const every = (allActivities ?? activities).filter(a => !a.customer_run);
-  const billableOfPhase = key => every.filter(a => a.phase === key).reduce((s, a) =>
-    s + timeEntries.filter(e => e.activity_id === a.id && e.is_billable !== false).reduce((x, e) => x + (Number(e.hours) || 0), 0), 0);
+  const currentIds = new Set(acts.map(a => a.id));
+  const prev = every.filter(a => !currentIds.has(a.id) && (a.status === "cancelled" || a.status === "superseded") && billableOf(a) > 0)
+    .map(a => ({ ...a, previous: true }));
+  const byNo = (x, y) => (Number(x.task_no) || 0) - (Number(y.task_no) || 0);
   const pctOf = a => {
     if (a.customer_run) return a.test_outcome || a.status === "completed" ? 100 : 0;
+    if (a.previous) return a.est_hours > 0 ? Math.min(100, Math.round((billableOf(a) / a.est_hours) * 100)) : 100;
     const logged = loggedOf(a);
     const t = a.est_hours > 0 ? Math.min(100, Math.round((logged / a.est_hours) * 100)) : 0;
     return a.status === "completed" ? 100 : Math.max(a.progress_pct ?? 0, t);
   };
+  const weight = a => (a.customer_run ? 1 : (Number(a.est_hours) || 1));
+  const avg = list => (list.length ? Math.round(list.reduce((s, a) => s + pctOf(a) * weight(a), 0) / list.reduce((s, a) => s + weight(a), 0)) : 0);
   const out = phases.map(ph => {
-    const pa = acts.filter(a => a.phase === ph.key);
+    const pa = [...prev.filter(a => a.phase === ph.key).sort(byNo), ...acts.filter(a => a.phase === ph.key).sort(byNo)];
     if (!pa.length) return null;
     const customer = pa.every(a => a.customer_run);
-    const weight = a => (a.customer_run ? 1 : (Number(a.est_hours) || 1));
-    const pct = Math.round(pa.reduce((s, a) => s + pctOf(a) * weight(a), 0) / pa.reduce((s, a) => s + weight(a), 0));
     const billable = pa.filter(a => !a.customer_run);
-    return { key: ph.key, label: labelOf?.(ph) ?? ph.label, color: ph.color, pct, count: pa.length, done: pa.filter(a => pctOf(a) === 100).length,
-      estHours: r1(billable.reduce((s, a) => s + (Number(a.est_hours) || 0), 0)), hours: r1(billableOfPhase(ph.key)), customer,
-      // Detail per activity: the current plan, then previous-plan activities of the phase that carry billable hours.
-      items: [
-        ...pa.map(a => ({ id: a.id, no: a.task_no ?? null, title: a.title, status: a.status, customer: !!a.customer_run, outcome: a.test_outcome ?? null,
-          pct: pctOf(a), estHours: a.customer_run ? null : r1(Number(a.est_hours) || 0),
-          hours: a.customer_run ? null : r1(timeEntries.filter(e => e.activity_id === a.id && e.is_billable !== false).reduce((x, e) => x + (Number(e.hours) || 0), 0)) })),
-        ...every.filter(a => a.phase === ph.key && (a.status === "cancelled" || a.status === "superseded")).map(a => ({ a, h: timeEntries.filter(e => e.activity_id === a.id && e.is_billable !== false).reduce((x, e) => x + (Number(e.hours) || 0), 0) }))
-          .filter(x => x.h > 0).map(({ a, h }) => ({ id: a.id, no: a.task_no ?? null, title: a.title, status: a.status, previous: true, pct: null, estHours: null, hours: r1(h) })),
-      ] };
+    return { key: ph.key, label: labelOf?.(ph) ?? ph.label, color: ph.color, pct: avg(pa), count: pa.length, done: pa.filter(a => pctOf(a) === 100).length,
+      estHours: r1(billable.reduce((s, a) => s + (Number(a.est_hours) || 0), 0)), hours: r1(billable.reduce((s, a) => s + billableOf(a), 0)), customer,
+      // Detail per activity: first the previous plan's, then the current plan's, each in their order.
+      items: pa.map(a => ({ id: a.id, no: a.task_no ?? null, title: a.title, status: a.status, previous: !!a.previous, customer: !!a.customer_run,
+        outcome: a.test_outcome ?? null, pct: pctOf(a), estHours: a.customer_run ? null : r1(Number(a.est_hours) || 0), hours: a.customer_run ? null : r1(billableOf(a)) })) };
   }).filter(Boolean);
-  const plan = acts.filter(a => !a.customer_run);
-  const overall = plan.length ? Math.round(plan.reduce((s, a) => s + pctOf(a) * (Number(a.est_hours) || 1), 0) / plan.reduce((s, a) => s + (Number(a.est_hours) || 1), 0)) : 0;
-  const hours = every.reduce((s, a) => s + timeEntries.filter(e => e.activity_id === a.id && e.is_billable !== false).reduce((x, e) => x + (Number(e.hours) || 0), 0), 0);
-  return { phases: out, overall, estHours: r1(plan.reduce((s, a) => s + (Number(a.est_hours) || 0), 0)), hours: r1(hours) };
+  const plan = [...prev, ...acts.filter(a => !a.customer_run)];
+  return { phases: out, overall: avg(plan), estHours: r1(plan.reduce((s, a) => s + (Number(a.est_hours) || 0), 0)),
+    hours: r1(plan.reduce((s, a) => s + billableOf(a), 0)) };
 }
 
 /** Formal document of the hours report. */
@@ -187,10 +185,11 @@ export function caseHoursDocumentHtml({ caseData, milestones, progress, activiti
   md.push("", `## ${L("Progress per phase", "Avance por fase")}`, `| ${L("Phase", "Fase")} | ${L("Progress", "Avance")} | ${L("Hours", "Horas")} |`, "|---|---|---|");
   for (const p of progress.phases) md.push(`| ${p.label} | ${p.pct} % | ${p.customer ? L("run by the customer", "la ejecuta el cliente") : `${p.hours} / ${p.estHours} h`} |`);
   md.push("", `## ${L("Hours per activity", "Horas por actividad")}`, `| # | ${L("Activity", "Actividad")} | ${L("Estimated", "Estimadas")} | ${L("Logged", "Registradas")} |`, "|---|---|---|---|");
-  for (const a of activities.filter(x => !x.customer_run && x.status !== "cancelled" && x.status !== "superseded"))
+  const no = x => Number(x.task_no ?? x.no) || 0;
+  for (const a of activities.filter(x => !x.customer_run && (x.status === "superseded" || x.status === "cancelled") && Number(x.logged) > 0).sort((x, y) => no(x) - no(y)))
+    md.push(`| ${a.task_no ?? a.no ?? ""} | ${String(a.title).replace(/\|/g, "/")} (${L("previous plan", "plan anterior")}) | ${r1(a.est_hours)} h | ${r1(a.logged)} h |`);
+  for (const a of activities.filter(x => !x.customer_run && x.status !== "cancelled" && x.status !== "superseded").sort((x, y) => no(x) - no(y)))
     md.push(`| ${a.task_no ?? a.no ?? ""} | ${String(a.title).replace(/\|/g, "/")} | ${r1(a.est_hours)} h | ${r1(a.logged ?? 0)} h |`);
-  for (const a of activities.filter(x => !x.customer_run && (x.status === "superseded" || x.status === "cancelled") && Number(x.logged) > 0))
-    md.push(`| ${a.task_no ?? a.no ?? ""} | ${String(a.title).replace(/\|/g, "/")} (${L("previous plan", "plan anterior")}) | — | ${r1(a.logged)} h |`);
   md.push(`| | **Total** | **${progress.estHours} h** | **${progress.hours} h** |`);
   const ct = activities.filter(x => x.customer_run && x.status !== "cancelled");
   if (ct.length) {
