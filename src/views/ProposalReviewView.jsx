@@ -409,7 +409,7 @@ export default function ProposalReviewView({ token, embedded = false, defaultNam
                           ? <input type="checkbox" className="mt-0.5" checked={pickCases.includes(c.id)} onChange={() => setPickCases(x => (x.includes(c.id) ? x.filter(y => y !== c.id) : [...x, c.id]))} />
                           : <CheckCircle2 size={14} className="text-emerald-400 mt-0.5 flex-shrink-0" />}
                         <span className="flex-1 min-w-0">
-                          <span className={`block ${c.pending ? "text-gray-200" : "text-gray-400"}`}>{c.title}</span>
+                          <span className={`block ${c.pending ? "text-white" : "text-gray-400"}`}>{c.title}</span>
                           {!c.pending && <span className="block text-emerald-400 text-[11px]">{L.caseApproved}</span>}
                         </span>
                         {c.budget != null && <span className="text-gray-400 whitespace-nowrap">{fmtMoney(Number(c.budget), data.currency, lang)}</span>}
