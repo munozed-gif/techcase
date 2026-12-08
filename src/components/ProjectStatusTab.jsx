@@ -109,6 +109,8 @@ export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpen
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
         {tile(L("Total cases", "Casos totales"), all.total, "#4F6EF7", FolderOpen, () => setFilter(null), !filter)}
         {tile(L("Finished", "Terminados"), all.done, "#10b981", CheckCircle2)}
+        {tile(L("In progress", "En curso"), all.active, "#60a5fa", Clock)}
+        {tile(L("To approve", "Por aprobar"), all.toApprove, "#C9922A", Clock)}
         {tile(L("Waiting for the customer", "Esperando al cliente"), loadingW ? "…" : all.waitingCases, "#f59e0b", Hourglass)}
         {all.byStatus.map(b => tile(b.label, b.count, b.color, Clock, () => setFilter(f => (f === b.key ? null : b.key)), filter === b.key))}
       </div>

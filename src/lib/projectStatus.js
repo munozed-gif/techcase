@@ -68,6 +68,11 @@ export async function loadWaiting(projectId, cases) {
 export function stageMap(stages, labelOf) {
   const m = {};
   (stages ?? []).forEach((s, i) => { m[s.key] = { label: labelOf?.(s.key) || s.label || s.key, color: s.color || "#6B7280", order: i, terminal: !!s.is_terminal }; });
+  // "Proposal pending" is a system stage (not in the templates): right after the estimate.
+  if (!m.proposal_pending) {
+    const est = m.estimated?.order ?? m.open?.order ?? 0;
+    m.proposal_pending = { label: labelOf?.("proposal_pending") || "Proposal pending", color: "#C9922A", order: est + 0.5, terminal: false };
+  }
   return m;
 }
 export const stageOf = (map, key) => map?.[key] ?? { label: String(key ?? "").replace(/_/g, " ").replace(/^\w/, c => c.toUpperCase()), color: "#6B7280", order: 999, terminal: TERMINAL_STATUSES.includes(key) };
@@ -79,7 +84,9 @@ export function summarize(cases, map, waiting = {}) {
   const byStatus = Object.entries(by).map(([key, count]) => ({ key, count, ...stageOf(map, key) })).sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
   const items = cases.flatMap(c => (waiting[c.id] ?? c.waiting ?? []).map(w => ({ ...w, case: c })));
   const done = cases.filter(c => TERMINAL_STATUSES.includes(c.status) || stageOf(map, c.status).terminal).length;
-  return { total: cases.length, byStatus, done, active: cases.length - done, waitingCases: new Set(items.map(i => i.case.id)).size, waitingItems: items };
+  // Not committed yet: new, estimated or waiting for the decision on a proposal.
+  const toApprove = cases.filter(c => PRE_APPROVAL.includes(c.status)).length;
+  return { total: cases.length, byStatus, done, toApprove, active: cases.length - done - toApprove, waitingCases: new Set(items.map(i => i.case.id)).size, waitingItems: items };
 }
 
 const fmtDate = (d, es) => { if (!d) return "—"; try { return new Date(String(d).length === 10 ? `${d}T12:00:00` : d).toLocaleDateString(es ? "es-MX" : "en-US", { year: "numeric", month: "short", day: "numeric" }); } catch { return String(d); } };
@@ -95,8 +102,8 @@ export function statusMarkdown({ project, cases, map, waiting, lang = "es", note
   lines.push(`## ${es ? "Resumen" : "Summary"}`);
   if (note?.trim()) lines.push(note.trim(), "");
   lines.push(es
-    ? `Este informe presenta el estado de **${s.total}** caso${s.total === 1 ? "" : "s"} del proyecto **${project?.name ?? ""}** al ${fmtDate(new Date().toISOString(), true)}: **${s.done}** terminado${s.done === 1 ? "" : "s"} (${pct(s.done)} %), **${s.active}** en curso${s.waitingCases ? ` y **${s.waitingCases}** con acciones pendientes de su parte` : ""}.`
-    : `This report shows the status of **${s.total}** case${s.total === 1 ? "" : "s"} of the project **${project?.name ?? ""}** as of ${fmtDate(new Date().toISOString(), false)}: **${s.done}** finished (${pct(s.done)}%), **${s.active}** in progress${s.waitingCases ? ` and **${s.waitingCases}** with actions pending on your side` : ""}.`, "");
+    ? `Este informe presenta el estado de **${s.total}** caso${s.total === 1 ? "" : "s"} del proyecto **${project?.name ?? ""}** al ${fmtDate(new Date().toISOString(), true)}: **${s.done}** terminado${s.done === 1 ? "" : "s"} (${pct(s.done)} %), **${s.active}** en curso y **${s.toApprove}** por aprobar${s.waitingCases ? `; **${s.waitingCases}** tienen acciones pendientes de su parte` : ""}.`
+    : `This report shows the status of **${s.total}** case${s.total === 1 ? "" : "s"} of the project **${project?.name ?? ""}** as of ${fmtDate(new Date().toISOString(), false)}: **${s.done}** finished (${pct(s.done)}%), **${s.active}** in progress and **${s.toApprove}** to approve${s.waitingCases ? `; **${s.waitingCases}** have actions pending on your side` : ""}.`, "");
   lines.push(`## ${es ? "Casos por estatus" : "Cases by status"}`, `| ${es ? "Estatus" : "Status"} | ${es ? "Casos" : "Cases"} | % |`, "|---|---|---|");
   for (const b of s.byStatus) lines.push(`| ${b.label} | ${b.count} | ${pct(b.count)} % |`);
   lines.push(`| **Total** | **${s.total}** | 100 % |`, "");
@@ -127,6 +134,8 @@ export function statusDocumentHtml({ project, customer, cases, map, waiting, lan
       { label: es ? "Cliente" : "Customer", value: customer || "—" },
       { label: es ? "Casos" : "Cases", value: String(s.total) },
       { label: es ? "Terminados" : "Finished", value: String(s.done) },
+      { label: es ? "En curso" : "In progress", value: String(s.active) },
+      { label: es ? "Por aprobar" : "To approve", value: String(s.toApprove) },
       { label: es ? "Pendientes del cliente" : "Pending on customer", value: String(s.waitingItems.length) },
       { label: es ? "Fecha" : "Date", value: fmtDate(new Date().toISOString(), es) },
     ],
@@ -148,9 +157,11 @@ export function statusDeckHtml({ project, customer, cases, map, waiting, lang = 
     <div class="kicker">${esc(L("Project status", "Estatus del proyecto"))}</div><h1>${esc(project?.name ?? "")}</h1>
     <p class="lead">${esc(customer || "")}${customer ? " · " : ""}${esc(date)}</p>
     <p class="by">${esc(L("Prepared by", "Preparado por"))} ${esc(preparedBy || partnerName || "")}</p></div></section>`);
-  const tiles = [[L("Cases", "Casos"), s.total, "#4F6EF7"], [L("Finished", "Terminados"), s.done, "#10b981"], [L("In progress", "En curso"), s.active, "#60a5fa"], [L("Pending on your side", "Pendientes de su parte"), s.waitingItems.length, "#f59e0b"]];
+  const tiles = [[L("Cases", "Casos"), s.total, "#4F6EF7"], [L("Finished", "Terminados"), s.done, "#10b981"], [L("In progress", "En curso"), s.active, "#60a5fa"], [L("To approve", "Por aprobar"), s.toApprove, "#C9922A"], [L("Pending on your side", "Pendientes de su parte"), s.waitingItems.length, "#f59e0b"]];
   slides.push(`<section class="slide"><div class="inner"><div class="kicker">${esc(L("Summary", "Resumen"))}</div>
-    <h2>${esc(s.done ? (es ? `${pct(s.done)} % de los casos terminados` : `${pct(s.done)}% of the cases finished`) : (es ? `${s.active} caso${s.active === 1 ? "" : "s"} en curso` : `${s.active} case${s.active === 1 ? "" : "s"} in progress`))}</h2>
+    <h2>${esc(es
+      ? [s.done ? `${s.done} terminado${s.done === 1 ? "" : "s"}` : null, `${s.active} en curso`, s.toApprove ? `${s.toApprove} por aprobar` : null].filter(Boolean).join(" · ")
+      : [s.done ? `${s.done} finished` : null, `${s.active} in progress`, s.toApprove ? `${s.toApprove} to approve` : null].filter(Boolean).join(" · "))}</h2>
     ${note?.trim() ? `<p class="lead">${esc(note.trim())}</p>` : ""}
     <div class="kpis">${tiles.map(([l, v, c]) => `<div class="kpi" style="border-top-color:${c}"><div class="kv">${v}</div><div class="kl">${esc(l)}</div></div>`).join("")}</div>
     ${donut(s, L)}</div></section>`);
@@ -181,7 +192,7 @@ export function statusDeckHtml({ project, customer, cases, map, waiting, lang = 
 }
 
 function donut(s, L) {
-  const parts = [[s.done, "#10b981", L("Finished", "Terminados")], [s.active - Math.min(s.active, s.waitingCases), "#60a5fa", L("In progress", "En curso")], [Math.min(s.active, s.waitingCases), "#f59e0b", L("Waiting for you", "Esperando por ustedes")]].filter(p => p[0] > 0);
+  const parts = [[s.done, "#10b981", L("Finished", "Terminados")], [s.active, "#60a5fa", L("In progress", "En curso")], [s.toApprove, "#C9922A", L("To approve", "Por aprobar")]].filter(p => p[0] > 0);
   const total = parts.reduce((a, p) => a + p[0], 0) || 1;
   let acc = 0;
   const r = 52, C = 2 * Math.PI * r;
@@ -202,7 +213,7 @@ function deckShell(slides, { title, es }) {
 h1{font-size:4vw;font-weight:700;line-height:1.1;color:#fff}h2{font-size:2.6vw;font-weight:700;color:#fff;line-height:1.15}
 .lead{font-size:1.4vw;color:#cbd5e1;max-width:70%}.by{font-size:1.1vw;color:#94a3b8}
 .cover .inner{justify-content:center}.mark{margin-bottom:1vw}
-.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:1.2vw;margin-top:.5vw}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:1.2vw;margin-top:.5vw}
 .kpi{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-top:4px solid;border-radius:14px;padding:1.4vw}
 .kv{font-size:3.4vw;font-weight:700;color:#fff;line-height:1}.kl{font-size:1.05vw;color:#94a3b8;margin-top:.5vw}
 .donut{display:flex;align-items:center;gap:2vw;margin-top:1vw}.donut svg{width:12vw;height:12vw}
@@ -234,7 +245,7 @@ export function statusEmail({ project, cases, map, waiting, lang = "es", note = 
   const html = buildEmailHtml({
     title, preheader: es ? `${s.total} casos · ${s.done} terminados · ${s.waitingItems.length} pendientes de su parte` : `${s.total} cases · ${s.done} finished · ${s.waitingItems.length} pending on your side`,
     bodyHtml: `<p>${es ? "Hola" : "Hello"} {{name}},</p>`
-      + `<p>${es ? `Le compartimos el estatus del proyecto <b>${esc(project?.name ?? "")}</b>: ${s.total} caso(s), ${s.done} terminado(s) y ${s.active} en curso.` : `Here is the status of the project <b>${esc(project?.name ?? "")}</b>: ${s.total} case(s), ${s.done} finished and ${s.active} in progress.`}</p>`
+      + `<p>${es ? `Le compartimos el estatus del proyecto <b>${esc(project?.name ?? "")}</b>: ${s.total} caso(s), ${s.done} terminado(s), ${s.active} en curso y ${s.toApprove} por aprobar.` : `Here is the status of the project <b>${esc(project?.name ?? "")}</b>: ${s.total} case(s), ${s.done} finished, ${s.active} in progress and ${s.toApprove} to approve.`}</p>`
       + (note?.trim() ? `<p>${esc(note.trim())}</p>` : "")
       + `<table role="presentation" style="border-collapse:collapse;margin:6px 0 12px;font-size:14px">${rows}</table>`
       + (s.waitingItems.length ? `<p style="background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:10px 12px;color:#92400e">${es ? `Hay <b>${s.waitingItems.length}</b> acción(es) pendiente(s) de su parte en ${s.waitingCases} caso(s) (preguntas por responder, resultados por aceptar o documentos por revisar). En la página de estatus encontrará el enlace de cada una.` : `There are <b>${s.waitingItems.length}</b> action(s) pending on your side in ${s.waitingCases} case(s) (questions to answer, results to accept or documents to review). The status page has the link to each one.`}</p>` : "")

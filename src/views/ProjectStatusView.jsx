@@ -16,7 +16,7 @@ const T = {
   en: {
     title: 'Project status', page: 'Project status', summary: 'Summary', cases: 'Cases', pending: 'Pending on your side',
     intro: 'Status of the cases of the project as they are now. The page updates on each visit while the link is valid.',
-    total: 'Cases', done: 'Finished', active: 'In progress', waiting: 'Pending on your side', byStatus: 'Cases by status',
+    total: 'Cases', done: 'Finished', active: 'In progress', toApprove: 'To approve', waiting: 'Pending on your side', byStatus: 'Cases by status',
     noPending: 'Nothing is pending on your side right now. Thank you.', pendingIntro: 'To move forward we are waiting for the following. Open each item to complete it.',
     open: 'Open', since: 'since', until: 'valid until', consultants: 'Consultant(s)', due: 'Due date', priority: 'Priority', updated: 'Updated', noConsultant: 'Not assigned yet',
     notFound: 'Link not found', notFoundMsg: 'This link does not exist, was revoked or has expired.', contact: 'If you think this is a mistake, contact the team that sent you the link.',
@@ -26,7 +26,7 @@ const T = {
   es: {
     title: 'Estatus del proyecto', page: 'Estatus del proyecto', summary: 'Resumen', cases: 'Casos', pending: 'Pendientes de su parte',
     intro: 'Estatus de los casos del proyecto tal como están ahora. La página se actualiza en cada visita mientras el enlace esté vigente.',
-    total: 'Casos', done: 'Terminados', active: 'En curso', waiting: 'Pendientes de su parte', byStatus: 'Casos por estatus',
+    total: 'Casos', done: 'Terminados', active: 'En curso', toApprove: 'Por aprobar', waiting: 'Pendientes de su parte', byStatus: 'Casos por estatus',
     noPending: 'No hay nada pendiente de su parte en este momento. Gracias.', pendingIntro: 'Para avanzar esperamos lo siguiente. Abra cada punto para completarlo.',
     open: 'Abrir', since: 'desde', until: 'vigente hasta', consultants: 'Consultor(es)', due: 'Fecha compromiso', priority: 'Prioridad', updated: 'Actualizado', noConsultant: 'Aún sin asignar',
     notFound: 'Enlace no encontrado', notFoundMsg: 'Este enlace no existe, fue revocado o venció.', contact: 'Si cree que es un error, contacte al equipo que le envió el enlace.',
@@ -114,8 +114,8 @@ export default function ProjectStatusView({ token }) {
       <div className="space-y-3">
         <p className="text-sm text-slate-300">{L.intro}</p>
         {data.note && <div className={tile}><p className="text-[11px] uppercase tracking-wide text-slate-400 mb-1">{L.message}</p><p className="text-sm text-slate-200 whitespace-pre-wrap">{data.note}</p></div>}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {[[L.total, s.total, '#4F6EF7'], [L.done, s.done, '#10b981'], [L.active, s.active, '#60a5fa'], [L.waiting, s.waitingItems.length, '#f59e0b']].map(([l, v, c]) => (
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          {[[L.total, s.total, '#4F6EF7'], [L.done, s.done, '#10b981'], [L.active, s.active, '#60a5fa'], [L.toApprove, s.toApprove, '#C9922A'], [L.waiting, s.waitingItems.length, '#f59e0b']].map(([l, v, c]) => (
             <div key={l} className="rounded-xl border border-white/10 p-3" style={{ borderTop: `3px solid ${c}` }}><p className="text-2xl font-bold">{v}</p><p className="text-[11px] text-slate-400">{l}</p></div>
           ))}
         </div>
