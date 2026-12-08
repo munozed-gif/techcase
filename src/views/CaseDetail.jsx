@@ -80,6 +80,7 @@ import { generateScenarioTestPlan, createScenarioActivities, applyResultsToPlan,
 
 // ── HTML document builder for AI-generated markdown docs ──────────────────────
 import { buildMarkdownHtmlDoc } from "../lib/markdownDoc.js";
+import { CaseProposalPendingBanner } from "../components/ProposalCaseApproval.jsx";
 import { isAutorunCase, autorunTab } from "../lib/analysisAutorun.js";
 
 // ── Stable doc-tab helpers (defined outside CaseDetail so refs never change) ──
@@ -2900,6 +2901,10 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
           )}
         </div>
       )}
+
+      {/* Waiting for its proposal: the team records an approval of this case on its own (e-mail from the customer) */}
+      <CaseProposalPendingBanner caseData={caseData} L={(en, es) => (lang === "es" ? es : en)}
+        onApproved={async target => { try { await onUpdate?.({ status: target }); } catch (_) { /* already changed by the proposal */ } onCaseUpdate?.(); }} />
 
       {/* Lifecycle Track */}
       <CaseLifecycleTrack stages={lifecycleStages} currentStatus={caseData.status} onStageClick={scrollCarouselToKey} />
