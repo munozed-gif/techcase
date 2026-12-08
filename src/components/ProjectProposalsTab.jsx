@@ -21,6 +21,8 @@ import {
 } from "../lib/proposals.js";
 import { deckPrompt, parseDeck, buildDeckHtml, introSlides } from "../lib/proposalDeck.js";
 import { PREVIEW_KEY, ProposalPreviewPage } from "../views/ProposalReviewView.jsx";
+import { ProposalCasesApproval } from "./ProposalCaseApproval.jsx";
+import { DeviceAppearance } from "./DeviceAppearance.jsx";
 import { STATUS_LABEL_KEYS } from "../lib/uiUtils.jsx";
 import { resolveCatalog, computeServiceTotals, servicePlanMarkdown, slaMarkdown, premisesMarkdown, mergeServiceSections, termName } from "../lib/servicePlans.js";
 
@@ -898,11 +900,14 @@ Rules: NEVER write prices, rates, amounts or hours (the platform adds the hours)
           onWithdraw={withdraw} onNewVersion={newVersion} onResend={resendTo} refreshKey={refreshKey} onRefresh={refresh}
           onReopen={auth.profile?.role === "admin" && !["draft", "superseded"].includes(p.status) ? reopen : null} />
       )}
+      {/* Cases the customer approved one by one (e.g. by e-mail) before deciding the whole proposal */}
+      {!isDraft && <ProposalCasesApproval proposal={p} L={L} onChanged={refresh} />}
 
       {/* Proposal document (collapsible) — in the document step it is already shown with its editor */}
       {inlinePreview && (
         <div className="fixed inset-0 z-[200] overflow-y-auto" style={{ background: "#0B0F1A" }}>
-          <ProposalPreviewPage id={p.id} data={inlinePreview} onClose={() => setInlinePreview(null)} />
+          {/* Like the customer's link: follows the appearance of this device, not the user's theme (restored on close) */}
+          <DeviceAppearance><ProposalPreviewPage id={p.id} data={inlinePreview} onClose={() => setInlinePreview(null)} /></DeviceAppearance>
         </div>
       )}
       {isDraft && step === "send" && <RecipientsPanel p={p} setP={setP} L={L} attachments={attachmentsList()} onPreview={openCustomerPreview} />}
@@ -1598,7 +1603,7 @@ function ProposalStatusView({ p, events, L, es, lang, busy, onWithdraw, onNewVer
     created: L("Draft created", "Borrador creado"), sent: L("Sent", "Enviada"), viewed: L("Read by the customer", "Leída por el cliente"),
     accepted: L("Accepted", "Aceptada"), rejected: L("Rejected", "Rechazada"), changes_requested: L("Changes requested", "Cambios solicitados"),
     withdrawn: L("Withdrawn", "Retirada"), superseded: L("Replaced by a new version", "Reemplazada por una nueva versión"),
-    reopened: L("Back to draft", "Vuelta a borrador"), resent: L("Email resent", "Correo reenviado"),
+    reopened: L("Back to draft", "Vuelta a borrador"), resent: L("Email resent", "Correo reenviado"), case_accepted: L("Case approved by the customer", "Caso aprobado por el cliente"),
   }[e] ?? e);
   const open = ["sent", "viewed", "changes_requested"].includes(p.status);
   return (

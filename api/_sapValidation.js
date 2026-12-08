@@ -125,6 +125,22 @@ export async function validateSapAction(token, action, body) {
     const bpObj = ((settings.sap_blueprint ?? {})[caseId]?.objects ?? []).find(o => String(o?.name ?? '').trim().toUpperCase() === objectName);
     if (!bpObj || bpObj.obsolete !== true) return fail(403, `${objectName}: only objects marked as cleanup in this case's blueprint can be removed`);
     if (body?.allowBopf === true && (settings.sap_impl_policy ?? {}).cleanup_delete_bopf !== 'on') return fail(403, 'removing BOPF objects is off (Settings → Implementation → Remove BOPF cleanup objects (experimental))');
+  } else if (action === 'write' && Array.isArray(body?.activateGroup)) {
+    // Group activation of RAP objects already written inactive: only customer objects (Z / Y) of this case's
+    // blueprint, at most 50; the bindings to publish must be in the group too.
+    const group = body.activateGroup;
+    if (!group.length || group.length > 50) return fail(400, 'the activation group must have 1 to 50 objects');
+    const bpNames = new Set(((settings.sap_blueprint ?? {})[caseId]?.objects ?? []).map(o => String(o?.name ?? '').trim().toUpperCase()));
+    const names = group.map(o => String(o?.name ?? '').trim().toUpperCase());
+    const notCustomer = names.filter(n => !/^(Z|Y)[A-Z0-9_]*$/.test(n));
+    if (notCustomer.length) return fail(403, `only customer objects (Z / Y) can be activated: ${notCustomer.join(', ')}`);
+    const notInCase = names.filter(n => !bpNames.has(n));
+    if (notInCase.length) return fail(403, `not objects of this case's blueprint: ${notInCase.join(', ')}`);
+    if (group.some(o => !String(o?.url ?? '').startsWith('/sap/bc/adt/'))) return fail(400, 'every object of the group needs its ADT URL');
+    const pubOut = (Array.isArray(body?.publish) ? body.publish : []).map(p => String(p?.name ?? '').trim().toUpperCase()).filter(n => !names.includes(n));
+    if (pubOut.length) return fail(403, `bindings to publish must be activated in the same group: ${pubOut.join(', ')}`);
+    objectName = String(body?.name ?? '').trim().toUpperCase() || null;
+    if (objectName !== names[0]) return fail(400, 'the group must be named after its first object');
   } else if (action === 'write') {
     objectName = String(body?.name ?? '').trim().toUpperCase() || null;
 

@@ -32,6 +32,14 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
 
   useEffect(() => {
     (async () => {
+      // Another kind of link (e.g. the project status) brings its own people: [{ key, name, email, role, label, checked, dir? }].
+      if (variant?.loadPeople) {
+        const sent = new Set((target.link?.recipients ?? []).map(r => String(r.email).toLowerCase()));
+        const { people: ps, customerId: cid } = await variant.loadPeople();
+        setCustomerId(cid ?? null);
+        setPeople((ps ?? []).map(p => ({ ...p, sent: sent.has(String(p.email).toLowerCase()) })));
+        return;
+      }
       const { data: c } = await supabase.from('cases').select('client_id, manager_id, reviewer_name, reviewer_email, external_client_name, external_client_email, key_user_name, key_user_email').eq('id', caseId).maybeSingle();
       const [{ data: ku }, { data: ca }] = await Promise.all([
         supabase.from('case_key_users').select('user_id').eq('case_id', caseId),

@@ -13,7 +13,7 @@ import { ClosePlanModal, PlanVersionsCard, specVersionOf, previousPlanActivities
 import {
   Activity, AlertTriangle, Archive, BadgeCheck, BarChart2, Briefcase,
   Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
-  ClipboardList, Clock, Code2, Crosshair, ExternalLink, Eye, FileImage, FileText,
+  ClipboardList, Clock, Code2, Crosshair, Download, ExternalLink, Eye, FileImage, FileText,
   Flag, FolderOpen, Globe, Handshake, Inbox, Layers, LayoutTemplate, Link,
   Link2, ListChecks, Lock, MessageSquare, Monitor, Paperclip, PauseCircle, Pencil,
   Play, Receipt, RefreshCw, RotateCcw, Search, Send, SlidersHorizontal, Sparkles, Star,
@@ -31,7 +31,8 @@ import {
 import { useCases, useApplications, useRatings } from "../hooks/useCaseHooks.js";
 import { useLifecycleTemplates } from "../hooks/useLifecycleHooks.js";
 import { usePlanConfig, useSystemSettings, useVisibilitySettings, usePermissions } from "../hooks/useSystemSettings.jsx";
-import { pickPlanSpec, devPlanSettings, planObjects, alignWithObjects, planDesignHours, scaleDesign, planTestActivities, applySpecArena, SPEC_NAMES } from "../lib/devPlanBase.js";
+import { pickPlanSpec, devPlanSettings, planObjects, alignWithObjects, planDesignHours, scaleDesign, planTestActivities, applySpecArena, SPEC_NAMES, devPlanItemsForStore } from "../lib/devPlanBase.js";
+import { openHtml } from "../lib/openDoc.js";
 import { notify, notifyManagers, notifyCaseParticipants, callClaude, logEvent, sendEmailToUser } from "../lib/utils.js";
 import { Badge, ROLE_LABELS, Spinner, TrustBadge } from "../components/ProfileComponents.jsx";
 import { EmptyState, Modal, Input, Textarea, Select } from "../components/ui.jsx";
@@ -69,7 +70,7 @@ import {
 } from "../lib/businessConstants.js";
 import { resolveGate, caseValidationScope } from "../lib/validationPolicies.js";
 import { applyArenaEstimate, arenaHours, estimateTotals, IMPL_MODE_LABEL, SENIORITY_LABEL, SENIORITY_LEVELS, estimationFactors } from "../lib/estimation.js";
-import { caseEstimationContext } from "../lib/estimationContext.js";
+import { caseEstimationContext, activeAssignment } from "../lib/estimationContext.js";
 import { setAiContext } from "../lib/utils.js";
 import { CaseCostsTab } from "../components/CaseCostsTab.jsx";
 import { TimeRangeFields } from "../components/ui.jsx";
@@ -80,6 +81,7 @@ import { generateScenarioTestPlan, createScenarioActivities, applyResultsToPlan,
 
 // ── HTML document builder for AI-generated markdown docs ──────────────────────
 import { buildMarkdownHtmlDoc } from "../lib/markdownDoc.js";
+import { CaseProposalPendingBanner } from "../components/ProposalCaseApproval.jsx";
 import { isAutorunCase, autorunTab } from "../lib/analysisAutorun.js";
 
 // ── Stable doc-tab helpers (defined outside CaseDetail so refs never change) ──
@@ -177,6 +179,14 @@ function CaseDetail({ caseData: caseDataProp, auth, onStatusChange, onDelete, on
   const { invoices } = useInvoices(caseData.id);
   const [actRefreshKey, setActRefreshKey] = useState(0);
   const { activities: allActivities, addActivity, updateActivity, deleteActivity, refetch: refetchActivities } = useCaseActivities(caseData.id, actRefreshKey);
+  // Development plan documents kept in the case (case_dev_plans), newest first: page / PDF built when asked.
+  const [devPlans, setDevPlans] = useState([]);
+  useEffect(() => {
+    let off = false;
+    supabase.from('case_dev_plans').select('*').eq('case_id', caseData.id).order('created_at', { ascending: false })
+      .then(({ data }) => { if (!off) setDevPlans(data ?? []); });
+    return () => { off = true; };
+  }, [caseData.id, actRefreshKey]);
   // Activities of a superseded plan version (src/components/PlanVersions.jsx) keep their hours but are out of the
   // current plan: progress, planned hours, gates and the activity list use the current ones only.
   const activities = useMemo(() => (allActivities ?? []).filter(a => a.status !== 'superseded'), [allActivities]);
@@ -214,14 +224,15 @@ function CaseDetail({ caseData: caseDataProp, auth, onStatusChange, onDelete, on
     } finally { setRecalcingEstimate(false); }
   }
   // Auto: when the seniority the estimate should use differs from the one stored on the activities.
-  const _assignedId = caseData.case_assignments?.[0]?.consultant_id ?? null;
+  const _assignedId = activeAssignment(caseData)?.consultant_id ?? null;
   useEffect(() => {
     if (!(activities ?? []).some(a => a.est_hours_manual != null)) return;
     let alive = true;
     (async () => {
       const ctx = await caseEstimationContext(caseData, cdSettings, { isStaff: auth.isAdmin || auth.isManager }).catch(() => null);
       if (!alive || !ctx) return;
-      if ((activities ?? []).some(a => a.est_hours_manual != null && a.seniority && a.seniority !== ctx.seniority)) {
+      // Activities with the spec's Arena hours (arena_source 'spec') keep them: they do not trigger a recalculation.
+      if ((activities ?? []).some(a => a.est_hours_manual != null && a.arena_source !== 'spec' && a.seniority && a.seniority !== ctx.seniority)) {
         recalcArenaEstimate({ silent: true });
       }
     })();
@@ -2207,20 +2218,18 @@ Keep each section concise.${buildSectionConstraint('dev_plan', genProfile)}${bui
     try {
       const { items, markdown } = devPlanPreview;
       const selected = items.filter(a => a._selected);
-      // Rebuilt from the confirmed items, so edited hours appear in the document too.
-      const planHtml = buildDevPlanHtml(caseData, selected, markdown, lang);
       if (!selected.length) { alert('No items selected.'); return; }
 
       const actItems = selected.filter(a => a._type === 'activity');
       const subItems = selected.filter(a => a._type === 'subcase');
 
-      // Upload HTML document
-      const safeName = (caseData.title ?? 'Case').replace(/[^a-z0-9]/gi, '_');
-      const dateStr = new Date().toISOString().slice(0, 10);
-      const fileName = `DevPlan_${safeName}_${dateStr}.html`;
-      const htmlFile = new File([planHtml], fileName, { type: 'text/html' });
-      await addDocument(htmlFile, 'Design & Development Plan — auto-generated from approved spec');
-      if (refetchDocuments) await refetchDocuments();
+      // The plan document stays in the case, like the specification: its page and PDF are built from this
+      // row when asked (Activities tab → Plan), with the confirmed items so edited hours appear too.
+      const { error: planErr } = await supabase.from('case_dev_plans').insert({
+        case_id: caseData.id, plan_version: planVersion, spec_key: pickPlanSpec(caseSpec, cdSettings)?.key ?? null, lang,
+        markdown, items: devPlanItemsForStore(selected), totals: estimateTotals(selected), created_by: auth.user?.id ?? null,
+      });
+      if (planErr) throw planErr;
 
       // Insert activities
       const maxNo = (allActivities ?? []).reduce((m, a) => Math.max(m, a.task_no ?? 0), 0);   // numbers continue after superseded activities too
@@ -2238,6 +2247,7 @@ Keep each section concise.${buildSectionConstraint('dev_plan', genProfile)}${bui
           est_hours_manual: a.est_hours_manual ?? null,
           impl_mode: a.impl_mode ?? null,
           seniority: a.seniority ?? null,
+          arena_source: a.arena_source ?? null,
           activity_type: 'task',
           plan_version: planVersion,
           status: 'pending',
@@ -2280,6 +2290,7 @@ Keep each section concise.${buildSectionConstraint('dev_plan', genProfile)}${bui
           est_hours_manual: a.est_hours_manual ?? null,
           impl_mode: a.impl_mode ?? null,
           seniority: a.seniority ?? null,
+          arena_source: a.arena_source ?? null,
           status: 'pending',
           progress_pct: 0,
           phase: a.phase,
@@ -2901,6 +2912,10 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
         </div>
       )}
 
+      {/* Waiting for its proposal: the team records an approval of this case on its own (e-mail from the customer) */}
+      <CaseProposalPendingBanner caseData={caseData} L={(en, es) => (lang === "es" ? es : en)}
+        onApproved={async target => { try { await onUpdate?.({ status: target }); } catch (_) { /* already changed by the proposal */ } onCaseUpdate?.(); }} />
+
       {/* Lifecycle Track */}
       <CaseLifecycleTrack stages={lifecycleStages} currentStatus={caseData.status} onStageClick={scrollCarouselToKey} />
 
@@ -3213,7 +3228,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                   if (auth.isConsultant) {
                     if (caseData.client?.id) setClientRatingModal({ caseId: caseData.id, caseTitle: caseData.title, clientId: caseData.client.id, clientName: caseData.client.full_name ?? 'Client' });
                   } else {
-                    const ratee = { id: caseData.case_assignments?.[0]?.users?.id, name: caseData.case_assignments?.[0]?.users?.full_name, role: "consultant" };
+                    const ratee = { id: activeAssignment(caseData)?.users?.id, name: activeAssignment(caseData)?.users?.full_name, role: "consultant" };
                     if (ratee.id) setRatingModal({ caseId: caseData.id, caseTitle: caseData.title, rateeId: ratee.id, rateeName: ratee.name, rateeRole: ratee.role, raterRole: auth.role });
                   }
                 }
@@ -4717,6 +4732,39 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
         return (
           <div className="space-y-5">
             <PlanVersionsCard allActivities={allActivities} timeEntries={timeEntries} es={lang === 'es'} />
+            {devPlans.length > 0 && (() => {
+              const es = lang === 'es';
+              const docOf = p => buildDevPlanHtml(caseData, p.items ?? [], p.markdown ?? '', p.lang || lang);
+              return (
+                <div className="rounded-xl border border-gray-200 bg-white p-3 space-y-2">
+                  {devPlans.map((p, i) => (
+                    <div key={p.id} className={`flex flex-wrap items-center gap-3 ${i ? 'pt-2 border-t border-gray-100 opacity-75' : ''}`}>
+                      <FileText size={15} className="text-blue-600 flex-shrink-0" />
+                      <div className="flex-1 min-w-[14rem]">
+                        <p className="text-xs font-semibold text-gray-800">
+                          {es ? 'Plan de diseño y desarrollo' : 'Design & development plan'}{p.plan_version ? ` · v${p.plan_version}` : ''}
+                          {p.spec_key ? <span className="font-normal text-gray-500"> · {es ? 'desde la spec' : 'from spec'} {p.spec_key.toUpperCase()}</span> : null}
+                          {i === 0 && devPlans.length > 1 ? <span className="ml-1 text-[10px] font-semibold text-emerald-600">{es ? 'vigente' : 'current'}</span> : null}
+                        </p>
+                        <p className="text-[11px] text-gray-500">
+                          {new Date(p.created_at).toLocaleDateString(es ? 'es-MX' : 'en-US', { year: 'numeric', month: 'short', day: 'numeric' })}
+                          {' · '}{(p.items ?? []).length} {es ? 'actividades' : 'activities'}
+                          {p.totals ? <> · {es ? 'Estándar' : 'Standard'} {p.totals.manual}h → <b className="text-emerald-600">Arena {p.totals.arena}h</b></> : null}
+                        </p>
+                      </div>
+                      <button onClick={() => openHtml(docOf(p))}
+                        className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 flex items-center gap-1">
+                        <Eye size={12} />{es ? 'Ver' : 'View'}</button>
+                      {perms.can('export_pdf_docs') && (
+                        <button onClick={() => openHtml(docOf(p), { print: true })}
+                          className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 flex items-center gap-1">
+                          <Download size={12} />PDF</button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
             {(() => {
               // The approved spec is a newer version than the plan: offer the plan of the new version (the previous
               // plan is closed when it is confirmed).
@@ -4912,7 +4960,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                             if (i !== idx) return it;
                             const manual = Math.max(0.5, Math.min(40, Number(e.target.value) || 0.5));
                             const ec = p.estCtx;
-                            return { ...it, est_hours_manual: manual, est_hours: ec ? arenaHours(manual, it.impl_mode, ec.seniority, ec.factors, { liveCheck: ec.liveCheck }) : manual };
+                            return { ...it, arena_source: null, est_hours_manual: manual, est_hours: ec ? arenaHours(manual, it.impl_mode, ec.seniority, ec.factors, { liveCheck: ec.liveCheck }) : manual };
                           }) }))}
                           className="w-14 text-xs text-gray-600 text-right bg-gray-100 hover:bg-gray-200 focus:bg-white border border-transparent focus:border-blue-400 rounded px-1.5 py-1 focus:outline-none transition-colors"
                         />

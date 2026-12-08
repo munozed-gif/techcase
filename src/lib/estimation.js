@@ -110,6 +110,9 @@ export function applyArenaEstimate(activities, ctx) {
   const factors = ctx.factors ?? DEFAULT_ESTIMATION_FACTORS;
   const seniority = SENIORITY_LEVELS.includes(ctx.seniority) ? ctx.seniority : (factors.default_seniority ?? DEFAULT_ESTIMATION_FACTORS.default_seniority);
   return (activities ?? []).map(a => {
+    // Arena hours written in the approved spec (arena_source 'spec') are the approved estimate: a recalculation
+    // (keepModes: the Recalculate button, or a new assigned consultant) keeps them and their seniority.
+    if (ctx.keepModes && a.arena_source === 'spec') return a;
     const manual = Number(a.est_hours_manual ?? a.est_hours) || 0;
     const mode = a.impl_mode && ctx.keepModes ? a.impl_mode : implModeFor(a, { ...ctx, factors });
     return { ...a, est_hours_manual: manual, impl_mode: mode, seniority,

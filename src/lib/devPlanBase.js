@@ -198,7 +198,8 @@ export function scaleDesign(activities, hours, factors = null) {
  *  the design activities add up to the spec's analysis & design Arena hours. */
 export function applySpecArena(activities, pick, factors = null) {
   const designArena = planPhaseHours(pick).arena.analysis;
-  let out = activities.map(a => (Number.isFinite(a._specArena) && a._specArena > 0 ? { ...a, est_hours: a._specArena } : a));
+  // arena_source 'spec': the activity carries the spec's Arena hours, so later recalculations keep them.
+  let out = activities.map(a => (Number.isFinite(a._specArena) && a._specArena > 0 ? { ...a, est_hours: a._specArena, arena_source: 'spec' } : a));
   const design = out.filter(a => a.phase === 'design');
   const sum = design.reduce((s, a) => s + (Number(a.est_hours) || 0), 0);
   if (designArena && design.length && sum && Math.abs(sum - designArena) >= 0.5) {
@@ -206,8 +207,10 @@ export function applySpecArena(activities, pick, factors = null) {
     out = out.map(a => {
       if (a.phase !== 'design') return a;
       const h = a === design[design.length - 1] ? roundDesign(left, factors) : roundDesign(a.est_hours * f, factors);
-      left -= h; return { ...a, est_hours: h };
+      left -= h; return { ...a, est_hours: h, arena_source: 'spec' };
     });
+  } else if (designArena && design.length) {
+    out = out.map(a => (a.phase === 'design' ? { ...a, arena_source: 'spec' } : a));
   }
   return out;
 }
@@ -246,4 +249,14 @@ export function specTransportDescription(text) {
     return t;
   }
   return null;
+}
+
+/** Activities of a confirmed plan as stored in case_dev_plans.items (the document is rebuilt from them). */
+export function devPlanItemsForStore(items) {
+  return (items ?? []).map(a => ({
+    title: a.title, description: a.description ?? '', acceptance_criteria: a.acceptance_criteria ?? '',
+    phase: a.phase, est_hours: Number(a.est_hours) || 0,
+    est_hours_manual: a.est_hours_manual != null ? Number(a.est_hours_manual) : null,
+    impl_mode: a.impl_mode ?? null, seniority: a.seniority ?? null, arena_source: a.arena_source ?? null, type: a._type ?? 'activity',
+  }));
 }

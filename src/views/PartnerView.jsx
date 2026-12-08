@@ -37,6 +37,7 @@ const CUSTOMER_ROLES = [
   { value: "admin",           label: "Customer admin" },
   { value: "project_manager", label: "Project manager" },
   { value: "key_user",        label: "Key user" },
+  { value: "consultant",      label: "Consultant" },
   { value: "final_user",      label: "End user" },
   { value: "viewer",          label: "Viewer" },
 ];

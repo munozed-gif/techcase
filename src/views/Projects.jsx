@@ -40,6 +40,7 @@ import { COMMON_CURRENCIES } from "../lib/costs.js";
 import { ProjectServiceTab } from "../components/ProjectServiceTab.jsx";
 import { CustomerProposalsTab } from "../components/CustomerProposalsTab.jsx";
 import { ProjectProposalsTab } from "../components/ProjectProposalsTab.jsx";
+import { ProjectStatusTab } from "../components/ProjectStatusTab.jsx";
 
 const DELIVERABLE_ICON_MAP = {
   "Business Blueprint":       { Icon: BookOpen,      color: "text-blue-600 dark:text-blue-400",    bg: "bg-blue-50 dark:bg-blue-900/30",    border: "border-blue-100 dark:border-blue-800" },
@@ -2165,6 +2166,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
     { id: "consultants",  label: t("project.tab_consultants"),   icon: UserCheck,         count: consultants.length },
     { id: "requirements", label: t("project.tab_requirements"),  icon: SlidersHorizontal, count: null },
     { id: "cases",        label: t("project.tab_cases"),         icon: FolderOpen,        count: projCases.length },
+    ...((canProposals || auth.isAdmin || auth.isManager || consultants.some(c => c.user_id === auth.user?.id)) ? [{ id: "status", label: lang === "es" ? "Estatus" : "Status", icon: BarChart2, count: null }] : []),
     { id: "documents",    label: t("project.tab_documents"),     icon: FileText,          count: null },
     ...((canProposals || isProjectCustomer) ? [{ id: "proposals", label: t("project.tab_proposals"), icon: FileSignature, count: null }] : []),
     ...((canProposals || (isProjectCustomer && contractCount > 0)) ? [{ id: "service", label: lang === "es" ? "Servicio" : "Service", icon: Gauge, count: contractCount || null }] : []),
@@ -3300,6 +3302,14 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
         {/* Documents */}
         {tab.id === "documents" && (
           <ProjectDocsTab projectId={project.id} auth={auth} createdBy={project.created_by} />
+        )}
+
+        {/* Status: totals, cases, what the customer has pending; document, presentation and link for the customer */}
+        {tab.id === "status" && (
+          <ProjectStatusTab project={project} auth={auth} cases={projCases} stages={getProjTmplStages(projLcMode)}
+            labelOf={k => { const key = STATUS_LABEL_KEYS[k] ?? `status.${k}`; const v = t(key); if (v !== key) return v;
+              const es = { confirmed: "Confirmado", standby: "En espera", approved: "Aprobado", returned: "Devuelto", terminated: "Terminado", adjustments: "Ajustes", closed: "Cerrado", resolved: "Resuelto" };
+              return lang === "es" ? (es[k] ?? null) : null; }} onOpenCase={c => setProjSelectedCase(c)} lang={lang} />
         )}
 
         {/* Proposals */}
