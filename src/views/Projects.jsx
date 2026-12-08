@@ -3307,7 +3307,9 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
         {/* Status: totals, cases, what the customer has pending; document, presentation and link for the customer */}
         {tab.id === "status" && (
           <ProjectStatusTab project={project} auth={auth} cases={projCases} stages={getProjTmplStages(projLcMode)}
-            labelOf={k => { const key = STATUS_LABEL_KEYS[k] ?? `status.${k}`; const v = t(key); return v !== key ? v : (k === "confirmed" ? t("state.confirmed") : null); }} onOpenCase={c => setProjSelectedCase(c)} lang={lang} />
+            labelOf={k => { const key = STATUS_LABEL_KEYS[k] ?? `status.${k}`; const v = t(key); if (v !== key) return v;
+              const es = { confirmed: "Confirmado", standby: "En espera", approved: "Aprobado", returned: "Devuelto", terminated: "Terminado", adjustments: "Ajustes", closed: "Cerrado", resolved: "Resuelto" };
+              return lang === "es" ? (es[k] ?? null) : null; }} onOpenCase={c => setProjSelectedCase(c)} lang={lang} />
         )}
 
         {/* Proposals */}
