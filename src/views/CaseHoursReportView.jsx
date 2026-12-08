@@ -18,6 +18,7 @@ const T = {
     activity: 'Activity', customerTests: 'Tests run by your team', customerTestsM: 'No hours: only their result.',
     passed: 'Passed', adjust: 'Needs adjustment', pending: 'Pending', customer: 'your team', nonBillable: h => `${h} h of internal work are not billed.`,
     date: 'Date', consultant: 'Consultant', noEntries: 'No hours logged yet.', asOf: d => `As of ${d}`,
+    previous: h => `Also ${h} h logged on a previous version of the plan (replaced activities).`, prevTag: 'previous plan',
     notFound: 'Link not found', notFoundMsg: 'This link does not exist, was revoked or has expired.', contact: 'If you think this is a mistake, contact the team that sent you the link.',
     info: 'Case information', case: 'Case', project: 'Project', customerL: 'Customer', sapArea: 'SAP area', consultants: 'Consultant(s)',
     from: 'Sent by', sentOn: 'Sent on', validUntil: 'Link valid until', detail: 'Detail', message: 'Message from the team',
@@ -30,6 +31,7 @@ const T = {
     activity: 'Actividad', customerTests: 'Pruebas que ejecuta su equipo', customerTestsM: 'Sin horas: solo su resultado.',
     passed: 'Satisfactoria', adjust: 'Requiere ajuste', pending: 'Pendiente', customer: 'su equipo', nonBillable: h => `${h} h de trabajo interno no se facturan.`,
     date: 'Fecha', consultant: 'Consultor', noEntries: 'Aún no hay horas registradas.', asOf: d => `Al ${d}`,
+    previous: h => `Además, ${h} h registradas en una versión anterior del plan (actividades reemplazadas).`, prevTag: 'plan anterior',
     notFound: 'Enlace no encontrado', notFoundMsg: 'Este enlace no existe, fue revocado o venció.', contact: 'Si cree que es un error, contacte al equipo que le envió el enlace.',
     info: 'Información del caso', case: 'Caso', project: 'Proyecto', customerL: 'Cliente', sapArea: 'Área SAP', consultants: 'Consultor(es)',
     from: 'Enviado por', sentOn: 'Fecha de envío', validUntil: 'Enlace válido hasta', detail: 'Detalle', message: 'Mensaje del equipo',
@@ -128,6 +130,7 @@ export default function CaseHoursReportView({ token }) {
             </div>
           </div>
         )}
+        {Number(data.previous_plan_hours) > 0 && <p className="text-xs text-slate-300">{L.previous(r1(data.previous_plan_hours))}</p>}
         {Number(data.non_billable_hours) > 0 && <p className="text-[11px] text-slate-500">{L.nonBillable(r1(data.non_billable_hours))}</p>}
         <p className="text-[11px] text-slate-500">{L.confidential(brand)}</p>
       </div>
@@ -159,6 +162,7 @@ export default function CaseHoursReportView({ token }) {
                 </tr>
               ))}
               <tr className="border-t border-white/15 font-bold"><td /><td className="py-1.5 text-slate-100">Total</td><td className="py-1.5 pr-2 text-right text-slate-100">{est} h</td><td className="py-1.5 text-right text-slate-100">{logged} h</td></tr>
+              {Number(data.previous_plan_hours) > 0 && <tr><td /><td colSpan={3} className="pt-1.5 text-[11px] text-slate-400">{L.previous(r1(data.previous_plan_hours))}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -179,7 +183,7 @@ export default function CaseHoursReportView({ token }) {
             <tbody>{data.entries.map((e, i) => (
               <tr key={i} className="border-t border-white/10 align-top">
                 <td className="py-1.5 pr-2 text-slate-400 whitespace-nowrap">{fmtD(e.date)}</td><td className="py-1.5 pr-2 text-slate-300">{e.consultant}</td>
-                <td className="py-1.5 pr-2 text-slate-200">{e.activity ?? e.description}</td><td className="py-1.5 text-right text-slate-100 whitespace-nowrap">{r1(e.hours)} h</td>
+                <td className="py-1.5 pr-2 text-slate-200">{e.activity ?? e.description}{e.previous && <span className="ml-1 text-[10px] text-amber-300">({L.prevTag})</span>}</td><td className="py-1.5 text-right text-slate-100 whitespace-nowrap">{r1(e.hours)} h</td>
               </tr>))}</tbody>
           </table>
         </div>

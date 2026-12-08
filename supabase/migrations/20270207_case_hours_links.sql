@@ -48,8 +48,12 @@ begin
     'entries', coalesce((
       select jsonb_agg(jsonb_build_object('date', t.date, 'hours', t.hours, 'description', t.description,
                'consultant', (select u.full_name from users u where u.id = t.consultant_id),
-               'activity', (select a.title from case_activities a where a.id = t.activity_id)) order by t.date desc, t.created_at desc)
+               'activity', (select a.title from case_activities a where a.id = t.activity_id),
+               'previous', exists (select 1 from case_activities a where a.id = t.activity_id and a.status = 'superseded')) order by t.date desc, t.created_at desc)
         from time_entries t where t.case_id = c.id and coalesce(t.is_billable, true)), '[]'::jsonb),
+    -- Billable hours logged on a previous version of the plan (replaced activities).
+    'previous_plan_hours', (select coalesce(sum(t.hours), 0) from time_entries t join case_activities a on a.id = t.activity_id
+                             where t.case_id = c.id and a.status = 'superseded' and coalesce(t.is_billable, true)),
     'non_billable_hours', (select coalesce(sum(t.hours), 0) from time_entries t where t.case_id = c.id and not coalesce(t.is_billable, true)))
   from case_hours_links l join cases c on c.id = l.case_id
   where l.token::text = p_token and l.status <> 'revoked'

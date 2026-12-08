@@ -184,7 +184,9 @@ export function caseHoursDocumentHtml({ caseData, milestones, progress, activiti
   }
   if (entries?.length) {
     md.push("", `## ${L("Time entries", "Registro de horas")}`, `| ${L("Date", "Fecha")} | ${L("Consultant", "Consultor")} | ${L("Activity", "Actividad")} | ${L("Hours", "Horas")} |`, "|---|---|---|---|");
-    for (const e of entries) md.push(`| ${fmtD(e.date, es)} | ${e.consultant ?? ""} | ${String(e.activity ?? e.description ?? "").replace(/\|/g, "/").slice(0, 80)} | ${r1(e.hours)} h |`);
+    for (const e of entries) md.push(`| ${fmtD(e.date, es)} | ${e.consultant ?? ""} | ${String(e.activity ?? e.description ?? "").replace(/\|/g, "/").slice(0, 80)}${e.previous ? ` (${L("previous plan", "plan anterior")})` : ""} | ${r1(e.hours)} h |`);
+    const prev = r1(entries.filter(e => e.previous).reduce((s, e) => s + (Number(e.hours) || 0), 0));
+    if (prev) md.push("", L(`Includes ${prev} h logged on a previous version of the plan (replaced activities).`, `Incluye ${prev} h registradas en una versión anterior del plan (actividades reemplazadas).`));
   }
   return buildProposalHtml({
     lang, title: L("Hours report", "Informe de horas"), subtitle: caseData?.title ?? "", eyebrow: `${project ?? ""} · ${L("Case", "Caso")}`,

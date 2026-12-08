@@ -40,7 +40,8 @@ export function CaseStatusTab({ caseData, auth, lang, activities, timeEntries, p
   async function entriesForDoc() {
     const { data: rows } = await supabase.from("time_entries").select("date, hours, description, is_billable, activity_id, users:consultant_id(full_name)").eq("case_id", caseData.id).order("date", { ascending: false });
     const title = Object.fromEntries(activities.map(a => [a.id, a.title]));
-    return (rows ?? []).filter(e => e.is_billable !== false).map(e => ({ date: e.date, hours: e.hours, description: e.description, consultant: e.users?.full_name, activity: title[e.activity_id] ?? e.description }));
+    return (rows ?? []).filter(e => e.is_billable !== false).map(e => ({ date: e.date, hours: e.hours, description: e.description, consultant: e.users?.full_name,
+      activity: title[e.activity_id] ?? e.description, previous: !!e.activity_id && !title[e.activity_id] }));
   }
   async function context() {
     const { data: p } = caseData.project_id ? await supabase.from("projects").select("name, customer_id").eq("id", caseData.project_id).maybeSingle() : { data: null };
