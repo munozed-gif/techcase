@@ -37,14 +37,19 @@ begin
     'customer', (select cu.name from projects p join customers cu on cu.id = (to_jsonb(p) ->> 'customer_id')::uuid where p.id = c.project_id),
     'consultants', (select jsonb_agg(u.full_name order by u.full_name) from case_assignments ca join users u on u.id = ca.consultant_id
                      where ca.case_id = c.id and coalesce(ca.is_active, true)),
+    -- The current plan, plus activities of a previous version of the plan (or cancelled) with billable hours logged:
+    -- those hours count in their phase like the current plan's ("previous", no estimate).
     'activities', coalesce((
       select jsonb_agg(jsonb_build_object('id', a.id, 'no', a.task_no, 'title', a.title, 'phase', a.phase, 'status', a.status,
-               'est_hours', case when a.customer_run then null else a.est_hours end, 'customer_run', a.customer_run,
-               'test_outcome', a.test_outcome, 'progress', a.progress_pct,
+               'previous', coalesce(a.status, '') in ('superseded', 'cancelled'),
+               'est_hours', case when a.customer_run or coalesce(a.status, '') in ('superseded', 'cancelled') then null else a.est_hours end,
+               'customer_run', a.customer_run, 'test_outcome', a.test_outcome, 'progress', a.progress_pct,
                'logged', case when a.customer_run then null else (select coalesce(sum(t.hours), 0) from time_entries t where t.activity_id = a.id and coalesce(t.is_billable, true)) end)
-             order by a.sort_order, a.task_no)
+             order by (coalesce(a.status, '') in ('superseded', 'cancelled')), a.sort_order, a.task_no)
         from case_activities a
-       where a.case_id = c.id and coalesce(a.status, '') not in ('superseded', 'cancelled')), '[]'::jsonb),
+       where a.case_id = c.id
+         and (coalesce(a.status, '') not in ('superseded', 'cancelled')
+              or (not a.customer_run and exists (select 1 from time_entries t where t.activity_id = a.id and coalesce(t.is_billable, true) and t.hours > 0)))), '[]'::jsonb),
     'entries', coalesce((
       select jsonb_agg(jsonb_build_object('date', t.date, 'hours', t.hours, 'description', t.description,
                'consultant', (select u.full_name from users u where u.id = t.consultant_id),

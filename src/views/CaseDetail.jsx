@@ -4588,7 +4588,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
 
                     {/* ── Activities Tab ── */}
                     {tab.id === "status" && (
-                      <CaseStatusTab caseData={caseData} auth={auth} lang={lang} activities={activities} timeEntries={timeEntries}
+                      <CaseStatusTab caseData={caseData} auth={auth} lang={lang} activities={activities} allActivities={allActivities} timeEntries={timeEntries}
                         phases={clientActivityPhases?.length ? clientActivityPhases : DEFAULT_ACTIVITY_PHASES}
                         phaseLabel={p => (p.labelKey ? t(p.labelKey) : p.label)}
                         blueprint={sapBlueprintObjects} transports={caseTransportReqs} testPlan={storedTestPlan(cdSettings, caseData.id)}

@@ -21,7 +21,7 @@ export async function loadCaseStatusData(caseId) {
     safe(supabase.from("spec_question_links").select("status, questions, sent_at, answered_at, customer_name, created_at").eq("case_id", caseId).neq("status", "revoked").order("created_at", { ascending: false }).limit(1).maybeSingle()),
     safe(supabase.from("tech_test_reports").select("status, decision, sent_at, decided_at, created_at").eq("case_id", caseId).neq("status", "revoked").order("created_at", { ascending: false }).limit(1).maybeSingle()),
     safe(supabase.from("project_proposals").select("title, status, sent_at, decided_at, case_ids").contains("case_ids", [caseId]).not("status", "in", "(draft,superseded)").order("created_at", { ascending: false }).limit(1)),
-    safe(supabase.from("case_assignments").select("is_active, created_at, users:consultant_id(full_name)").eq("case_id", caseId)),
+    safe(supabase.from("case_assignments").select("is_active, assigned_at, users:consultant_id(full_name)").eq("case_id", caseId)),
   ]);
   return { spec, cc, ql, tr, proposal: (props ?? [])[0] ?? null, assignments: asg ?? [] };
 }
@@ -135,9 +135,14 @@ export function caseMilestones({ caseData, data, activities = [], blueprint = []
 }
 
 /** Progress per phase of the plan: customer tests count by their result, the rest by hours / progress. */
-export function phaseProgress({ activities = [], timeEntries = [], phases = [], labelOf }) {
+export function phaseProgress({ activities = [], allActivities = null, timeEntries = [], phases = [], labelOf }) {
   const acts = activities.filter(a => a.status !== "cancelled" && a.status !== "superseded");
   const loggedOf = a => timeEntries.filter(e => e.activity_id === a.id).reduce((s, e) => s + (Number(e.hours) || 0), 0);
+  // Billable hours of a phase: those of the current plan plus those logged on a previous version of the plan (or on
+  // activities cancelled later) of the same phase — the work was done and billed.
+  const every = (allActivities ?? activities).filter(a => !a.customer_run);
+  const billableOfPhase = key => every.filter(a => a.phase === key).reduce((s, a) =>
+    s + timeEntries.filter(e => e.activity_id === a.id && e.is_billable !== false).reduce((x, e) => x + (Number(e.hours) || 0), 0), 0);
   const pctOf = a => {
     if (a.customer_run) return a.test_outcome || a.status === "completed" ? 100 : 0;
     const logged = loggedOf(a);
@@ -152,11 +157,12 @@ export function phaseProgress({ activities = [], timeEntries = [], phases = [], 
     const pct = Math.round(pa.reduce((s, a) => s + pctOf(a) * weight(a), 0) / pa.reduce((s, a) => s + weight(a), 0));
     const billable = pa.filter(a => !a.customer_run);
     return { key: ph.key, label: labelOf?.(ph) ?? ph.label, color: ph.color, pct, count: pa.length, done: pa.filter(a => pctOf(a) === 100).length,
-      estHours: r1(billable.reduce((s, a) => s + (Number(a.est_hours) || 0), 0)), hours: r1(billable.reduce((s, a) => s + loggedOf(a), 0)), customer };
+      estHours: r1(billable.reduce((s, a) => s + (Number(a.est_hours) || 0), 0)), hours: r1(billableOfPhase(ph.key)), customer };
   }).filter(Boolean);
   const plan = acts.filter(a => !a.customer_run);
   const overall = plan.length ? Math.round(plan.reduce((s, a) => s + pctOf(a) * (Number(a.est_hours) || 1), 0) / plan.reduce((s, a) => s + (Number(a.est_hours) || 1), 0)) : 0;
-  return { phases: out, overall, estHours: r1(plan.reduce((s, a) => s + (Number(a.est_hours) || 0), 0)), hours: r1(plan.reduce((s, a) => s + loggedOf(a), 0)) };
+  const hours = every.reduce((s, a) => s + timeEntries.filter(e => e.activity_id === a.id && e.is_billable !== false).reduce((x, e) => x + (Number(e.hours) || 0), 0), 0);
+  return { phases: out, overall, estHours: r1(plan.reduce((s, a) => s + (Number(a.est_hours) || 0), 0)), hours: r1(hours) };
 }
 
 /** Formal document of the hours report. */
@@ -175,6 +181,8 @@ export function caseHoursDocumentHtml({ caseData, milestones, progress, activiti
   md.push("", `## ${L("Hours per activity", "Horas por actividad")}`, `| # | ${L("Activity", "Actividad")} | ${L("Estimated", "Estimadas")} | ${L("Logged", "Registradas")} |`, "|---|---|---|---|");
   for (const a of activities.filter(x => !x.customer_run && x.status !== "cancelled" && x.status !== "superseded"))
     md.push(`| ${a.task_no ?? a.no ?? ""} | ${String(a.title).replace(/\|/g, "/")} | ${r1(a.est_hours)} h | ${r1(a.logged ?? 0)} h |`);
+  for (const a of activities.filter(x => !x.customer_run && (x.status === "superseded" || x.status === "cancelled") && Number(x.logged) > 0))
+    md.push(`| ${a.task_no ?? a.no ?? ""} | ${String(a.title).replace(/\|/g, "/")} (${L("previous plan", "plan anterior")}) | — | ${r1(a.logged)} h |`);
   md.push(`| | **Total** | **${progress.estHours} h** | **${progress.hours} h** |`);
   const ct = activities.filter(x => x.customer_run && x.status !== "cancelled");
   if (ct.length) {

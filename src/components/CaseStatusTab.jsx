@@ -12,7 +12,7 @@ import { loadCaseStatusData, caseMilestones, phaseProgress, caseHoursDocumentHtm
 
 const fmtD = (d, es) => { try { return new Date(d).toLocaleDateString(es ? "es" : "en", { day: "numeric", month: "short", year: "numeric" }); } catch { return d; } };
 
-export function CaseStatusTab({ caseData, auth, lang, activities, timeEntries, phases, phaseLabel, blueprint, transports, testPlan, stageLabel, progressActions, milestonePct, settings }) {
+export function CaseStatusTab({ caseData, auth, lang, activities, allActivities, timeEntries, phases, phaseLabel, blueprint, transports, testPlan, stageLabel, progressActions, milestonePct, settings }) {
   const es = lang === "es";
   const L = (en, sp) => (es ? sp : en);
   const [data, setData] = useState(null);
@@ -33,15 +33,16 @@ export function CaseStatusTab({ caseData, auth, lang, activities, timeEntries, p
 
   const milestones = useMemo(() => caseMilestones({ caseData, data, activities, blueprint, transports, testPlan, lang, stageLabel }),
     [caseData, data, activities, blueprint, transports, testPlan, lang, stageLabel]);
-  const progress = useMemo(() => phaseProgress({ activities, timeEntries, phases, labelOf: phaseLabel }), [activities, timeEntries, phases, phaseLabel]);
+  const progress = useMemo(() => phaseProgress({ activities, allActivities, timeEntries, phases, labelOf: phaseLabel }), [activities, allActivities, timeEntries, phases, phaseLabel]);
 
   // Activities with their billable hours logged (for the document) and the billable entries.
-  const actRows = activities.map(a => ({ ...a, logged: timeEntries.filter(e => e.activity_id === a.id && e.is_billable !== false).reduce((s, e) => s + (Number(e.hours) || 0), 0) }));
+  const actRows = (allActivities ?? activities).map(a => ({ ...a, logged: timeEntries.filter(e => e.activity_id === a.id && e.is_billable !== false).reduce((s, e) => s + (Number(e.hours) || 0), 0) }));
   async function entriesForDoc() {
     const { data: rows } = await supabase.from("time_entries").select("date, hours, description, is_billable, activity_id, users:consultant_id(full_name)").eq("case_id", caseData.id).order("date", { ascending: false });
     const title = Object.fromEntries(activities.map(a => [a.id, a.title]));
+    const prevTitle = Object.fromEntries((allActivities ?? []).filter(a => !title[a.id]).map(a => [a.id, a.title]));
     return (rows ?? []).filter(e => e.is_billable !== false).map(e => ({ date: e.date, hours: e.hours, description: e.description, consultant: e.users?.full_name,
-      activity: title[e.activity_id] ?? e.description, previous: !!e.activity_id && !title[e.activity_id] }));
+      activity: title[e.activity_id] ?? prevTitle[e.activity_id] ?? e.description, previous: !!e.activity_id && !title[e.activity_id] }));
   }
   async function context() {
     const { data: p } = caseData.project_id ? await supabase.from("projects").select("name, customer_id").eq("id", caseData.project_id).maybeSingle() : { data: null };
