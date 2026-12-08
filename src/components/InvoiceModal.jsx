@@ -50,8 +50,12 @@ function InvoiceModal({ isOpen, onClose, caseData, auth }) {
       setTaxRate(tr);
       setDefaultRate(dr);
 
-      const [{ data: logs, error: logsErr }, { data: assignment }] = await Promise.all([
+      // The billable hours of the case (time_entries: the same hours as the Time tab, the progress and the costs), one
+      // line per entry with its activity; entries of the older time_logs table, if any, are added too.
+      const [{ data: entries, error: logsErr }, { data: logs }, { data: acts }, { data: assignment }] = await Promise.all([
+        supabase.from('time_entries').select('id, date, hours, description, activity_id, is_billable').eq('case_id', caseData.id).order('date', { ascending: true }),
         supabase.from('time_logs').select('*').eq('case_id', caseData.id).order('log_date', { ascending: true }),
+        supabase.from('case_activities').select('id, task_no, title').eq('case_id', caseData.id),
         supabase.from('case_assignments').select('*, users:consultant_id(id, full_name, email)').eq('case_id', caseData.id).limit(1).maybeSingle(),
       ]);
       if (logsErr) throw logsErr;
@@ -59,13 +63,16 @@ function InvoiceModal({ isOpen, onClose, caseData, auth }) {
       const cName = assignment?.users?.full_name ?? auth?.profile?.full_name ?? '';
       setConsultantName(cName);
 
-      const items = (logs ?? []).map(log => ({
-        id: log.id,
-        description: log.description || `Work — ${caseData.title}`,
-        hours: parseFloat(log.hours ?? 0),
-        rate: dr,
-        date: log.log_date,
-      }));
+      const actBy = Object.fromEntries((acts ?? []).map(a => [a.id, a]));
+      const items = [
+        ...(entries ?? []).filter(e => e.is_billable !== false).map(e => {
+          const a = actBy[e.activity_id];
+          const what = a ? `${a.task_no != null ? `${a.task_no}. ` : ''}${a.title}` : null;
+          return { id: e.id, description: [what, e.description].filter(Boolean).join(' — ') || `Work — ${caseData.title}`,
+            hours: parseFloat(e.hours ?? 0), rate: dr, date: e.date };
+        }),
+        ...(logs ?? []).map(log => ({ id: log.id, description: log.description || `Work — ${caseData.title}`, hours: parseFloat(log.hours ?? 0), rate: dr, date: log.log_date })),
+      ].sort((x, y) => String(x.date).localeCompare(String(y.date)));
       setLineItems(items.length > 0 ? items : [{
         id: 'default',
         description: `Consulting services — ${caseData.title}`,

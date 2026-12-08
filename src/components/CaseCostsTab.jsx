@@ -67,7 +67,7 @@ export function CaseCostsTab({ caseData, activities, settings, lang = 'en', auth
           .in('event_type', ['case.status_changed', 'case.reopened']).order('created_at'),
         caseData.partner_id ? supabase.from('partners').select('id, name, plan').eq('id', caseData.partner_id).maybeSingle() : Promise.resolve({ data: null }),
         caseData.partner_id ? supabase.from('cases').select('id, created_at, completed_at, status').eq('partner_id', caseData.partner_id) : Promise.resolve({ data: [] }),
-        // Hours reported in the case's Time tab (no activity) count too.
+        // Entries of the older time_logs table, if any, count too (the Time tab now logs into time_entries).
         supabase.from('time_logs').select('id, user_id, hours, log_date, start_time, end_time').eq('case_id', cid),
       ]);
       const te = { data: [
