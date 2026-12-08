@@ -3,7 +3,7 @@
 // Activities tab); (3) the hours report for the customer: formal document and the link by e-mail (/case-hours/:token),
 // with the same send card as the questions and the other reports.
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, Clock, Copy, ExternalLink, FileText, Link2, Loader2, Mail, RefreshCw, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronRight, Clock, Copy, ExternalLink, FileText, Link2, Loader2, Mail, RefreshCw, XCircle } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { openHtml } from "../lib/openDoc.js";
 import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
@@ -22,6 +22,7 @@ export function CaseStatusTab({ caseData, auth, lang, activities, allActivities,
   const [note, setNote] = useState("");
   const [copied, setCopied] = useState(null);
   const [busy, setBusy] = useState(null);
+  const [openPhases, setOpenPhases] = useState({});
 
   const load = async () => {
     setLoading(true);
@@ -127,16 +128,44 @@ export function CaseStatusTab({ caseData, auth, lang, activities, allActivities,
         </div>
         {progress.phases.length > 0 && (
           <div className="space-y-2 pt-2 border-t border-gray-200 dark:border-white/10">
-            {progress.phases.map(p => (
-              <div key={p.key} className="grid grid-cols-[minmax(0,11rem)_1fr_auto] items-center gap-3">
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 dark:text-gray-300 min-w-0">
-                  <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: p.color }} /><span className="truncate">{p.label}</span>
-                </span>
-                <div className="h-2 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden"><div className="h-full rounded-full transition-all" style={{ width: `${p.pct}%`, background: p.color }} /></div>
-                <span className="text-xs text-right whitespace-nowrap"><b style={{ color: p.color }}>{p.pct}%</b>
-                  <span className="text-gray-400 ml-2">{p.customer ? `${p.done}/${p.count} · ${L("customer", "cliente")}` : `${p.done}/${p.count} · ${p.hours}/${p.estHours} h`}</span></span>
+            {progress.phases.map(p => {
+              const isOpen = openPhases[p.key] ?? p.key === "development";
+              return (
+              <div key={p.key}>
+                <button type="button" onClick={() => setOpenPhases(o => ({ ...o, [p.key]: !isOpen }))}
+                  className="w-full grid grid-cols-[minmax(0,11rem)_1fr_auto] items-center gap-3 text-left rounded-md hover:bg-gray-100 dark:hover:bg-white/5 -mx-1 px-1 py-0.5">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 dark:text-gray-300 min-w-0">
+                    <ChevronRight size={12} className={`flex-shrink-0 text-gray-400 transition-transform ${isOpen ? "rotate-90" : ""}`} />
+                    <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: p.color }} /><span className="truncate">{p.label}</span>
+                  </span>
+                  <div className="h-2 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden"><div className="h-full rounded-full transition-all" style={{ width: `${p.pct}%`, background: p.color }} /></div>
+                  <span className="text-xs text-right whitespace-nowrap"><b style={{ color: p.color }}>{p.pct}%</b>
+                    <span className="text-gray-400 ml-2">{p.customer ? `${p.done}/${p.count} · ${L("customer", "cliente")}` : `${p.done}/${p.count} · ${p.hours}/${p.estHours} h`}</span></span>
+                </button>
+                {isOpen && (p.items?.length ?? 0) > 0 && (
+                  <div className="mt-1.5 mb-2 ml-4 pl-3 border-l-2 space-y-1.5" style={{ borderColor: p.color }}>
+                    {p.items.map(it => (
+                      <div key={it.id} className="grid grid-cols-[minmax(0,1fr)_5rem_auto] items-center gap-3">
+                        <span className={`text-xs min-w-0 truncate ${it.previous || it.status === "cancelled" ? "text-gray-400" : "text-gray-600 dark:text-gray-300"}`} title={it.title}>
+                          {it.no != null && <span className="text-gray-400 mr-1">{it.no}.</span>}{it.title}
+                          {it.previous && <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-gray-200 dark:bg-white/10 text-gray-500">{L("previous plan", "plan anterior")}</span>}
+                        </span>
+                        {it.pct != null
+                          ? <div className="h-1.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden"><div className="h-full rounded-full" style={{ width: `${it.pct}%`, background: p.color, opacity: 0.8 }} /></div>
+                          : <span />}
+                        <span className="text-[11px] text-right whitespace-nowrap text-gray-400">
+                          {it.pct != null && <b className="text-gray-500 dark:text-gray-300 mr-2">{it.pct}%</b>}
+                          {it.customer
+                            ? (it.outcome === "passed" ? L("Passed", "Satisfactoria") : it.outcome === "needs_adjustment" ? L("Needs adjustment", "Requiere ajuste") : L("Pending", "Pendiente"))
+                            : it.estHours != null ? `${it.hours}/${it.estHours} h` : `${it.hours} h`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

@@ -157,7 +157,15 @@ export function phaseProgress({ activities = [], allActivities = null, timeEntri
     const pct = Math.round(pa.reduce((s, a) => s + pctOf(a) * weight(a), 0) / pa.reduce((s, a) => s + weight(a), 0));
     const billable = pa.filter(a => !a.customer_run);
     return { key: ph.key, label: labelOf?.(ph) ?? ph.label, color: ph.color, pct, count: pa.length, done: pa.filter(a => pctOf(a) === 100).length,
-      estHours: r1(billable.reduce((s, a) => s + (Number(a.est_hours) || 0), 0)), hours: r1(billableOfPhase(ph.key)), customer };
+      estHours: r1(billable.reduce((s, a) => s + (Number(a.est_hours) || 0), 0)), hours: r1(billableOfPhase(ph.key)), customer,
+      // Detail per activity: the current plan, then previous-plan activities of the phase that carry billable hours.
+      items: [
+        ...pa.map(a => ({ id: a.id, no: a.task_no ?? null, title: a.title, status: a.status, customer: !!a.customer_run, outcome: a.test_outcome ?? null,
+          pct: pctOf(a), estHours: a.customer_run ? null : r1(Number(a.est_hours) || 0),
+          hours: a.customer_run ? null : r1(timeEntries.filter(e => e.activity_id === a.id && e.is_billable !== false).reduce((x, e) => x + (Number(e.hours) || 0), 0)) })),
+        ...every.filter(a => a.phase === ph.key && (a.status === "cancelled" || a.status === "superseded")).map(a => ({ a, h: timeEntries.filter(e => e.activity_id === a.id && e.is_billable !== false).reduce((x, e) => x + (Number(e.hours) || 0), 0) }))
+          .filter(x => x.h > 0).map(({ a, h }) => ({ id: a.id, no: a.task_no ?? null, title: a.title, status: a.status, previous: true, pct: null, estHours: null, hours: r1(h) })),
+      ] };
   }).filter(Boolean);
   const plan = acts.filter(a => !a.customer_run);
   const overall = plan.length ? Math.round(plan.reduce((s, a) => s + pctOf(a) * (Number(a.est_hours) || 1), 0) / plan.reduce((s, a) => s + (Number(a.est_hours) || 1), 0)) : 0;
