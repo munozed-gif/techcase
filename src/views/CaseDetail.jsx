@@ -81,6 +81,8 @@ import { generateScenarioTestPlan, createScenarioActivities, applyResultsToPlan,
 
 // ── HTML document builder for AI-generated markdown docs ──────────────────────
 import { buildMarkdownHtmlDoc } from "../lib/markdownDoc.js";
+import { countsInPlan } from "../lib/testExecution.js";
+import { TestExecutionControl } from "../components/TestExecutionControl.jsx";
 import { CaseProposalPendingBanner } from "../components/ProposalCaseApproval.jsx";
 import { isAutorunCase, autorunTab } from "../lib/analysisAutorun.js";
 
@@ -1513,6 +1515,7 @@ Approver signature, Date.`;
   function buildDevPlanHtml(cd, acts, mdNarrative, lang = 'en') {
     const s = DEV_PLAN_STRINGS[lang] || DEV_PLAN_STRINGS.en;
     const date = new Date().toLocaleDateString(s.locale, { year: 'numeric', month: 'long', day: 'numeric' });
+    acts = acts.filter(countsInPlan);
     const designActs = acts.filter(a => a.phase === 'design');
     const devActs    = acts.filter(a => a.phase === 'development');
     const totalHrs   = acts.reduce((s, a) => s + (a.est_hours || 0), 0);
@@ -2585,19 +2588,23 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
 
   // Activities-derived progress — time-logged hours blend in when est_hours is set.
   // effectivePct = max(manual progress_pct, time-derived pct from logged/est_hours).
-  const totalEstHours = activities.reduce((s, a) => s + (a.est_hours || 0), 0);
+  // Hours and progress: without cancelled activities and tests the customer runs (no hours, only their result).
+  const planActs = activities.filter(countsInPlan);
+  const totalEstHours = planActs.reduce((s, a) => s + (a.est_hours || 0), 0);
   function actEffectivePct(act) {
     if (act.activity_type === "sub_case") return act.sub_progress ?? 0;
     const logged = timeEntries.filter(e => e.activity_id === act.id).reduce((s, e) => s + (e.hours ?? 0), 0);
     const timePct = act.est_hours > 0 ? Math.min(100, Math.round((logged / act.est_hours) * 100)) : 0;
     return Math.max(act.progress_pct ?? 0, timePct);
   }
-  const caseProgress  = activities.length === 0 ? (caseData.progress_pct ?? 0) :
+  const caseProgress  = planActs.length === 0 ? (caseData.progress_pct ?? 0) :
     Math.round(
-      activities.reduce((s, a) => s + actEffectivePct(a) * (a.est_hours || 1), 0) /
-      activities.reduce((s, a) => s + (a.est_hours || 1), 0)
+      planActs.reduce((s, a) => s + actEffectivePct(a) * (a.est_hours || 1), 0) /
+      planActs.reduce((s, a) => s + (a.est_hours || 1), 0)
     );
-  const allActivitiesDone = activities.length > 0 && activities.every(a => actEffectivePct(a) === 100);
+  // Done: every plan activity at 100 %, and every customer test with its result.
+  const allActivitiesDone = planActs.length > 0 && planActs.every(a => actEffectivePct(a) === 100)
+    && activities.filter(a => a.customer_run && a.status !== 'cancelled').every(a => !!a.test_outcome || a.status === 'completed');
 
   // Notify when all activities first reach 100%
   const prevAllDoneRef = useRef(false);
@@ -4732,6 +4739,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
         return (
           <div className="space-y-5">
             <PlanVersionsCard allActivities={allActivities} timeEntries={timeEntries} es={lang === 'es'} />
+            <TestExecutionControl caseData={caseData} canEdit={canManage || auth.isAdmin || auth.isManager} lang={lang} onChanged={() => setActRefreshKey(k => k + 1)} />
             {devPlans.length > 0 && (() => {
               const es = lang === 'es';
               const docOf = p => buildDevPlanHtml(caseData, p.items ?? [], p.markdown ?? '', p.lang || lang);
@@ -5778,6 +5786,11 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                                 <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-600 border border-amber-200 flex-shrink-0"><Lock size={9} className="mr-0.5 inline" />{phaseDef.labelKey ? t(phaseDef.labelKey) : phaseDef.label}</span>
                               ) : null;
                             })()}
+                            {/* Test run by the customer: no hours, only its result */}
+                            {act.customer_run && (
+                              <span title={lang === 'es' ? 'La ejecuta el cliente: sin horas, solo se registra el resultado' : 'Run by the customer: no hours, only its result is recorded'}
+                                className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 flex-shrink-0">{lang === 'es' ? 'Prueba del cliente · sin horas' : 'Customer test · no hours'}</span>
+                            )}
                             {/* Test outcome badge */}
                             {act.test_outcome === 'passed' && (
                               <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 flex-shrink-0"><Check size={9} className="mr-0.5 inline" />{t("cd.passed")}</span>
@@ -5807,7 +5820,9 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                         <div className="w-28 flex-shrink-0">
                           <div className="flex items-center justify-between text-xs mb-1">
                             <span className="text-gray-500">{dispPct}%</span>
-                            <span className="text-gray-400 font-mono">{actHours.toFixed(1)}h / {act.est_hours ?? 0}h</span>
+                            {act.customer_run
+                              ? <span className="text-sky-600 font-mono">{act.test_outcome ? '' : (lang === 'es' ? 'sin horas' : 'no hours')}</span>
+                              : <span className="text-gray-400 font-mono">{actHours.toFixed(1)}h / {act.est_hours ?? 0}h</span>}
                           </div>
                           {act.est_hours_manual != null && Number(act.est_hours_manual) !== Number(act.est_hours) && (
                             <div className="text-[10px] text-gray-400 mb-1 text-right" title={lang === 'es' ? 'Estimación estándar (manual) → con Arena' : 'Standard estimate (by hand) → with Arena'}>
@@ -5868,7 +5883,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                               <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide">
                                 Time Logged ({actHours.toFixed(1)}h{act.est_hours ? ` / ${act.est_hours}h est.` : ''})
                               </p>
-                              {stageRules.can_log_time && logTimeActId !== act.id && (() => {
+                              {stageRules.can_log_time && !act.customer_run && logTimeActId !== act.id && (() => {
                                 const phaseDef = resolvedPhases.find(p => p.key === act.phase);
                                 const phaseIsLocked = phaseDef?.required_status && caseData.status !== phaseDef.required_status;
                                 return phaseIsLocked ? (

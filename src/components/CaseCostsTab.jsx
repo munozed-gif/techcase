@@ -6,6 +6,7 @@
 // Arena platform fee and support (% of income), payment fees, headhunter commission, manual
 // expenses, contingency and taxes. Amounts are in the platform currency (USD); when the
 // customer / project / case uses another currency, it is shown converted too.
+import { countsInPlan } from "../lib/testExecution.js";
 import { useEffect, useMemo, useState } from "react";
 import { BarChart2, Bot, ChevronDown, Plus, Receipt, RotateCcw, Server, Users, Wallet, X } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
@@ -105,7 +106,7 @@ export function CaseCostsTab({ caseData, activities, settings, lang = 'en', auth
     const planRateSrc = assigned.length ? L('assigned consultant rate', 'tarifa del consultor asignado') : L(`default ${expSen} rate`, `tarifa por defecto ${expSen}`);
 
     // Consultants: plan vs actual
-    const acts = activities ?? [];
+    const acts = (activities ?? []).filter(countsInPlan);   // no cancelled activities nor tests the customer runs
     const hArena = sum(acts, a => a.est_hours);
     const hStd = sum(acts, a => a.est_hours_manual ?? a.est_hours);
     const agreedPrice = hArena * planRate;

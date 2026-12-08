@@ -446,7 +446,7 @@ function useCaseActivities(caseId, refreshKey = 0) {
       if (act.activity_type !== "sub_case" || !act.linked_case_id) return act;
       const [{ data: linkedCase }, { data: subActs }, { data: timeData }] = await Promise.all([
         supabase.from("cases").select("id, title, case_ref, status, progress_pct").eq("id", act.linked_case_id).maybeSingle(),
-        supabase.from("case_activities").select("progress_pct, est_hours").eq("case_id", act.linked_case_id).or("status.is.null,status.neq.superseded"),
+        supabase.from("case_activities").select("progress_pct, est_hours").eq("case_id", act.linked_case_id).or("status.is.null,status.not.in.(superseded,cancelled)").eq("customer_run", false),
         supabase.from("time_entries").select("hours").eq("case_id", act.linked_case_id),
       ]);
       const subProgress = subActs?.length

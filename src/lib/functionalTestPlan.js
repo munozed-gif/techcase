@@ -291,6 +291,7 @@ export async function createScenarioActivities({ caseId, activities, phase, sett
       case_id: caseId, task_no: maxNo + i + 1, sort_order: maxNo + i + 1, title: a.title,
       description: `${a.description}${a.acceptance_criteria ? `\n\n${es ? "Criterio de aceptación" : "Acceptance criteria"}: ${a.acceptance_criteria}` : ""}`,
       detail: "", est_hours: a.est_hours, activity_type: "task", status: "pending", progress_pct: 0, phase, predecessor_ids: prev ? [prev] : null,
+      test_scenario: true,   // the database marks it customer_run when the customer runs this phase (no hours, only its result)
     }).select("id").single();
     if (error) throw error;
     prev = data.id;

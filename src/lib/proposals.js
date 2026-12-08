@@ -96,7 +96,7 @@ export function specHoursFromNotes(notes) {
 
 /** Case hours from its activity plan; without a plan, from the spec's estimate (specFallback). */
 export function caseHours(activities, specFallback = null) {
-  const acts = activities ?? [];
+  const acts = (activities ?? []).filter(a => a && a.status !== 'cancelled' && a.status !== 'superseded' && !a.customer_run);
   if (!acts.length && specFallback) {
     return { standard: specFallback.standard, arena: specFallback.arena, activities: 0, source: specFallback.source };
   }
