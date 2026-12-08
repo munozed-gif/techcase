@@ -247,3 +247,13 @@ export function specTransportDescription(text) {
   }
   return null;
 }
+
+/** Activities of a confirmed plan as stored in case_dev_plans.items (the document is rebuilt from them). */
+export function devPlanItemsForStore(items) {
+  return (items ?? []).map(a => ({
+    title: a.title, description: a.description ?? '', acceptance_criteria: a.acceptance_criteria ?? '',
+    phase: a.phase, est_hours: Number(a.est_hours) || 0,
+    est_hours_manual: a.est_hours_manual != null ? Number(a.est_hours_manual) : null,
+    impl_mode: a.impl_mode ?? null, seniority: a.seniority ?? null, type: a._type ?? 'activity',
+  }));
+}

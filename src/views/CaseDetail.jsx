@@ -13,7 +13,7 @@ import { ClosePlanModal, PlanVersionsCard, specVersionOf, previousPlanActivities
 import {
   Activity, AlertTriangle, Archive, BadgeCheck, BarChart2, Briefcase,
   Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
-  ClipboardList, Clock, Code2, Crosshair, ExternalLink, Eye, FileImage, FileText,
+  ClipboardList, Clock, Code2, Crosshair, Download, ExternalLink, Eye, FileImage, FileText,
   Flag, FolderOpen, Globe, Handshake, Inbox, Layers, LayoutTemplate, Link,
   Link2, ListChecks, Lock, MessageSquare, Monitor, Paperclip, PauseCircle, Pencil,
   Play, Receipt, RefreshCw, RotateCcw, Search, Send, SlidersHorizontal, Sparkles, Star,
@@ -31,7 +31,8 @@ import {
 import { useCases, useApplications, useRatings } from "../hooks/useCaseHooks.js";
 import { useLifecycleTemplates } from "../hooks/useLifecycleHooks.js";
 import { usePlanConfig, useSystemSettings, useVisibilitySettings, usePermissions } from "../hooks/useSystemSettings.jsx";
-import { pickPlanSpec, devPlanSettings, planObjects, alignWithObjects, planDesignHours, scaleDesign, planTestActivities, applySpecArena, SPEC_NAMES } from "../lib/devPlanBase.js";
+import { pickPlanSpec, devPlanSettings, planObjects, alignWithObjects, planDesignHours, scaleDesign, planTestActivities, applySpecArena, SPEC_NAMES, devPlanItemsForStore } from "../lib/devPlanBase.js";
+import { openHtml } from "../lib/openDoc.js";
 import { notify, notifyManagers, notifyCaseParticipants, callClaude, logEvent, sendEmailToUser } from "../lib/utils.js";
 import { Badge, ROLE_LABELS, Spinner, TrustBadge } from "../components/ProfileComponents.jsx";
 import { EmptyState, Modal, Input, Textarea, Select } from "../components/ui.jsx";
@@ -178,6 +179,14 @@ function CaseDetail({ caseData: caseDataProp, auth, onStatusChange, onDelete, on
   const { invoices } = useInvoices(caseData.id);
   const [actRefreshKey, setActRefreshKey] = useState(0);
   const { activities: allActivities, addActivity, updateActivity, deleteActivity, refetch: refetchActivities } = useCaseActivities(caseData.id, actRefreshKey);
+  // Development plan documents kept in the case (case_dev_plans), newest first: page / PDF built when asked.
+  const [devPlans, setDevPlans] = useState([]);
+  useEffect(() => {
+    let off = false;
+    supabase.from('case_dev_plans').select('*').eq('case_id', caseData.id).order('created_at', { ascending: false })
+      .then(({ data }) => { if (!off) setDevPlans(data ?? []); });
+    return () => { off = true; };
+  }, [caseData.id, actRefreshKey]);
   // Activities of a superseded plan version (src/components/PlanVersions.jsx) keep their hours but are out of the
   // current plan: progress, planned hours, gates and the activity list use the current ones only.
   const activities = useMemo(() => (allActivities ?? []).filter(a => a.status !== 'superseded'), [allActivities]);
@@ -2208,20 +2217,18 @@ Keep each section concise.${buildSectionConstraint('dev_plan', genProfile)}${bui
     try {
       const { items, markdown } = devPlanPreview;
       const selected = items.filter(a => a._selected);
-      // Rebuilt from the confirmed items, so edited hours appear in the document too.
-      const planHtml = buildDevPlanHtml(caseData, selected, markdown, lang);
       if (!selected.length) { alert('No items selected.'); return; }
 
       const actItems = selected.filter(a => a._type === 'activity');
       const subItems = selected.filter(a => a._type === 'subcase');
 
-      // Upload HTML document
-      const safeName = (caseData.title ?? 'Case').replace(/[^a-z0-9]/gi, '_');
-      const dateStr = new Date().toISOString().slice(0, 10);
-      const fileName = `DevPlan_${safeName}_${dateStr}.html`;
-      const htmlFile = new File([planHtml], fileName, { type: 'text/html' });
-      await addDocument(htmlFile, 'Design & Development Plan — auto-generated from approved spec');
-      if (refetchDocuments) await refetchDocuments();
+      // The plan document stays in the case, like the specification: its page and PDF are built from this
+      // row when asked (Activities tab → Plan), with the confirmed items so edited hours appear too.
+      const { error: planErr } = await supabase.from('case_dev_plans').insert({
+        case_id: caseData.id, plan_version: planVersion, spec_key: pickPlanSpec(caseSpec, cdSettings)?.key ?? null, lang,
+        markdown, items: devPlanItemsForStore(selected), totals: estimateTotals(selected), created_by: auth.user?.id ?? null,
+      });
+      if (planErr) throw planErr;
 
       // Insert activities
       const maxNo = (allActivities ?? []).reduce((m, a) => Math.max(m, a.task_no ?? 0), 0);   // numbers continue after superseded activities too
@@ -4722,6 +4729,39 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
         return (
           <div className="space-y-5">
             <PlanVersionsCard allActivities={allActivities} timeEntries={timeEntries} es={lang === 'es'} />
+            {devPlans.length > 0 && (() => {
+              const es = lang === 'es';
+              const docOf = p => buildDevPlanHtml(caseData, p.items ?? [], p.markdown ?? '', p.lang || lang);
+              return (
+                <div className="rounded-xl border border-gray-200 bg-white p-3 space-y-2">
+                  {devPlans.map((p, i) => (
+                    <div key={p.id} className={`flex flex-wrap items-center gap-3 ${i ? 'pt-2 border-t border-gray-100 opacity-75' : ''}`}>
+                      <FileText size={15} className="text-blue-600 flex-shrink-0" />
+                      <div className="flex-1 min-w-[14rem]">
+                        <p className="text-xs font-semibold text-gray-800">
+                          {es ? 'Plan de diseño y desarrollo' : 'Design & development plan'}{p.plan_version ? ` · v${p.plan_version}` : ''}
+                          {p.spec_key ? <span className="font-normal text-gray-500"> · {es ? 'desde la spec' : 'from spec'} {p.spec_key.toUpperCase()}</span> : null}
+                          {i === 0 && devPlans.length > 1 ? <span className="ml-1 text-[10px] font-semibold text-emerald-600">{es ? 'vigente' : 'current'}</span> : null}
+                        </p>
+                        <p className="text-[11px] text-gray-500">
+                          {new Date(p.created_at).toLocaleDateString(es ? 'es-MX' : 'en-US', { year: 'numeric', month: 'short', day: 'numeric' })}
+                          {' · '}{(p.items ?? []).length} {es ? 'actividades' : 'activities'}
+                          {p.totals ? <> · {es ? 'Estándar' : 'Standard'} {p.totals.manual}h → <b className="text-emerald-600">Arena {p.totals.arena}h</b></> : null}
+                        </p>
+                      </div>
+                      <button onClick={() => openHtml(docOf(p))}
+                        className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 flex items-center gap-1">
+                        <Eye size={12} />{es ? 'Ver' : 'View'}</button>
+                      {perms.can('export_pdf_docs') && (
+                        <button onClick={() => openHtml(docOf(p), { print: true })}
+                          className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 flex items-center gap-1">
+                          <Download size={12} />PDF</button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
             {(() => {
               // The approved spec is a newer version than the plan: offer the plan of the new version (the previous
               // plan is closed when it is confirmed).
