@@ -83,6 +83,7 @@ import { generateScenarioTestPlan, createScenarioActivities, applyResultsToPlan,
 import { buildMarkdownHtmlDoc } from "../lib/markdownDoc.js";
 import { countsInPlan } from "../lib/testExecution.js";
 import { TestExecutionControl } from "../components/TestExecutionControl.jsx";
+import { CaseStatusTab } from "../components/CaseStatusTab.jsx";
 import { CaseProposalPendingBanner } from "../components/ProposalCaseApproval.jsx";
 import { isAutorunCase, autorunTab } from "../lib/analysisAutorun.js";
 
@@ -2639,6 +2640,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
   const canSeeTransportTab = perms.can("view_transports") || perms.can("release_transports") || perms.can("confirm_transport_imports");
   const allTabs = [
     { id: "detail",     label: t("case.tab_details"),    icon: ClipboardList, count: null },
+    { id: "status",     label: lang === "es" ? "Estatus" : "Status", icon: BarChart2, count: `${caseProgress}%` },
     { id: "activities", label: t("case.tab_activities"), icon: ListChecks,    count: activities.length || null },
     { id: "milestones", label: t("case.tab_milestones"), icon: Flag,          count: `${doneMilestones}/${milestones.length}` },
     { id: "comments",   label: t("case.tab_comments"),   icon: MessageSquare, count: comments.length },
@@ -2926,20 +2928,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
       {/* Lifecycle Track */}
       <CaseLifecycleTrack stages={lifecycleStages} currentStatus={caseData.status} onStageClick={scrollCarouselToKey} />
 
-      {/* Progress Bar */}
-      <div>
-        <div className="flex justify-between text-xs text-gray-500 mb-1">
-          <span>{t("case.overall_progress")}</span>
-          <span className="font-semibold text-gray-800">{caseProgress}%</span>
-        </div>
-        <div className="h-2.5 bg-blue-200 rounded-full overflow-hidden">
-          <div className="h-full bg-blue-500 rounded-full transition-all"
-            style={{ width: `${caseProgress}%` }} />
-        </div>
-        {milestones.length > 0 && (
-          <div className="text-xs text-gray-400 mt-1">{t("case.milestones_progress")} {milestonePct}% complete</div>
-        )}
-      </div>
+      {/* Overall progress: Status tab */}
 
       {/* Ready-to-test banner */}
       {allActivitiesDone && activities.length > 0 && !['technical_test','functional_test','user_test','completed','terminated','cancelled','closed','approved'].includes(caseData.status) && (
@@ -4598,6 +4587,41 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
       })()}
 
                     {/* ── Activities Tab ── */}
+                    {tab.id === "status" && (
+                      <CaseStatusTab caseData={caseData} auth={auth} lang={lang} activities={activities} timeEntries={timeEntries}
+                        phases={clientActivityPhases?.length ? clientActivityPhases : DEFAULT_ACTIVITY_PHASES}
+                        phaseLabel={p => (p.labelKey ? t(p.labelKey) : p.label)}
+                        blueprint={sapBlueprintObjects} transports={caseTransportReqs} testPlan={storedTestPlan(cdSettings, caseData.id)}
+                        stageLabel={k => { const key = STATUS_LABEL_KEYS[k] ?? `status.${k}`; const v = t(key); return v !== key ? v : (lifecycleStages.find(s => s.key === k)?.label ?? k); }}
+                        milestonePct={milestones.length ? milestonePct : null} settings={ssCtxCD.settings}
+                        progressActions={<>
+                          {stageRules.can_add_activities && caseSpec?.status === 'approved' && activities.some(a => a.phase === 'design' || a.phase === 'development') && (
+                            <button
+                              onClick={() => { if (!perms.can('generate_dev_plan')) { alert('Your role cannot generate the development plan.'); return; } setPendingDevPlanIsRegen(true); setShowDevPlanModal(true); }}
+                              disabled={generatingDevPlan}
+                              className="flex items-center gap-1 text-[10px] font-semibold text-blue-500 hover:text-blue-700 disabled:opacity-50 transition-colors"
+                              title={t("spec.regen_tooltip")}>
+                              {generatingDevPlan ? <><Spinner size={9} /> {t("case.generating")}</> : <><RotateCcw size={10} /> {t("case.regenerate_plan")}</>}
+                            </button>
+                          )}
+                          {stageRules.can_add_activities && (
+                            <select value={caseData.expected_seniority ?? ''}
+                              onChange={async e => { try { await onUpdate(caseData.id, { expected_seniority: e.target.value || null }); } catch (err) { alert(err.message); } }}
+                              title={lang === 'es' ? 'Seniority esperada del consultor (para la estimación Arena hasta asignar un consultor)' : 'Expected consultant seniority (used for the Arena estimate until a consultant is assigned)'}
+                              className="text-[10px] font-semibold border border-gray-200 rounded-md px-1.5 py-0.5 bg-white text-gray-600">
+                              <option value="">{lang === 'es' ? 'Seniority: no definida' : 'Seniority: not set'}</option>
+                              {SENIORITY_LEVELS.map(l => <option key={l} value={l}>{(SENIORITY_LABEL[lang] ?? SENIORITY_LABEL.en)[l]}</option>)}
+                            </select>
+                          )}
+                          {stageRules.can_add_activities && activities.some(a => a.est_hours_manual != null) && (
+                            <button onClick={() => recalcArenaEstimate()} disabled={recalcingEstimate}
+                              className="flex items-center gap-1 text-[10px] font-semibold text-emerald-600 hover:text-emerald-800 disabled:opacity-50"
+                              title={lang === 'es' ? 'Recalcular la estimación Arena con la seniority actual (consultor asignado o la esperada del caso)' : 'Recalculate the Arena estimate with the current seniority (assigned consultant or the case\'s expected one)'}>
+                              {recalcingEstimate ? <Spinner size={9} /> : <RotateCcw size={10} />} {lang === 'es' ? 'Recalcular Arena' : 'Recalculate Arena'}
+                            </button>
+                          )}
+                        </>} />
+                    )}
                     {tab.id === "activities" && (() => {
         const canManage = stageRules.can_add_activities;
         const totalActualHoursAll = timeEntries.reduce((s, e) => s + (e.hours ?? 0), 0);
@@ -4790,85 +4814,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                 </div>
               );
             })()}
-            {/* Progress summary */}
-            <div className="bg-gray-50 rounded-xl p-4 space-y-3">
-              {/* Overall */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-sm font-semibold text-gray-700">{t("case.overall_progress")}</span>
-                  <div className="flex items-center gap-3">
-                    {canManage && caseSpec?.status === 'approved' &&
-                      activities.some(a => a.phase === 'design' || a.phase === 'development') && (
-                      <button
-                        onClick={() => { if (!perms.can('generate_dev_plan')) { alert('Your role cannot generate the development plan.'); return; } setPendingDevPlanIsRegen(true); setShowDevPlanModal(true); }}
-                        disabled={generatingDevPlan}
-                        className="flex items-center gap-1 text-[10px] font-semibold text-blue-500 hover:text-blue-700 disabled:opacity-50 transition-colors"
-                        title={t("spec.regen_tooltip")}>
-                        {generatingDevPlan ? <><Spinner size={9} /> {t("case.generating")}</> : <><RotateCcw size={10} /> {t("case.regenerate_plan")}</>}
-                      </button>
-                    )}
-                    {canManage && (
-                      <select value={caseData.expected_seniority ?? ''}
-                        onChange={async e => { try { await onUpdate(caseData.id, { expected_seniority: e.target.value || null }); } catch (err) { alert(err.message); } }}
-                        title={lang === 'es' ? 'Seniority esperada del consultor (para la estimación Arena hasta asignar un consultor)' : 'Expected consultant seniority (used for the Arena estimate until a consultant is assigned)'}
-                        className="text-[10px] font-semibold border border-gray-200 rounded-md px-1.5 py-0.5 bg-white text-gray-600">
-                        <option value="">{lang === 'es' ? 'Seniority: no definida' : 'Seniority: not set'}</option>
-                        {SENIORITY_LEVELS.map(l => <option key={l} value={l}>{(SENIORITY_LABEL[lang] ?? SENIORITY_LABEL.en)[l]}</option>)}
-                      </select>
-                    )}
-                    {canManage && activities.some(a => a.est_hours_manual != null) && (
-                      <button onClick={() => recalcArenaEstimate()} disabled={recalcingEstimate}
-                        className="flex items-center gap-1 text-[10px] font-semibold text-emerald-600 hover:text-emerald-800 disabled:opacity-50"
-                        title={lang === 'es' ? 'Recalcular la estimación Arena con la seniority actual (consultor asignado o la esperada del caso)' : 'Recalculate the Arena estimate with the current seniority (assigned consultant or the case\'s expected one)'}>
-                        {recalcingEstimate ? <Spinner size={9} /> : <RotateCcw size={10} />} {lang === 'es' ? 'Recalcular Arena' : 'Recalculate Arena'}
-                      </button>
-                    )}
-                    <span className="text-lg font-bold text-blue-700">{caseProgress}%</span>
-                  </div>
-                </div>
-                <div className="h-2.5 bg-gray-200 rounded-full overflow-hidden">
-                  <div className="h-full bg-blue-500 rounded-full transition-all" style={{ width: `${caseProgress}%` }} />
-                </div>
-                <div className="text-xs text-gray-400 mt-1 flex gap-4">
-                  <span>{activities.filter(a => actEffectivePct(a) === 100).length} of {activities.length} activities complete</span>
-                  {totalEstHours > 0 && <span>{totalActualHoursAll.toFixed(1)}h of {totalEstHours}h</span>}
-                  {(() => {
-                    if (!activities.some(a => a.est_hours_manual != null)) return null;
-                    const tt = estimateTotals(activities);
-                    const sen = activities.find(a => a.seniority)?.seniority;
-                    return <span title={lang === 'es' ? 'Estimación estándar (manual) vs con Arena' : 'Standard estimate (by hand) vs with Arena'}>
-                      {lang === 'es' ? 'Estándar' : 'Standard'} {tt.manual}h → <b className="text-emerald-600">Arena {tt.arena}h</b> (−{tt.saved}%){sen ? ` · ${(SENIORITY_LABEL[lang] ?? SENIORITY_LABEL.en)[sen]}` : ''}
-                    </span>;
-                  })()}
-                </div>
-              </div>
-
-              {/* Per-phase mini bars */}
-              {hasPhaseActivities && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-2 border-t border-gray-200">
-                  {phaseStats.filter(p => p.count > 0).map(p => (
-                    <div key={p.key} className="space-y-1">
-                      <div className="flex items-center justify-between text-[10px]">
-                        <div className="flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: p.color }} />
-                          <span className="font-semibold text-gray-600">{p.label}</span>
-                          {p.isLocked && (
-                            <span className="text-amber-500 text-[9px] font-bold px-1 py-0.5 bg-amber-50 rounded">
-                              Locked · needs {p.required_status?.replace(/_/g, " ")}
-                            </span>
-                          )}
-                        </div>
-                        <span className="font-bold" style={{ color: p.color }}>{p.pct}%</span>
-                      </div>
-                      <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden">
-                        <div className="h-full rounded-full transition-all" style={{ width: `${p.pct}%`, background: p.color }} />
-                      </div>
-                      <div className="text-[9px] text-gray-400">{p.done}/{p.count} done{p.estHours > 0 ? ` · ${p.hours.toFixed(1)}h/${p.estHours}h` : ""}</div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            {/* Overall progress and progress per phase: Status tab */}
 
             {/* All-complete banner */}
             {allActivitiesDone && (
