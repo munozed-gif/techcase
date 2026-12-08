@@ -1,8 +1,8 @@
 // /case-hours/:token — hours report of a case for the customer (no login): the progress per phase, the milestones of
-// the case, the hours per activity (estimated vs billable logged) and the time entries. The hours are live; the
+// the case, the activity detail inside each phase and the test scenarios the customer runs. The hours are live; the
 // milestones are as they were when the link was sent. Same look as the other customer reports.
 import { useState, useEffect, useRef } from "react";
-import { AlertCircle, AlertTriangle, BarChart2, CheckCircle2, ChevronDown, ChevronRight, Clock, ListChecks, Loader2, XCircle } from "lucide-react";
+import { AlertCircle, AlertTriangle, BarChart2, CheckCircle2, ChevronDown, ChevronRight, ListChecks, Loader2, XCircle } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
 import { NovaLogo } from "../components/Sidebar.jsx";
@@ -16,7 +16,7 @@ const T = {
     title: 'Hours report', page: 'Hours report', summary: 'Summary', milestones: 'Milestones', hours: 'Hours', entries: 'Time entries',
     intro: 'Progress and hours of the case. The hours are updated on each visit while the link is valid.',
     overall: 'Overall progress', estimated: 'Estimated', logged: 'Logged', remaining: 'Remaining', perPhase: 'Progress per phase',
-    activity: 'Activity', customerTests: 'Tests run by your team', customerTestsM: 'No hours: only their result.',
+    activity: 'Activity', testsTab: 'Test scenarios', customerTests: 'Tests run by your team', customerTestsM: 'Scenarios your team runs: no hours, only their result.',
     passed: 'Passed', adjust: 'Needs adjustment', pending: 'Pending', customer: 'your team', nonBillable: h => `${h} h of internal work are not billed.`,
     date: 'Date', consultant: 'Consultant', noEntries: 'No hours logged yet.', asOf: d => `As of ${d}`,
     previousIn: h => `Includes ${h} h logged on a previous version of the plan, counted in their phase.`, prevTag: 'previous plan',
@@ -29,7 +29,7 @@ const T = {
     title: 'Informe de horas', page: 'Informe de horas', summary: 'Resumen', milestones: 'Hitos', hours: 'Horas', entries: 'Registro de horas',
     intro: 'Avance y horas del caso. Las horas se actualizan en cada visita mientras el enlace esté vigente.',
     overall: 'Avance general', estimated: 'Estimadas', logged: 'Registradas', remaining: 'Restantes', perPhase: 'Avance por fase',
-    activity: 'Actividad', customerTests: 'Pruebas que ejecuta su equipo', customerTestsM: 'Sin horas: solo su resultado.',
+    activity: 'Actividad', testsTab: 'Escenarios de prueba', customerTests: 'Pruebas que ejecuta su equipo', customerTestsM: 'Escenarios que ejecuta su equipo: sin horas, solo su resultado.',
     passed: 'Satisfactoria', adjust: 'Requiere ajuste', pending: 'Pendiente', customer: 'su equipo', nonBillable: h => `${h} h de trabajo interno no se facturan.`,
     date: 'Fecha', consultant: 'Consultor', noEntries: 'Aún no hay horas registradas.', asOf: d => `Al ${d}`,
     previousIn: h => `Incluye ${h} h registradas en una versión anterior del plan, sumadas en su fase.`, prevTag: 'plan anterior',
@@ -187,46 +187,20 @@ export default function CaseHoursReportView({ token }) {
         ))}
       </div>
     ) },
-    { id: 'hours', label: `${L.hours} · ${logged}/${est} h`, Icon: Clock, content: (
+    ...(tests.length ? [{ id: 'tests', label: `${L.testsTab} · ${tests.filter(a => a.test_outcome === 'passed').length}/${tests.length}`, Icon: ListChecks, content: (
       <div className="space-y-3">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead><tr className="text-slate-400 text-left"><th className="py-1.5 pr-2">#</th><th className="py-1.5 pr-2">{L.activity}</th><th className="py-1.5 pr-2 text-right">{L.estimated}</th><th className="py-1.5 text-right">{L.logged}</th></tr></thead>
-            <tbody>
-              {plan.map(a => (
-                <tr key={a.id} className="border-t border-white/10">
-                  <td className="py-1.5 pr-2 text-slate-500">{a.no}</td><td className="py-1.5 pr-2 text-slate-200">{a.title}{a.previous && <span className="ml-1 text-[10px] text-amber-300">({L.prevTag})</span>}</td>
-                  <td className="py-1.5 pr-2 text-right text-slate-300 whitespace-nowrap">{`${r1(a.est_hours)} h`}</td><td className="py-1.5 text-right text-slate-100 whitespace-nowrap">{r1(a.logged)} h</td>
-                </tr>
-              ))}
-              <tr className="border-t border-white/15 font-bold"><td /><td className="py-1.5 text-slate-100">Total</td><td className="py-1.5 pr-2 text-right text-slate-100">{est} h</td><td className="py-1.5 text-right text-slate-100">{logged} h</td></tr>
-              {Number(data.previous_plan_hours) > 0 && <tr><td /><td colSpan={3} className="pt-1.5 text-[11px] text-slate-400">{L.previousIn(r1(data.previous_plan_hours))}</td></tr>}
-            </tbody>
-          </table>
+        <p className="text-sm text-slate-300">{L.customerTestsM}</p>
+        <div className="space-y-1.5">
+          {tests.map(a => (
+            <div key={a.id} className={`${tile} flex items-start gap-3`}>
+              <span className="mt-0.5">{icon(a.test_outcome === 'passed' ? 'ok' : a.test_outcome === 'needs_adjustment' ? 'warning' : null)}</span>
+              <span className="flex-1 min-w-0 text-xs text-slate-200">{a.title}</span>
+              <span className="text-xs whitespace-nowrap">{outcome(a)}</span>
+            </div>
+          ))}
         </div>
-        {tests.length > 0 && (
-          <div className={tile}>
-            <p className="text-sm font-semibold text-slate-100">{L.customerTests}</p>
-            <p className="text-[11px] text-slate-400 mb-2">{L.customerTestsM}</p>
-            <div className="space-y-1">{tests.map(a => <div key={a.id} className="flex items-start gap-2 text-xs"><span className="flex-1 text-slate-300">{a.title}</span>{outcome(a)}</div>)}</div>
-          </div>
-        )}
       </div>
-    ) },
-    { id: 'entries', label: `${L.entries} · ${(data.entries ?? []).length}`, Icon: Clock, content: (
-      (data.entries ?? []).length ? (
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead><tr className="text-slate-400 text-left"><th className="py-1.5 pr-2">{L.date}</th><th className="py-1.5 pr-2">{L.consultant}</th><th className="py-1.5 pr-2">{L.activity}</th><th className="py-1.5 text-right">{L.hours}</th></tr></thead>
-            <tbody>{data.entries.map((e, i) => (
-              <tr key={i} className="border-t border-white/10 align-top">
-                <td className="py-1.5 pr-2 text-slate-400 whitespace-nowrap">{fmtD(e.date)}</td><td className="py-1.5 pr-2 text-slate-300">{e.consultant}</td>
-                <td className="py-1.5 pr-2 text-slate-200">{e.activity ?? e.description}{e.previous && <span className="ml-1 text-[10px] text-amber-300">({L.prevTag})</span>}</td><td className="py-1.5 text-right text-slate-100 whitespace-nowrap">{r1(e.hours)} h</td>
-              </tr>))}</tbody>
-          </table>
-        </div>
-      ) : <p className="text-sm text-slate-400">{L.noEntries}</p>
-    ) },
+    ) }] : []),
   ];
   const cardH = Math.max(320, mainH - 24);
 
