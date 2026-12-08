@@ -172,7 +172,7 @@ export function phaseProgress({ activities = [], allActivities = null, timeEntri
 }
 
 /** Formal document of the hours report. */
-export function caseHoursDocumentHtml({ caseData, milestones, progress, activities, entries, lang = "es", note = "", preparedBy, customer, project }) {
+export function caseHoursDocumentHtml({ caseData, milestones, progress, activities, lang = "es", note = "", preparedBy, customer, project }) {
   const es = lang === "es";
   const L = (en, sp) => (es ? sp : en);
   const md = [];
@@ -182,26 +182,23 @@ export function caseHoursDocumentHtml({ caseData, milestones, progress, activiti
             `Avance general **${progress.overall} %** · **${progress.hours} h** registradas de **${progress.estHours} h** estimadas.`), "");
   md.push(`## ${L("Milestones", "Hitos del caso")}`, `| ${L("Milestone", "Hito")} | ${L("Status", "Estatus")} | ${L("Detail", "Detalle")} |`, "|---|---|---|");
   for (const m of milestones) md.push(`| ${m.label} | ${m.pill ?? ""} | ${String(m.detail ?? "").replace(/\|/g, "/")} |`);
-  md.push("", `## ${L("Progress per phase", "Avance por fase")}`, `| ${L("Phase", "Fase")} | ${L("Progress", "Avance")} | ${L("Hours", "Horas")} |`, "|---|---|---|");
-  for (const p of progress.phases) md.push(`| ${p.label} | ${p.pct} % | ${p.customer ? L("run by the customer", "la ejecuta el cliente") : `${p.hours} / ${p.estHours} h`} |`);
-  md.push("", `## ${L("Hours per activity", "Horas por actividad")}`, `| # | ${L("Activity", "Actividad")} | ${L("Estimated", "Estimadas")} | ${L("Logged", "Registradas")} |`, "|---|---|---|---|");
-  const no = x => Number(x.task_no ?? x.no) || 0;
-  for (const a of activities.filter(x => !x.customer_run && (x.status === "superseded" || x.status === "cancelled") && Number(x.logged) > 0).sort((x, y) => no(x) - no(y)))
-    md.push(`| ${a.task_no ?? a.no ?? ""} | ${String(a.title).replace(/\|/g, "/")} (${L("previous plan", "plan anterior")}) | ${r1(a.est_hours)} h | ${r1(a.logged)} h |`);
-  for (const a of activities.filter(x => !x.customer_run && x.status !== "cancelled" && x.status !== "superseded").sort((x, y) => no(x) - no(y)))
-    md.push(`| ${a.task_no ?? a.no ?? ""} | ${String(a.title).replace(/\|/g, "/")} | ${r1(a.est_hours)} h | ${r1(a.logged ?? 0)} h |`);
-  md.push(`| | **Total** | **${progress.estHours} h** | **${progress.hours} h** |`);
-  const ct = activities.filter(x => x.customer_run && x.status !== "cancelled");
-  if (ct.length) {
-    md.push("", `## ${L("Tests run by the customer", "Pruebas ejecutadas por el cliente")}`, L("No hours: only their result.", "Sin horas: solo su resultado."), "",
-      `| ${L("Scenario", "Escenario")} | ${L("Result", "Resultado")} |`, "|---|---|");
-    for (const a of ct) md.push(`| ${String(a.title).replace(/\|/g, "/")} | ${a.test_outcome === "passed" ? L("Passed", "Satisfactoria") : a.test_outcome === "needs_adjustment" ? L("Needs adjustment", "Requiere ajuste") : L("Pending", "Pendiente")} |`);
+  // Same content as the customer link: the progress per phase with the detail of its activities (previous plan
+  // first), then the test scenarios the customer runs. No time-entry log.
+  const cell = x => String(x ?? "").replace(/\|/g, "/");
+  const outcomeText = o => (o === "passed" ? L("Passed", "Satisfactoria") : o === "needs_adjustment" ? L("Needs adjustment", "Requiere ajuste") : L("Pending", "Pendiente"));
+  md.push("", `## ${L("Progress per phase", "Avance por fase")}`, `| ${L("Phase", "Fase")} | ${L("Progress", "Avance")} | ${L("Activities", "Actividades")} | ${L("Hours", "Horas")} |`, "|---|---|---|---|");
+  for (const p of progress.phases) md.push(`| ${cell(p.label)} | ${p.pct} % | ${p.done}/${p.count} | ${p.customer ? L("your team", "su equipo") : `${p.hours} / ${p.estHours} h`} |`);
+  md.push(`| **Total** | **${progress.overall} %** | | **${progress.hours} / ${progress.estHours} h** |`);
+  for (const p of progress.phases.filter(x => !x.customer && (x.items?.length ?? 0) > 0)) {
+    md.push("", `### ${cell(p.label)} · ${p.pct} %`, `| # | ${L("Activity", "Actividad")} | ${L("Progress", "Avance")} | ${L("Hours", "Horas")} |`, "|---|---|---|---|");
+    for (const it of p.items) md.push(`| ${it.no ?? ""} | ${cell(it.title)}${it.previous ? ` (${L("previous plan", "plan anterior")})` : ""} | ${it.customer ? outcomeText(it.outcome) : `${it.pct ?? 0} %`} | ${it.customer ? "—" : `${it.hours ?? 0} / ${it.estHours ?? 0} h`} |`);
   }
-  if (entries?.length) {
-    md.push("", `## ${L("Time entries", "Registro de horas")}`, `| ${L("Date", "Fecha")} | ${L("Consultant", "Consultor")} | ${L("Activity", "Actividad")} | ${L("Hours", "Horas")} |`, "|---|---|---|---|");
-    for (const e of entries) md.push(`| ${fmtD(e.date, es)} | ${e.consultant ?? ""} | ${String(e.activity ?? e.description ?? "").replace(/\|/g, "/").slice(0, 80)}${e.previous ? ` (${L("previous plan", "plan anterior")})` : ""} | ${r1(e.hours)} h |`);
-    const prev = r1(entries.filter(e => e.previous).reduce((s, e) => s + (Number(e.hours) || 0), 0));
-    if (prev) md.push("", L(`Includes ${prev} h logged on a previous version of the plan (replaced activities).`, `Incluye ${prev} h registradas en una versión anterior del plan (actividades reemplazadas).`));
+  const ct = activities.filter(x => x.customer_run && x.status !== "cancelled" && x.status !== "superseded");
+  if (ct.length) {
+    md.push("", `## ${L("Test scenarios", "Escenarios de prueba")} · ${ct.filter(a => a.test_outcome === "passed").length}/${ct.length}`,
+      L("Scenarios your team runs: no hours, only their result.", "Escenarios que ejecuta su equipo: sin horas, solo su resultado."), "",
+      `| ${L("Scenario", "Escenario")} | ${L("Result", "Resultado")} |`, "|---|---|");
+    for (const a of ct) md.push(`| ${cell(a.title)} | ${outcomeText(a.test_outcome)} |`);
   }
   return buildProposalHtml({
     lang, title: L("Hours report", "Informe de horas"), subtitle: caseData?.title ?? "", eyebrow: `${project ?? ""} · ${L("Case", "Caso")}`,

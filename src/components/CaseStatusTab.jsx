@@ -36,15 +36,8 @@ export function CaseStatusTab({ caseData, auth, lang, activities, allActivities,
     [caseData, data, activities, blueprint, transports, testPlan, lang, stageLabel]);
   const progress = useMemo(() => phaseProgress({ activities, allActivities, timeEntries, phases, labelOf: phaseLabel }), [activities, allActivities, timeEntries, phases, phaseLabel]);
 
-  // Activities with their billable hours logged (for the document) and the billable entries.
+  // Activities with their billable hours logged (for the document).
   const actRows = (allActivities ?? activities).map(a => ({ ...a, logged: timeEntries.filter(e => e.activity_id === a.id && e.is_billable !== false).reduce((s, e) => s + (Number(e.hours) || 0), 0) }));
-  async function entriesForDoc() {
-    const { data: rows } = await supabase.from("time_entries").select("date, hours, description, is_billable, activity_id, users:consultant_id(full_name)").eq("case_id", caseData.id).order("date", { ascending: false });
-    const title = Object.fromEntries(activities.map(a => [a.id, a.title]));
-    const prevTitle = Object.fromEntries((allActivities ?? []).filter(a => !title[a.id]).map(a => [a.id, a.title]));
-    return (rows ?? []).filter(e => e.is_billable !== false).map(e => ({ date: e.date, hours: e.hours, description: e.description, consultant: e.users?.full_name,
-      activity: title[e.activity_id] ?? prevTitle[e.activity_id] ?? e.description, previous: !!e.activity_id && !title[e.activity_id] }));
-  }
   async function context() {
     const { data: p } = caseData.project_id ? await supabase.from("projects").select("name, customer_id").eq("id", caseData.project_id).maybeSingle() : { data: null };
     const { data: cu } = p?.customer_id ? await supabase.from("customers").select("name").eq("id", p.customer_id).maybeSingle() : { data: null };
@@ -53,8 +46,8 @@ export function CaseStatusTab({ caseData, auth, lang, activities, allActivities,
   async function openDoc() {
     setBusy("doc");
     try {
-      const [ctx, entries] = await Promise.all([context(), entriesForDoc()]);
-      openHtml(caseHoursDocumentHtml({ caseData, milestones, progress, activities: actRows, entries, lang, note, preparedBy: auth.profile?.full_name, ...ctx }));
+      const ctx = await context();
+      openHtml(caseHoursDocumentHtml({ caseData, milestones, progress, activities: actRows, lang, note, preparedBy: auth.profile?.full_name, ...ctx }));
     } finally { setBusy(null); }
   }
   // What the customer link shows of the case as of now: the milestones and the progress (the page recomputes the hours
