@@ -26,6 +26,11 @@ const T = {
     by: "by",
     choosePlan: "Choose your plan", chooseReq: "Choose one of the plan options to accept.", hours: "hours", perMonth: "/month", periodTotal: "period total",
     onDemand: "On-demand service", perHour: "/hour", minimum: "Monthly minimum", chosen: "Chosen plan", months: "months", month: "month",
+    byCase: "Or approve only some cases", byCaseM: "Choose the cases you want us to serve now. The rest of the proposal stays open for your decision.",
+    pickCase: "Choose at least one case.", caseApproved: "Approved",
+    acceptCases: n => (n ? `Approve ${n} case${n === 1 ? "" : "s"}` : "Approve the chosen cases"),
+    confirmCases: n => `Approve ${n} case${n === 1 ? "" : "s"}? The team will be notified and will start planning them.`,
+    casesDone: n => `${n} case${n === 1 ? "" : "s"} approved. The team was notified.`,
   },
   es: {
     proposal: "Propuesta", from: "de", total: "Total", validUntil: "Válida hasta", attachments: "Anexos",
@@ -41,6 +46,11 @@ const T = {
     by: "por",
     choosePlan: "Elige tu plan", chooseReq: "Elige una de las opciones de plan para aceptar.", hours: "horas", perMonth: "/mes", periodTotal: "total del período",
     onDemand: "Servicio bajo demanda", perHour: "/hora", minimum: "Mínimo mensual", chosen: "Plan elegido", months: "meses", month: "mes",
+    byCase: "O aprueba solo algunos casos", byCaseM: "Elige los casos que quieres que atendamos ahora. El resto de la propuesta sigue abierta para tu decisión.",
+    pickCase: "Elige al menos un caso.", caseApproved: "Aprobado",
+    acceptCases: n => (n ? `Aprobar ${n} caso${n === 1 ? "" : "s"}` : "Aprobar los casos elegidos"),
+    confirmCases: n => `¿Aprobar ${n} caso${n === 1 ? "" : "s"}? El equipo será notificado y comenzará a planificarlos.`,
+    casesDone: n => `${n} caso${n === 1 ? "" : "s"} aprobado${n === 1 ? "" : "s"}. El equipo fue notificado.`,
   },
 };
 
@@ -57,6 +67,8 @@ export default function ProposalReviewView({ token, embedded = false, defaultNam
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState(defaultName ?? "");
+  const [pickCases, setPickCases] = useState([]);    // cases chosen to approve on their own
+  const [casesMsg, setCasesMsg] = useState(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(null);
@@ -106,6 +118,22 @@ export default function ProposalReviewView({ token, embedded = false, defaultNam
     setData(d => ({ ...d, status: decision, decided_by_name: name.trim(), decision_note: note.trim() || null, decided_at: new Date().toISOString(), accepted_option: acceptedOption }));
     onDecided?.(decision);
     setBusy(null);
+  }
+
+  // Approve only some cases (the rest of the proposal stays open).
+  async function acceptCases() {
+    setError(null); setCasesMsg(null);
+    if (preview) { setError(lang === "es" ? "Vista previa: aquí no hace nada." : "Preview: it does nothing here."); return; }
+    if (!name.trim()) { setError(L.name); return; }
+    if (!pickCases.length) { setError(L.pickCase); return; }
+    if (!window.confirm(L.confirmCases(pickCases.length))) return;
+    setBusy("cases");
+    const { data: r, error: e } = await supabase.rpc("proposal_accept_cases_token", { p_token: token, p_cases: pickCases, p_name: name.trim(), p_note: note.trim() || null });
+    setBusy(null);
+    if (e) { setError(e.message); return; }
+    setData(d => ({ ...d, cases: (d.cases ?? []).map(c => (pickCases.includes(c.id) ? { ...c, pending: false } : c)) }));
+    setPickCases([]);
+    setCasesMsg(L.casesDone(r?.accepted ?? 0));
   }
 
   const PAGE = embedded ? { ...BG, minHeight: "auto", borderRadius: 16, overflow: "hidden", border: "1px solid rgba(79,110,247,.25)" } : BG;
@@ -370,6 +398,33 @@ export default function ProposalReviewView({ token, embedded = false, defaultNam
                   {busy === "rejected" ? <Loader2 size={14} className="animate-spin" /> : <ThumbsDown size={14} />}{L.reject}
                 </button>
               </div>
+              {(data.cases ?? []).length > 1 && (
+                <div className="pt-3 mt-1 space-y-2" style={{ borderTop: "1px solid rgba(255,255,255,.1)" }}>
+                  <p className="text-gray-300 text-xs font-semibold uppercase tracking-wide">{L.byCase}</p>
+                  <p className="text-gray-400 text-xs leading-relaxed">{L.byCaseM}</p>
+                  <div className="space-y-1.5">
+                    {data.cases.map(c => (
+                      <label key={c.id} className={`flex items-start gap-2 rounded-lg px-2 py-1.5 text-xs ${c.pending ? "cursor-pointer hover:bg-white/5" : ""}`} style={{ border: "1px solid rgba(255,255,255,.08)" }}>
+                        {c.pending
+                          ? <input type="checkbox" className="mt-0.5" checked={pickCases.includes(c.id)} onChange={() => setPickCases(x => (x.includes(c.id) ? x.filter(y => y !== c.id) : [...x, c.id]))} />
+                          : <CheckCircle2 size={14} className="text-emerald-400 mt-0.5 flex-shrink-0" />}
+                        <span className="flex-1 min-w-0">
+                          <span className={`block ${c.pending ? "text-gray-200" : "text-gray-400"}`}>{c.title}</span>
+                          {!c.pending && <span className="block text-emerald-400 text-[11px]">{L.caseApproved}</span>}
+                        </span>
+                        {c.budget != null && <span className="text-gray-400 whitespace-nowrap">{fmtMoney(Number(c.budget), data.currency, lang)}</span>}
+                      </label>
+                    ))}
+                  </div>
+                  {casesMsg && <p className="text-emerald-400 text-xs">{casesMsg}</p>}
+                  {data.cases.some(c => c.pending) && (
+                    <button onClick={acceptCases} disabled={!!busy || !pickCases.length}
+                      className="w-full inline-flex items-center justify-center gap-2 text-emerald-300 text-sm font-semibold rounded-xl px-4 py-2 disabled:opacity-50" style={{ border: "1px solid rgba(52,211,153,.4)" }}>
+                      {busy === "cases" ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}{L.acceptCases(pickCases.length)}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </aside>
