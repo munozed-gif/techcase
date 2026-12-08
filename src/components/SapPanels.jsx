@@ -1,4 +1,5 @@
 import { AlertTriangle as _LAlertTriangle } from "lucide-react";
+import { isBcObject, bcWizardValues, bcWizardText } from '../lib/bcWizard.js';
 import { Ico } from "./Ico.jsx";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -5986,6 +5987,61 @@ function SapWriteConfirmDialog({ request, sapConfig, packageName, transport, onC
   );
 }
 
+// Values to type in ADT's Business Configuration generator for a manual BC object (see lib/bcWizard.js).
+function BcWizardCard({ obj, objects, packageName, transport, L }) {
+  const v = bcWizardValues(obj, objects, { packageName, transport });
+  const [copied, setCopied] = useState(null);
+  const copy = async (key, text) => { try { await navigator.clipboard.writeText(text); setCopied(key); setTimeout(() => setCopied(null), 1500); } catch { /* clipboard not available */ } };
+  const Val = ({ k, value, warn }) => (
+    <button type="button" onClick={() => copy(k, value)} title={L('Copy', 'Copiar')}
+      className={`font-mono text-left hover:underline ${warn ? 'text-red-600 dark:text-red-400' : 'text-gray-900 dark:text-white/90'}`}>
+      {value || '—'}{copied === k ? <span className="ml-1 font-sans text-[10px] text-green-600">{L('copied', 'copiado')}</span> : null}
+    </button>
+  );
+  return (
+    <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/60 p-3 text-xs dark:border-blue-900/50 dark:bg-blue-900/10">
+      <div className="flex items-center justify-between gap-2">
+        <p className="font-semibold text-blue-900 dark:text-blue-200">{L('Values for the ADT Business Configuration wizard', 'Valores para el asistente de Business Configuration de ADT')}</p>
+        <button type="button" onClick={() => copy('all', bcWizardText(v))} className="rounded-md border border-blue-200 bg-white px-2 py-0.5 text-[11px] text-blue-700 hover:bg-blue-50 dark:border-blue-800 dark:bg-transparent dark:text-blue-300">
+          {copied === 'all' ? L('Copied', 'Copiado') : L('Copy all', 'Copiar todo')}
+        </button>
+      </div>
+      <p className="mt-1 text-gray-600 dark:text-white/60">{L(
+        'In ADT: right-click the base table → Generate ABAP Repository Objects… → Business Configuration Maintenance Object. Type these names; click a value to copy it.',
+        'En ADT: clic derecho en la tabla base → Generate ABAP Repository Objects… → Business Configuration Maintenance Object. Escribe estos nombres; haz clic en un valor para copiarlo.')}</p>
+      <table className="mt-2 w-full">
+        <tbody>
+          {v.rows.filter(r => !r.key.includes('-')).map(r => (
+            <tr key={r.key} className="border-t border-blue-100 align-top dark:border-white/10">
+              <td className="py-1 pr-3 text-gray-600 dark:text-white/60">{L(r.label[0], r.label[1])}</td>
+              <td className="py-1"><Val k={r.key} value={r.value} warn={r.tooLong} />{r.tooLong ? <span className="ml-1 text-red-600">{L('too long', 'demasiado largo')}</span> : null}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {v.tables.length > 0 ? (
+        <table className="mt-2 w-full">
+          <thead><tr className="text-left text-gray-500 dark:text-white/40"><th className="py-1 pr-2">{L('Table', 'Tabla')}</th><th className="py-1 pr-2">{L('Draft table', 'Tabla draft')}</th><th className="py-1 pr-2">{L('CDS entity', 'Entidad CDS')}</th><th className="py-1 pr-2">{L('Projection', 'Proyección')}</th><th className="py-1">Alias</th></tr></thead>
+          <tbody>
+            {v.tables.map(t => (
+              <tr key={t.table} className="border-t border-blue-100 align-top dark:border-white/10">
+                <td className="py-1 pr-2"><Val k={`${t.table}-t`} value={t.table} warn={t.table.length > 16} /></td>
+                <td className="py-1 pr-2"><Val k={`${t.table}-d`} value={t.draft} warn={t.draft.length > 16} />{t.draftInBlueprint ? <span className="block text-[10px] text-amber-700 dark:text-amber-300">{L('already in the blueprint: the wizard must reuse it', 'ya está en el blueprint: el asistente debe reutilizarla')}</span> : null}</td>
+                <td className="py-1 pr-2"><Val k={`${t.table}-e`} value={t.entity} warn={t.entity.length > 30} /></td>
+                <td className="py-1 pr-2"><Val k={`${t.table}-p`} value={t.projection} warn={t.projection.length > 30} /></td>
+                <td className="py-1"><Val k={`${t.table}-a`} value={t.alias} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : <p className="mt-2 text-amber-700 dark:text-amber-300">{L('No base table: add the tables this object maintains as its dependencies (Edit).', 'Sin tabla base: agrega como dependencias las tablas que mantiene este objeto (Editar).')}</p>}
+      <p className="mt-2 text-[11px] text-gray-500 dark:text-white/40">{L(
+        'Suggested names follow the project naming; package, transport and the BC object come from the case. If the wizard rejects a name, change it there and update the blueprint so the verification in SAP looks for the same objects.',
+        'Los nombres sugeridos siguen la nomenclatura del proyecto; el paquete, la orden y el objeto de BC vienen del caso. Si el asistente rechaza un nombre, cámbialo allí y actualiza el blueprint para que la verificación en SAP busque los mismos objetos.')}</p>
+    </div>
+  );
+}
+
 function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEnabled, genModel, transportReq, packageReq, ssCtx, configOps, onTransportCreated, runSignal, existingSlot, checklistSlots, environments = [], enrichEnv = e => e, contextEnvId = null }) {
   const { settings } = ssCtx;
   const caseId = caseData.id;
@@ -8045,7 +8101,7 @@ Name: ${full.name}
 Blueprint type: ${BP_TYPES[full.type]?.label ?? full.type}
 Description: ${full.description ?? ''}
 Expected package: ${packageReq || '(none set in the pipeline)'}
-${guide ? `Creation instructions given to the consultant:\n${guide}\n` : ''}
+${guide ? `Creation instructions given to the consultant:\n${guide}\n` : ''}${isBcObject(full) ? `Names the consultant was given for the ADT Business Configuration wizard (check that these objects exist; a different name is a mismatch only when no equivalent object exists):\n${bcWizardText(bcWizardValues(full, objectsRef.current, { packageName: full.package || packageReq, transport: full.transport || transportReq }))}\n` : ''}
 HOW TO CHECK (use only the available tools, e.g. searchObject, objectStructure, ddicElement, runQuery, tableContents; at most 10 calls):
 - Custom fields (ZZ1_* / YY1_*): runQuery SELECT TABNAME, FIELDNAME, ROLLNAME, DATATYPE, LENG FROM DD03L WHERE FIELDNAME = '<field>' (the field may sit in an extension include or append of the table named in the description); compare table/node, type and length with the description. Package: TADIR (PGMID, OBJECT, OBJ_NAME, DEVCLASS) for the field's data element (ROLLNAME) and for the include / append that holds it.
 - Repository objects (classes, BAdI / enhancement implementations, data elements, function groups…): searchObject by name, then TADIR for DEVCLASS. For a BAdI implementation also confirm the BAdI it implements and its implementing class when the tools show them.
@@ -9372,6 +9428,7 @@ Output ONLY the ABAP source code, no explanations.`;
                   <p className="font-mono font-bold text-gray-900">{selectedObj.name}</p>
                   <p className="flex items-center gap-1 text-xs text-gray-500 mt-0.5">{BP_TYPES[selectedObj.type]?.label ?? selectedObj.type} · {selectedObj.phase} · {selectedObj.aiCapable ? <><Sparkles size={10} /> AI-capable</> : <><Settings size={10} /> Manual</>}</p>
                   <div className="mt-3">{implChecklist(liveObj(selectedObj), { standalone: true })}</div>
+                  {isBcObject(selectedObj) && <BcWizardCard obj={selectedObj} objects={objects} packageName={selectedObj.package || packageReq} transport={selectedObj.transport || transportReq} L={L} />}
                   {selectedObj.status === 'applying' && selectedObj.stage && (
                     <p className="text-xs text-amber-600 mt-1">Applying — {selectedObj.stage === 'creating' ? 'creating in SAP' : 'updating in SAP'}…</p>
                   )}
