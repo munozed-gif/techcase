@@ -68,3 +68,46 @@ export function bcWizardText(v) {
   for (const t of v.tables) lines.push(`Table ${t.table}: draft table ${t.draft}, CDS entity ${t.entity}, projection ${t.projection}, alias ${t.alias}`);
   return lines.join('\n');
 }
+
+const WIZARD_TYPES = new Set(['table', 'cds_view', 'behavior_def', 'behavior_pool', 'metadata_ext', 'service_def', 'service_binding', 'class']);
+
+/**
+ * Blueprint rule: a Business Configuration object is built BY HAND with ADT's wizard, which generates its draft tables,
+ * views, behavior, class and service itself. Those objects are not listed separately (the pipeline would create them
+ * first and the wizard could then refuse to generate): they are folded into the BC object, whose description names
+ * them, and whatever depended on them depends on the BC object instead.
+ * Folded: the draft tables of the BC object's base tables, and objects named exactly as the wizard values.
+ * Returns { objects, folded: [{ bc, names }] }.
+ */
+export function foldBcWizardObjects(objects = []) {
+  const list = objects.map(o => ({ ...o }));
+  const byId = new Map(list.map(o => [o.id, o]));
+  const remove = new Map(); // id → BC object id
+  const folded = [];
+  for (const bc of list.filter(isBcObject)) {
+    const v = bcWizardValues(bc, list);
+    const want = new Set([
+      ...v.tables.map(t => t.draft), ...v.tables.flatMap(t => [t.entity, t.projection]),
+      ...v.rows.filter(r => r.suggested && !r.key.includes('-')).map(r => r.value),
+    ].map(n => String(n).toUpperCase()));
+    const bases = new Set(v.tables.map(t => t.table));
+    const names = [];
+    for (const o of list) {
+      if (o.id === bc.id || remove.has(o.id) || !WIZARD_TYPES.has(o.type) || o.existingInSap) continue;
+      const n = String(o.name ?? '').toUpperCase();
+      const draftOfBase = o.type === 'table' && /TD_|draft|borrador/i.test(`${n} ${o.description ?? ''}`)
+        && ([...bases].some(b => b.replace('TT_', 'TD_') === n) || (o.dependsOn ?? []).some(id => bases.has(String(byId.get(id)?.name ?? '').toUpperCase())));
+      if (draftOfBase || (want.has(n) && !bases.has(n))) { remove.set(o.id, bc.id); names.push(n); }
+    }
+    if (names.length) {
+      bc.description = `${bc.description ?? ''} [Los genera el asistente de ADT con este objeto, no se crean por separado: ${names.join(', ')}.]`.trim();
+      folded.push({ bc: bc.name, names });
+    }
+    bc.aiCapable = false;
+  }
+  const kept = list.filter(o => !remove.has(o.id)).map(o => {
+    const deps = [...new Set((o.dependsOn ?? []).map(id => remove.get(id) ?? id).filter(id => id !== o.id))];
+    return { ...o, dependsOn: deps };
+  });
+  return { objects: remove.size ? kept.map((o, i) => ({ ...o, order: i + 1 })) : kept, folded };
+}

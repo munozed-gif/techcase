@@ -1,5 +1,5 @@
 import { AlertTriangle as _LAlertTriangle } from "lucide-react";
-import { isBcObject, bcWizardValues, bcWizardText } from '../lib/bcWizard.js';
+import { isBcObject, bcWizardValues, bcWizardText, foldBcWizardObjects } from '../lib/bcWizard.js';
 import { Ico } from "./Ico.jsx";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -620,6 +620,7 @@ function blueprintObjectRule(name, type, customNamespace = '') {
   const custom = /^(Z|Y)/.test(n) || (ns && n.startsWith(`/${ns}/`));
   if (/^(ZZ1_|YY1_)/.test(n)) return { aiCapable: false, prefix: '[Manual] Campo personalizado de clave de usuario: se crea o mantiene en la app Campos personalizados, no por ADT. ' };
   if (type === 'enhancement') return { aiCapable: false, prefix: '[Manual en SE24/ADT] Implementación de mejora: crear la ampliación (post-método o plug-in al inicio del método) en la clase y el método estándar indicados; su código lo escribe el pipeline (objeto ' + n + '_CODE). ' };
+  if (/^(Z|Y)\w*BCO_/.test(n)) return { aiCapable: false, prefix: '[Manual en ADT] Business Configuration: se crea con el asistente de ADT (Generate ABAP Repository Objects → Business Configuration Maintenance Object), que genera sus tablas draft, vistas, comportamiento, clase y servicio. ' };
   if (type === 'badi') return { aiCapable: false, prefix: '[Manual en ADT] Implementación de BAdI (ampliación): crear con el asistente de ADT y asignar la clase implementadora que genera el pipeline. ' };
   if (type !== 'config' && n && !custom) return { aiCapable: false, status: 'skipped', prefix: '[Excluido] Objeto estándar de SAP: solo se lee, no se crea ni se modifica. ' };
   return null;
@@ -634,7 +635,8 @@ Rules for the list:
 - Objects the specification marks "Modify" / "Modificar" ALREADY EXIST in SAP: keep their exact SAP name and start the description with "[Modificar existente] " followed by what changes. Objects marked "Reuse" / "Reutilizar" are used as is: do NOT list them; mention them in the description of the objects that use them.
 - For a BAdI, add TWO objects: the BAdI implementation (type "badi", named as in the spec) AND its implementing class (type "class"), whose description states the BAdI, its enhancement spot, the interface, the method to implement and the logic (filters, what it reads and which fields it sets).
 - For an implicit enhancement or a class enhancement of a standard object (post-method / pre-method / source code plug-in), add TWO objects: (1) the enhancement implementation, type "enhancement", named as in the spec (e.g. ZXX_EI_...): created BY HAND in SE24 / ADT on the standard class and method — its description states the class, the method, the kind (post-method, or plug-in at the START of the method) and the package / transport; (2) its code, type "enhancement_code", named <name of (1)>_CODE, depending on (1): the pipeline writes the body by ADT — its description states the enhanced class and method, the parameters it uses and the logic.
-- RAP / Fiori Elements apps (S/4HANA): do NOT use the type "odata". List each customer object of the stack with its own type, in this order: "cds_view" (interface / root views ZI_ / ZR_, then projection views ZC_), "behavior_def" (one per root view and one per projection, named exactly as the view it belongs to), "behavior_pool" (the implementation class ZBP_<root view>, only when the behavior has validations, determinations, actions or an unmanaged save), "metadata_ext" (UI annotations of the projection, named as the projection), "service_def" (ZUI_ / ZAPI_ …), "service_binding" (named as the service definition with _O4 / _O2; its description states the service definition, the OData version V4 / V2 and UI or Web API). Each description states the fields, keys, associations / compositions, the draft / ETag / numbering choices and the logic, so the source can be generated from it. Standard CDS views that are only read are NOT listed.`;
+- RAP / Fiori Elements apps (S/4HANA): do NOT use the type "odata". List each customer object of the stack with its own type, in this order: "cds_view" (interface / root views ZI_ / ZR_, then projection views ZC_), "behavior_def" (one per root view and one per projection, named exactly as the view it belongs to), "behavior_pool" (the implementation class ZBP_<root view>, only when the behavior has validations, determinations, actions or an unmanaged save), "metadata_ext" (UI annotations of the projection, named as the projection), "service_def" (ZUI_ / ZAPI_ …), "service_binding" (named as the service definition with _O4 / _O2; its description states the service definition, the OData version V4 / V2 and UI or Web API). Each description states the fields, keys, associations / compositions, the draft / ETag / numbering choices and the logic, so the source can be generated from it. Standard CDS views that are only read are NOT listed.
+- Maintenance of customizing / configuration tables with a Business Configuration object (ADT's Business Configuration wizard, e.g. ZBCO_*): list the tables it maintains (type "table") and ONE object for the BC object (type "odata", the only case where "odata" is used), depending on those tables. Do NOT list its draft tables, CDS views, behavior definitions, behavior class, service definition or binding: the wizard generates them; name them in the BC object's description.`;
 
 async function buildSapMcpConfig(sapConfig, mcpServerUrl) {
   if (!sapConfig?.host) return undefined;
@@ -6847,6 +6849,8 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
           newObjs[i].dependsOn = item.dependsOn.map(n => nameToId[n]).filter(Boolean);
         }
       });
+      // Business Configuration objects: what the ADT wizard generates is not listed separately (lib/bcWizard.js).
+      { const _f = foldBcWizardObjects(newObjs); newObjs.splice(0, newObjs.length, ..._f.objects); }
       const usedIds = new Set(newObjs.map(o => o.id));
       const today = new Date().toISOString().slice(0, 10);
       // Built before but not in the new spec: kept, skipped and marked for cleanup.
@@ -6937,6 +6941,7 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
           newObjs[i].dependsOn = item.dependsOn.map(n => nameToId[n]).filter(Boolean);
         }
       });
+      { const _f = foldBcWizardObjects(newObjs); newObjs.splice(0, newObjs.length, ..._f.objects); }
       const prevAiObjs = objects.filter(o => o.aiSuggested);
       const kept = prevAiObjs.length > 0 ? objects.filter(o => !o.aiSuggested) : [];
       const next = [...newObjs, ...kept];
