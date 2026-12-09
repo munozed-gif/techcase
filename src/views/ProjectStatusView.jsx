@@ -10,6 +10,7 @@ import { NovaLogo } from "../components/Sidebar.jsx";
 import { Tm } from "../components/BrandMark.jsx";
 import { CardCarousel } from "../components/CardCarousel.jsx";
 import { BG, BG_LIGHT, LIGHT_CSS, SIDEBAR_BG, usePublicTheme } from "../components/PublicPageTheme.js";
+import { CasePhaseBreakdown } from "../components/CasePhaseBreakdown.jsx";
 import { stageOf, summarize, waitingText, WAITING_KINDS, priorityLabel, hoursSummary } from "../lib/projectStatus.js";
 
 const T = {
@@ -49,6 +50,8 @@ export default function ProjectStatusView({ token, scope = 'project' }) {
   const [error, setError] = useState(null);
   const [slide, setSlide] = useState(null);
   const [showInfo, setShowInfo] = useState(false);
+  const [openProj, setOpenProj] = useState({});
+  const [openCase, setOpenCase] = useState({});
   const dark = usePublicTheme(true);
   const mainRef = useRef(null);
   const [mainH, setMainH] = useState(600);
@@ -178,32 +181,53 @@ export default function ProjectStatusView({ token, scope = 'project' }) {
       </div>
     ) },
     { id: 'cases', label: `${L.cases} · ${s.total}`, Icon: ListChecks, content: (
+      // Per project (collapsible) its cases with their status; each case (collapsible) shows what waits for you and
+      // the progress per phase with the detail of its activities and hours.
       <div className="space-y-2">
-        {cases.map(c => {
-          const st = stageOf(map, c.status);
+        {hs.byProject.map(g => {
+          const list = cases.filter(c => (c.project_name || data.project?.name || '—') === g.name);
+          const pOpen = openProj[g.name] ?? hs.byProject.length === 1;
           return (
-            <div key={c.id} className={tile}>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-slate-100 flex-1 min-w-0 break-words">{c.title}
-                  {c.project_name && <span className="block text-[11px] font-normal text-slate-400">{c.project_name}</span>}</span>
-                {pill(st)}
-              </div>
-              {c.hours && (Number(c.hours.est) > 0 || Number(c.hours.hours) > 0) && (
-                <div className="flex items-center gap-2 mt-1.5">
-                  <span className="flex-1 h-1.5 rounded-full bg-slate-800/60 overflow-hidden"><span className="block h-full rounded-full bg-[#4F6EF7]" style={{ width: `${c.hours.pct}%` }} /></span>
-                  <span className="text-[11px] text-slate-300 whitespace-nowrap"><b>{c.hours.pct}%</b> · {c.hours.hours} / {c.hours.est} h</span>
-                </div>
-              )}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-1 mt-1.5 text-[11px]">
-                <span><span className="text-slate-500 block">{L.consultants}</span><span className="text-slate-300">{(c.consultants ?? []).join(', ') || L.noConsultant}</span></span>
-                <span><span className="text-slate-500 block">{L.priority}</span><span className="text-slate-300">{priorityLabel(c.priority, es)}</span></span>
-                <span><span className="text-slate-500 block">{L.due}</span><span className="text-slate-300">{fmtD(c.due_date) ?? '—'}</span></span>
-                <span><span className="text-slate-500 block">{L.updated}</span><span className="text-slate-300">{fmtD(c.updated_at) ?? '—'}</span></span>
-              </div>
-              {(c.waiting ?? []).length > 0 && (
-                <div className="mt-2 space-y-1.5">
-                  <p className="text-[10px] uppercase tracking-wide text-amber-300 font-semibold">{L.waitingFor}</p>
-                  {c.waiting.map(w => waitLink(w, null))}
+            <div key={g.name} className={tile}>
+              <button type="button" onClick={() => setOpenProj(o => ({ ...o, [g.name]: !pOpen }))} className="w-full text-left">
+                <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-100">
+                  <ChevronRight size={14} className={`flex-shrink-0 text-slate-400 transition-transform ${pOpen ? 'rotate-90' : ''}`} /><span className="flex-1 min-w-0 truncate">{g.name}</span>
+                  <span className="text-xs font-normal text-slate-300 whitespace-nowrap">{g.hours} / {g.est} h · <b>{g.pct}%</b></span>
+                </span>
+                <span className="flex items-center gap-2 mt-1 ml-5">
+                  <span className="flex-1 h-1.5 rounded-full bg-slate-800/60 overflow-hidden"><span className="block h-full rounded-full bg-[#4F6EF7]" style={{ width: `${g.pct}%` }} /></span>
+                  <span className="text-[11px] text-slate-400 whitespace-nowrap">{g.cases} {H.cases.toLowerCase()} · {g.done} {H.done.toLowerCase()} · {g.active} {H.active.toLowerCase()}</span>
+                </span>
+              </button>
+              {pOpen && (
+                <div className="mt-2 space-y-1">
+                  {list.map(c => {
+                    const st = stageOf(map, c.status);
+                    const cOpen = !!openCase[c.id];
+                    const nw = (c.waiting ?? []).length;
+                    return (
+                      <div key={c.id} className="rounded-lg border border-white/10 bg-slate-900/30">
+                        <button type="button" onClick={() => setOpenCase(o => ({ ...o, [c.id]: !cOpen }))} className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left">
+                          <ChevronRight size={13} className={`flex-shrink-0 text-slate-500 transition-transform ${cOpen ? 'rotate-90' : ''}`} />
+                          <span className="flex-1 min-w-0 text-sm text-slate-100 break-words">{c.title}</span>
+                          {nw > 0 && <span className="text-[10px] font-semibold rounded-full px-1.5 py-0.5 bg-amber-500/15 text-amber-300 inline-flex items-center gap-1"><Hourglass size={10} />{nw}</span>}
+                          {pill(st)}
+                        </button>
+                        {cOpen && (
+                          <div className="px-3 pb-3 pt-1 space-y-2">
+                            {nw > 0 && (
+                              <div className="space-y-1.5">
+                                <p className="text-[10px] uppercase tracking-wide text-amber-300 font-semibold">{L.waitingFor}</p>
+                                {c.waiting.map(w => waitLink(w, null))}
+                              </div>
+                            )}
+                            <CasePhaseBreakdown theme="public" es={es}
+                              load={() => supabase.rpc('status_case_activities_by_token', { p_token: token, p_case: c.id }).then(({ data: d, error: e }) => { if (e) throw e; return d ?? []; })} />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

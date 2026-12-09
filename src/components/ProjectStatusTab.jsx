@@ -3,10 +3,11 @@
 // (all, or by status), the formal document, the presentation with charts and the link for the customer
 // (/project-status/:token), e-mailed to the people chosen — the same send card as the questions and the reports.
 import { useEffect, useMemo, useState } from "react";
-import { BarChart2, CheckCircle2, Timer, Clock, Copy, ExternalLink, FileText, FolderOpen, Hourglass, Link2, Loader2, Mail, Presentation, RefreshCw } from "lucide-react";
+import { BarChart2, CheckCircle2, ChevronRight, Timer, Clock, Copy, ExternalLink, FileText, FolderOpen, Hourglass, Link2, Loader2, Mail, Presentation, RefreshCw } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { openHtml } from "../lib/openDoc.js";
 import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
+import { CasePhaseBreakdown, loadCaseActivityRows } from "./CasePhaseBreakdown.jsx";
 import { RecipientsLine } from "./CleanCoreCheckPanel.jsx";
 import { loadCustomerDirectory } from "../lib/customerDirectory.js";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
@@ -31,7 +32,9 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
   const settings = ss.settings ?? {};
   const map = useMemo(() => stageMap(stages, labelOf), [stages, labelOf]);
   const [waiting, setWaiting] = useState({});
-  const [hours, setHours] = useState({});               // { caseId: { est, hours, pct } } — as in each case's Status tab
+  const [hours, setHours] = useState({});
+  const [openProj, setOpenProj] = useState({});        // project groups open (one project: open)
+  const [openCase, setOpenCase] = useState({});        // cases open (progress per phase)               // { caseId: { est, hours, pct } } — as in each case's Status tab
   const [loadingW, setLoadingW] = useState(true);
   const [selected, setSelected] = useState(() => new Set(cases.filter(c => !TERMINAL_STATUSES.includes(c.status)).map(c => c.id)));
   const [filter, setFilter] = useState(null);           // status shown in the list (null: all)
@@ -134,34 +137,6 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
         {tile(L("Progress (hours)", "Avance (horas)"), loadingW ? "…" : `${hAll.pct}%`, "#4F6EF7", BarChart2)}
       </div>
 
-      {/* Combined summary: per project, the cases by stage with their hours and progress */}
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-white/10 rounded-xl overflow-x-auto">
-        <table className="w-full text-xs">
-          <thead><tr className="text-left text-gray-500 border-b border-gray-100 dark:border-white/10">
-            <th className="px-3 py-2">{L("Project", "Proyecto")}</th><th className="px-2 py-2 text-right">{L("Cases", "Casos")}</th>
-            <th className="px-2 py-2 text-right">{L("Finished", "Terminados")}</th><th className="px-2 py-2 text-right">{L("In progress", "En curso")}</th>
-            <th className="px-2 py-2 text-right">{L("To approve", "Por aprobar")}</th><th className="px-2 py-2 text-right">{L("Hours", "Horas")}</th>
-            <th className="px-3 py-2 w-40">{L("Progress", "Avance")}</th></tr></thead>
-          <tbody>
-            {hAll.byProject.map(g => (
-              <tr key={g.name} className="border-b border-gray-50 dark:border-white/5 text-gray-700 dark:text-gray-200">
-                <td className="px-3 py-2 font-semibold">{g.name}</td><td className="px-2 py-2 text-right">{g.cases}</td>
-                <td className="px-2 py-2 text-right">{g.done}</td><td className="px-2 py-2 text-right">{g.active}</td><td className="px-2 py-2 text-right">{g.toApprove}</td>
-                <td className="px-2 py-2 text-right whitespace-nowrap">{loadingW ? "…" : `${g.hours} / ${g.est} h`}</td>
-                <td className="px-3 py-2"><div className="flex items-center gap-2"><div className="flex-1 h-1.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden"><div className="h-full bg-blue-500 rounded-full" style={{ width: `${g.pct}%` }} /></div><b className="w-9 text-right">{g.pct}%</b></div></td>
-              </tr>
-            ))}
-            {hAll.byProject.length > 1 && (
-              <tr className="font-bold text-gray-800 dark:text-white">
-                <td className="px-3 py-2">Total</td><td className="px-2 py-2 text-right">{all.total}</td><td className="px-2 py-2 text-right">{all.done}</td>
-                <td className="px-2 py-2 text-right">{all.active}</td><td className="px-2 py-2 text-right">{all.toApprove}</td>
-                <td className="px-2 py-2 text-right whitespace-nowrap">{hAll.hours} / {hAll.est} h</td><td className="px-3 py-2 text-right">{hAll.pct}%</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-
       {/* Cases: select all / by status, shortcut to the case, what the customer has pending */}
       <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-white/10 rounded-xl">
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-gray-100 dark:border-white/10">
@@ -184,49 +159,77 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
           <span className="ml-auto text-xs text-gray-500">{sel.length} {L("selected", "seleccionados")}</span>
           <button type="button" onClick={loadW} title={L("Refresh", "Actualizar")} className="p-1 text-gray-400 hover:text-gray-600"><RefreshCw size={13} className={loadingW ? "animate-spin" : ""} /></button>
         </div>
+        {/* Per project (collapsible): its cases by stage and hours; each case (collapsible): what waits for the
+            customer and the progress per phase with the activity detail, as in the case's Status tab. */}
         <div className="divide-y divide-gray-100 dark:divide-white/5">
           {shown.length === 0 && <p className="text-sm text-gray-400 px-3 py-6 text-center">{L("No cases.", "Sin casos.")}</p>}
-          {shown.map(c => {
-            const st = stageOf(map, c.status);
-            const ws = waiting[c.id] ?? [];
+          {hAll.byProject.map(g => {
+            const list = shown.filter(c => (pname(c) || "—") === g.name);
+            if (!list.length) return null;
+            const pOpen = openProj[g.name] ?? hAll.byProject.length === 1;
             return (
-              <div key={c.id} className="flex items-start gap-2 px-3 py-2">
-                <input type="checkbox" className="mt-1" checked={selected.has(c.id)} onChange={() => toggle(c.id)} />
-                <div className="flex-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button type="button" onClick={() => onOpenCase?.(c)} className="text-sm font-semibold text-blue-700 dark:text-blue-300 hover:underline text-left inline-flex items-center gap-1">
-                      {c.title}<ExternalLink size={11} className="opacity-60" />
-                    </button>
-                    <span className="text-[10px] font-bold rounded-full px-2 py-0.5 border" style={{ color: st.color, borderColor: `${st.color}55`, background: `${st.color}14` }}>{st.label}</span>
-                    {c.priority && <span className="text-[10px] text-gray-500">{priorityLabel(c.priority, es)}</span>}
-                    {isCust && c.project_name && <span className="text-[10px] text-gray-500 rounded bg-gray-100 dark:bg-white/10 px-1.5 py-0.5">{c.project_name}</span>}
+              <div key={g.name}>
+                <button type="button" onClick={() => setOpenProj(o => ({ ...o, [g.name]: !pOpen }))}
+                  className="w-full grid grid-cols-[minmax(0,1fr)_auto_10rem] items-center gap-3 px-3 py-2.5 text-left hover:bg-gray-50 dark:hover:bg-white/5">
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-1.5 text-sm font-semibold text-gray-800 dark:text-white">
+                      <ChevronRight size={14} className={`flex-shrink-0 text-gray-400 transition-transform ${pOpen ? "rotate-90" : ""}`} />
+                      <span className="truncate">{g.name}</span>
+                    </span>
+                    <span className="block text-[11px] text-gray-500 ml-5">
+                      {g.cases} {L("cases", "casos")} · {g.done} {L("finished", "terminados")} · {g.active} {L("in progress", "en curso")} · {g.toApprove} {L("to approve", "por aprobar")}
+                    </span>
+                  </span>
+                  <span className="text-xs text-gray-600 dark:text-gray-300 whitespace-nowrap">{loadingW ? "…" : `${g.hours} / ${g.est} h`}</span>
+                  <span className="flex items-center gap-2"><span className="flex-1 h-2 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden"><span className="block h-full bg-blue-500 rounded-full" style={{ width: `${g.pct}%` }} /></span><b className="text-xs w-9 text-right text-gray-700 dark:text-gray-200">{g.pct}%</b></span>
+                </button>
+                {pOpen && (
+                  <div className="pb-1">
+                    {list.map(c => {
+                      const st = stageOf(map, c.status);
+                      const ws = waiting[c.id] ?? [];
+                      const cOpen = !!openCase[c.id];
+                      return (
+                        <div key={c.id} className="pl-7 pr-3">
+                          <div className="flex flex-wrap items-center gap-2 py-1.5">
+                            <input type="checkbox" checked={selected.has(c.id)} onChange={() => toggle(c.id)} />
+                            <button type="button" onClick={() => setOpenCase(o => ({ ...o, [c.id]: !cOpen }))} className="p-0.5 text-gray-400 hover:text-gray-600" title={L("Detail", "Detalle")}>
+                              <ChevronRight size={14} className={`transition-transform ${cOpen ? "rotate-90" : ""}`} />
+                            </button>
+                            <button type="button" onClick={() => onOpenCase?.(c)} className="text-sm font-medium text-blue-700 dark:text-blue-300 hover:underline text-left inline-flex items-center gap-1 min-w-0">
+                              <span className="truncate">{c.title}</span><ExternalLink size={11} className="opacity-60 flex-shrink-0" />
+                            </button>
+                            <span className="text-[10px] font-bold rounded-full px-2 py-0.5 border" style={{ color: st.color, borderColor: `${st.color}55`, background: `${st.color}14` }}>{st.label}</span>
+                            {ws.length > 0 && <span className="text-[10px] font-semibold rounded-full px-2 py-0.5 bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 inline-flex items-center gap-1"><Hourglass size={10} />{ws.length}</span>}
+                          </div>
+                          {cOpen && (
+                            <div className="ml-12 mb-2 p-3 rounded-lg bg-gray-50 dark:bg-gray-800/60 space-y-2">
+                              {ws.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {ws.map((w, i) => (
+                                    <a key={i} href={waitingUrl(w)} target="_blank" rel="noreferrer"
+                                      className="inline-flex items-center gap-1 text-[11px] rounded-lg px-2 py-0.5 bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 hover:underline">
+                                      <Hourglass size={10} />{waitingText(w, es)} · {L("since", "desde")} {fmtD(w.since, es)}
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
+                              <CasePhaseBreakdown load={() => loadCaseActivityRows(c.id)} es={es} />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                  {(() => { const h = hoursOfCase(c, hours); if (!h || !(Number(h.est) > 0 || Number(h.hours) > 0)) return null;
-                    return (
-                      <div className="flex items-center gap-2 mt-1 max-w-md">
-                        <div className="flex-1 h-1.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden"><div className="h-full bg-blue-500 rounded-full" style={{ width: `${h.pct}%` }} /></div>
-                        <span className="text-[11px] text-gray-500 whitespace-nowrap"><b className="text-gray-700 dark:text-gray-200">{h.pct}%</b> · {h.hours} / {h.est} h</span>
-                      </div>
-                    ); })()}
-                  <p className="text-[11px] text-gray-500 mt-0.5">
-                    {c.consultants.length ? c.consultants.join(", ") : L("No consultant", "Sin consultor")}
-                    {c.due_date ? ` · ${L("due", "compromiso")} ${fmtD(c.due_date, es)}` : ""}
-                    {` · ${L("updated", "actualizado")} ${fmtD(c.updated_at, es)}`}
-                  </p>
-                  {ws.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 mt-1">
-                      {ws.map((w, i) => (
-                        <a key={i} href={waitingUrl(w)} target="_blank" rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] rounded-lg px-2 py-0.5 bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 hover:underline">
-                          <Hourglass size={10} />{waitingText(w, es)} · {L("since", "desde")} {fmtD(w.since, es)}
-                        </a>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                )}
               </div>
             );
           })}
+          {hAll.byProject.length > 1 && (
+            <div className="grid grid-cols-[minmax(0,1fr)_auto_10rem] items-center gap-3 px-3 py-2 text-sm font-bold text-gray-800 dark:text-white">
+              <span>Total · {all.total} {L("cases", "casos")}</span><span className="text-xs whitespace-nowrap">{hAll.hours} / {hAll.est} h</span><span className="text-xs text-right">{hAll.pct}%</span>
+            </div>
+          )}
         </div>
       </div>
 
