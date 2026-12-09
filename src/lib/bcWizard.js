@@ -93,7 +93,8 @@ export function foldBcWizardObjects(objects = []) {
     const bases = new Set(v.tables.map(t => t.table));
     const names = [];
     for (const o of list) {
-      if (o.id === bc.id || remove.has(o.id) || !WIZARD_TYPES.has(o.type) || o.existingInSap) continue;
+      // Already written in SAP (e.g. a draft table built before the BC object): it stays a blueprint object of its own.
+      if (o.id === bc.id || remove.has(o.id) || !WIZARD_TYPES.has(o.type) || o.existingInSap || o.appliedAt || o.status === 'done') continue;
       const n = String(o.name ?? '').toUpperCase();
       const draftOfBase = o.type === 'table' && /TD_|draft|borrador/i.test(`${n} ${o.description ?? ''}`)
         && ([...bases].some(b => b.replace('TT_', 'TD_') === n) || (o.dependsOn ?? []).some(id => bases.has(String(byId.get(id)?.name ?? '').toUpperCase())));

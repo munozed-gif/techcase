@@ -6811,12 +6811,23 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
       const _bpStoredPP = settings['mcp_adt_pipeline_policy'] ?? {};
       const _bpObjTypes = { ...MCP_ADT_PIPELINE_POLICY_DEFAULTS.object_types, ...(_bpStoredPP.object_types ?? {}) };
       const nameToId = {};
-      const byName = new Map(worked.map(o => [String(o.name).toUpperCase(), o]));
+      // Matched by name AND type: a RAP root view and its behavior definition share the name (ZR_X as cds_view and
+      // as behavior_def). By name alone only when one built object has that name; each built object is matched once.
+      const _wKey = (n, t) => `${String(n ?? '').toUpperCase()}|${t}`;
+      const byKey = new Map(worked.map(o => [_wKey(o.name, o.type), o]));
+      const _taken = new Set();
+      const findPrev = (name, type) => {
+        const exact = byKey.get(_wKey(name, type));
+        if (exact && !_taken.has(exact.id)) { _taken.add(exact.id); return exact; }
+        const same = worked.filter(o => String(o.name).toUpperCase() === String(name ?? '').toUpperCase() && !_taken.has(o.id));
+        if (same.length === 1 && !worked.some(o => o !== same[0] && String(o.name).toUpperCase() === String(name ?? '').toUpperCase())) { _taken.add(same[0].id); return same[0]; }
+        return undefined;
+      };
       const newObjs = parsed.map((item, i) => {
-        const prev = byName.get(String(item.name ?? '').toUpperCase());
+        const _resolvedType = BP_TYPES[item.type] ? item.type : 'program';
+        const prev = findPrev(item.name, _resolvedType);
         const id = prev?.id ?? crypto.randomUUID();
         nameToId[item.name] = id;
-        const _resolvedType = BP_TYPES[item.type] ? item.type : 'program';
         const _objMode = _bpObjTypes[_resolvedType] ?? (item.aiCapable ? 'ai-generate' : 'manual');
         const _rule = blueprintObjectRule(item.name, _resolvedType, resolveAbapStandards(settings, caseData.client_id, caseData.project_id, caseData.id)?.namespacePrefix);
         return {
