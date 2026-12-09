@@ -3,7 +3,7 @@
 // result to accept, technical tests report, spec review, proposal). Live: the cases as they are at each visit.
 // Same look as the questions link, the technical tests report and the Clean Core report.
 import { useState, useEffect, useRef } from "react";
-import { AlertCircle, BarChart2, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FolderOpen, Hourglass, ListChecks, Loader2 } from "lucide-react";
+import { AlertCircle, BarChart2, Download, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FolderOpen, Hourglass, ListChecks, Loader2 } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
 import { NovaLogo } from "../components/Sidebar.jsx";
@@ -138,6 +138,16 @@ export default function ProjectStatusView({ token, scope = 'project' }) {
             <div key={l} className="rounded-xl border border-white/10 p-3" style={{ borderTop: `3px solid ${c}` }}><p className="text-2xl font-bold">{v}</p><p className="text-[11px] text-slate-400">{l}</p></div>
           ))}
         </div>
+        {(data.platform?.downloads ?? []).length > 0 && (
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300 mb-1.5">{lang === 'es' ? 'Reporte de horas en su formato' : 'Hours report in your format'}</p>
+            <div className="space-y-1">
+              {data.platform.downloads.map(d => (
+                <a key={d.url} href={d.url} download className="flex items-center gap-2 text-sm text-emerald-200 hover:underline"><Download size={14} />{d.name}</a>
+              ))}
+            </div>
+          </div>
+        )}
         {hs.withPlan > 0 && (
           <div className={tile}>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">{H.title}</p>

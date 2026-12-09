@@ -127,13 +127,21 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
         const url = URL.createObjectURL(out.content);
         const a = document.createElement("a"); a.href = url; a.download = fileName; document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 60000);
-        files.push({ name: fileName, consultant: name, rows: list.length, hours: Math.round(list.reduce((s2, e) => s2 + e.hours, 0) * 10) / 10 });
+        // Kept in storage so the e-mail and the status page can link to it.
+        let publicUrl = null;
+        try {
+          const path = `status-reports/${project.id}/${Date.now()}-${fileName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+          const { error: upErr } = await supabase.storage.from("case-documents").upload(path, out.content, { upsert: false, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+          if (!upErr) publicUrl = supabase.storage.from("case-documents").getPublicUrl(path).data?.publicUrl ?? null;
+        } catch { /* the file was downloaded anyway */ }
+        files.push({ name: fileName, url: publicUrl, consultant: name, rows: list.length, hours: Math.round(list.reduce((s2, e) => s2 + e.hours, 0) * 10) / 10 });
       }
       setFmtResult({ files });
       setBuilding(null);
       return true;
     } catch (e) { setFmtResult({ error: e?.message ?? String(e) }); setBuilding(null); return false; }
   }
+  const downloads = () => (fmtResult?.files ?? []).filter(f => f.url).map(f => ({ name: f.name, url: f.url }));
   const openSend = () => setSend({ link: null, key: Date.now() });
 
   async function createLink() {
@@ -141,7 +149,7 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
     const stagesSnap = Object.fromEntries(Object.entries(map).map(([k, v]) => [k, { label: v.label, color: v.color, order: v.order, terminal: v.terminal }]));
     const { data, error } = await supabase.from(linkCfg.table).insert({
       [linkCfg.key]: project.id, case_ids: sel.map(c => c.id), title: project.name, note: note.trim() || null,
-      platform: { name: settings.platform_name || "Arena Solutions Platform", lang, stages: stagesSnap, partner: partnerName },
+      platform: { name: settings.platform_name || "Arena Solutions Platform", lang, stages: stagesSnap, partner: partnerName, downloads: downloads() },
     }).select().single();
     if (error) throw error;
     loadLinks();
@@ -330,7 +338,10 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
             <p className="text-[11px] text-gray-500">{L("No customer hours format attached to the project. If the customer has one, attach it in the project's Documents (an .xlsx labelled \"Hours report format\") and it will be offered here.",
               "El proyecto no tiene adjunto un formato de reporte de horas del cliente. Si el cliente tiene uno, adjúntalo en Documentos del proyecto (un .xlsx con la etiqueta «Formato de reporte de horas») y aparecerá aquí.")}</p>
           )}
-          {fmtResult?.files && <p className="text-[11px] text-emerald-700 dark:text-emerald-300">{L("Downloaded", "Descargados")}: {fmtResult.files.map(f => `${f.consultant} (${f.hours} h, ${f.rows} ${L("rows", "registros")})`).join(" · ")}</p>}
+          {fmtResult?.files && (
+            <p className="text-[11px] text-emerald-700 dark:text-emerald-300">{L("Downloaded", "Descargados")}: {fmtResult.files.map(f => `${f.consultant} (${f.hours} h, ${f.rows} ${L("rows", "registros")})`).join(" · ")}
+              {fmtResult.files.some(f => f.url) ? ` · ${L("the e-mail and the status page will link to them", "el correo y la página de estatus incluirán el enlace para descargarlos")}` : ` · ${L("could not be stored: attach them to the e-mail", "no se pudieron guardar: adjúntalos al correo")}`}</p>
+          )}
           {fmtResult?.empty && <p className="text-[11px] text-amber-700 dark:text-amber-300">{L("No billable hours in that month for the selected cases.", "No hay horas facturables en ese mes para los casos seleccionados.")}</p>}
           {fmtResult?.error && <p className="text-[11px] text-red-600">{fmtResult.error}</p>}
           <p className="text-[10px] text-gray-400">{L("One file per consultant with the billable hours of the month, in the customer's template (its sheets, styles and formulas kept). Attach it to the e-mail or send it to the customer.",
@@ -367,7 +378,7 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
             L={L} lang={lang} areas={[]} settings={settings} senderName={auth.profile?.full_name ?? ""}
             ensureLink={createLink} onClose={() => setSend(null)} onDone={loadLinks}
             variant={{ table: linkCfg.table, path: linkCfg.path, rpc: linkCfg.rpc, Icon: BarChart2, loadPeople,
-              buildEmail: () => statusEmail({ project, cases: sel, map, waiting, lang, note, hours, senderName: auth.profile?.full_name, platformName: settings.platform_name }),
+              buildEmail: () => statusEmail({ project, cases: sel, map, waiting, lang, note, hours, downloads: downloads(), senderName: auth.profile?.full_name, platformName: settings.platform_name }),
               title: isCust ? L("Send the customer status", "Enviar el estatus del cliente") : L("Send the project status", "Enviar el estatus del proyecto"),
               subtitle: L(`${sel.length} cases · ${selSum.waitingItems.length} pending on the customer`, `${sel.length} casos · ${selSum.waitingItems.length} pendientes del cliente`),
               note: L("The page shows the selected cases as they are at each visit (live), with the totals per status and the link to everything that waits for the customer. Valid for 60 days.",
@@ -390,7 +401,11 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
                     <span className="ml-auto flex items-center gap-2">
                       <a href={`/${linkCfg.path}/${l.token}`} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline inline-flex items-center gap-0.5"><ExternalLink size={11} />{L("Open", "Abrir")}</a>
                       <button type="button" onClick={() => copy(l)} className="text-blue-600 hover:underline inline-flex items-center gap-0.5"><Copy size={11} />{copied === l.id ? L("Copied", "Copiado") : L("Copy link", "Copiar enlace")}</button>
-                      <button type="button" onClick={() => setSend({ link: l, key: Date.now() })} className="text-blue-600 hover:underline inline-flex items-center gap-0.5"><Mail size={11} />{L("Send", "Enviar")}</button>
+                      <button type="button" onClick={async () => {
+                        // Excel reports generated in this session: the page of this link links to them too.
+                        if (downloads().length) await supabase.from(linkCfg.table).update({ platform: { ...(l.platform ?? {}), downloads: downloads() } }).eq("id", l.id);
+                        setSend({ link: l, key: Date.now() });
+                      }} className="text-blue-600 hover:underline inline-flex items-center gap-0.5"><Mail size={11} />{L("Send", "Enviar")}</button>
                       <button type="button" onClick={() => revoke(l)} className="text-red-500 hover:underline">{L("Revoke", "Revocar")}</button>
                     </span>
                   )}
