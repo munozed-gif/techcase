@@ -216,13 +216,13 @@ export function investmentMarkdown(totals, commercials, lang = "en") {
  * Annex "Assumptions and open questions": for each preliminary case, its open questions with the assumption the
  * estimate used, and the link to answer them online when one was created. cases: [{title, prelim, link}].
  */
-export function assumptionsAnnexMarkdown(cases, lang = "en") {
+export function assumptionsAnnexMarkdown(cases, lang = "en", intro = null) {
   const es = lang === "es";
   const list = (cases ?? []).filter(c => c.prelim?.preliminary);
   if (!list.length) return "";
   const out = [es ? "## Supuestos y preguntas pendientes" : "## Assumptions and open questions",
-    es ? "Las estimaciones marcadas como preliminares se calcularon con los supuestos siguientes. Responder estas preguntas permite confirmar o ajustar las horas de cada caso."
-       : "The estimates marked as preliminary were calculated on the assumptions below. Answering these questions lets us confirm or adjust the hours of each case."];
+    intro ?? (es ? "Las estimaciones marcadas como preliminares se calcularon con los supuestos siguientes. Responder estas preguntas permite confirmar o ajustar las horas de cada caso."
+       : "The estimates marked as preliminary were calculated on the assumptions below. Answering these questions lets us confirm or adjust the hours of each case.")];
   for (const c of list) {
     const n = c.prelim.open.length;
     out.push("", `### ${c.title}`, es ? `${n} pregunta${n === 1 ? "" : "s"} abierta${n === 1 ? "" : "s"}.` : `${n} open question${n === 1 ? "" : "s"}.`);

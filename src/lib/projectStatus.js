@@ -4,7 +4,7 @@
 // document, the presentation with charts and the e-mail. Numbers always come from the platform, never from the AI.
 import { supabase } from "./supabase.js";
 import { buildEmailHtml } from "./utils.js";
-import { buildProposalHtml } from "./proposals.js";
+import { buildProposalHtml, caseAnnexInfo, preliminaryInfo, cleanCoreAnnexMarkdown, assumptionsAnnexMarkdown } from "./proposals.js";
 import { novaMarkSvg } from "./proposalDeck.js";
 
 const esc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -94,7 +94,7 @@ const PRIO = { low: ["Low", "Baja"], medium: ["Medium", "Media"], high: ["High",
 export const priorityLabel = (p, es) => PRIO[p]?.[es ? 1 : 0] ?? (p ?? "—");
 
 /** Markdown of the formal status document (numbers from the platform). */
-export function statusMarkdown({ project, cases, map, waiting, lang = "es", note = "" }) {
+export function statusMarkdown({ project, cases, map, waiting, lang = "es", note = "", annexMd = "" }) {
   const es = lang === "es";
   const s = summarize(cases, map, waiting);
   const pct = n => (s.total ? Math.round((n / s.total) * 100) : 0);
@@ -121,10 +121,37 @@ export function statusMarkdown({ project, cases, map, waiting, lang = "es", note
     const ws = waiting[c.id] ?? c.waiting ?? [];
     lines.push(`| ${c.title} | ${stageOf(map, c.status).label} | ${priorityLabel(c.priority, es)} | ${(c.consultants ?? []).join(", ") || "—"} | ${c.due_date ? fmtDate(c.due_date, es) : "—"} | ${ws.length ? ws.map(w => waitingText(w, es)).join("; ") : "—"} |`);
   }
+  if (annexMd?.trim()) lines.push("", annexMd.trim());
   return lines.join("\n");
 }
 
-export function statusDocumentHtml({ project, customer, cases, map, waiting, lang = "es", note = "", preparedBy, partnerName }) {
+/** Loads, for the cases given, the spec notes (Clean Core result and customer questions) and the latest open link
+ *  to answer the questions online. Returns { specs: {caseId: notes}, qLinks: {caseId: token} }. */
+export async function loadAnnexData(caseIds) {
+  if (!caseIds?.length) return { specs: {}, qLinks: {} };
+  const [{ data: sp }, { data: ql }] = await Promise.all([
+    supabase.from("case_specifications").select("case_id, notes, updated_at").in("case_id", caseIds).order("updated_at", { ascending: false }),
+    supabase.from("spec_question_links").select("case_id, token, status, expires_at, created_at").in("case_id", caseIds).order("created_at", { ascending: false }),
+  ]);
+  const specs = {}, qLinks = {};
+  for (const r of sp ?? []) if (!(r.case_id in specs)) specs[r.case_id] = r.notes;
+  for (const l of ql ?? []) if (!qLinks[l.case_id] && l.status !== "answered" && (!l.expires_at || new Date(l.expires_at) > new Date())) qLinks[l.case_id] = l.token;
+  return { specs, qLinks };
+}
+
+/** The proposal's annexes, for the status report: Clean Core result by case and the open questions with their
+ *  assumptions and the link to answer them online. No hours, rates or amounts. */
+export function statusAnnexMarkdown({ cases, specs, qLinks, origin, lang = "es" }) {
+  const es = lang === "es";
+  const cc = cleanCoreAnnexMarkdown(cases.map(c => ({ title: c.title, info: caseAnnexInfo(specs?.[c.id]) })), lang);
+  const a = assumptionsAnnexMarkdown(cases.map(c => ({ title: c.title, prelim: preliminaryInfo(specs?.[c.id]),
+    link: qLinks?.[c.id] ? `${origin}/questions/${qLinks[c.id]}` : null })), lang,
+    es ? "Para avanzar con estos casos necesitamos sus respuestas a las preguntas siguientes. Mientras tanto, el análisis trabaja con el supuesto indicado en cada una; sus respuestas lo confirman o lo ajustan."
+       : "To move forward with these cases we need your answers to the questions below. Meanwhile the analysis works on the assumption shown for each one; your answers confirm or adjust it.");
+  return [cc, a].filter(Boolean).join("\n\n");
+}
+
+export function statusDocumentHtml({ project, customer, cases, map, waiting, lang = "es", note = "", preparedBy, partnerName, annexMd = "", attachments = [] }) {
   const es = lang === "es";
   const s = summarize(cases, map, waiting);
   return buildProposalHtml({
@@ -139,7 +166,7 @@ export function statusDocumentHtml({ project, customer, cases, map, waiting, lan
       { label: es ? "Pendientes del cliente" : "Pending on customer", value: String(s.waitingItems.length) },
       { label: es ? "Fecha" : "Date", value: fmtDate(new Date().toISOString(), es) },
     ],
-    markdown: statusMarkdown({ project, cases, map, waiting, lang, note }),
+    markdown: statusMarkdown({ project, cases, map, waiting, lang, note, annexMd }), attachments,
     preparedBy: preparedBy ?? "", customerName: customer ?? "",
     kindLabel: es ? "Informe de estatus" : "Status report", acceptLabel: es ? "Recibido por" : "Received by",
   });

@@ -3,17 +3,28 @@
 // (all, or by status), the formal document, the presentation with charts and the link for the customer
 // (/project-status/:token), e-mailed to the people chosen — the same send card as the questions and the reports.
 import { useEffect, useMemo, useState } from "react";
-import { BarChart2, CheckCircle2, Clock, Copy, ExternalLink, FileText, FolderOpen, Hourglass, Link2, Loader2, Mail, Presentation, RefreshCw } from "lucide-react";
+import { BarChart2, CheckCircle2, Clock, Copy, ExternalLink, FileText, FolderOpen, Hourglass, Link2, Loader2, Mail, Paperclip, Presentation, RefreshCw, ScrollText, ShieldCheck, Sparkles } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { openHtml } from "../lib/openDoc.js";
 import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
 import { RecipientsLine } from "./CleanCoreCheckPanel.jsx";
 import { loadCustomerDirectory } from "../lib/customerDirectory.js";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
+import { callClaude, publicAppOrigin } from "../lib/utils.js";
+import { buildProposalHtml, caseAnnexInfo, preliminaryInfo, htmlToText } from "../lib/proposals.js";
 import {
   loadWaiting, stageMap, stageOf, summarize, waitingText, waitingUrl, WAITING_KINDS, priorityLabel, TERMINAL_STATUSES,
-  statusDocumentHtml, statusDeckHtml, statusEmail,
+  statusDocumentHtml, statusDeckHtml, statusEmail, loadAnnexData, statusAnnexMarkdown,
 } from "../lib/projectStatus.js";
+
+const clip = (s, n = 7000) => { const t = String(s ?? "").trim(); return t.length > n ? t.slice(0, n) + "\n…" : t; };
+async function docText(d) {
+  try {
+    if (/\.html?$/i.test(d.file_name) || (d.file_type ?? "").includes("html")) { const r = await fetch(d.file_url); return htmlToText(await r.text(), 8000); }
+    const r = await fetch("/api/extract-text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: d.file_url, fileName: d.file_name }) });
+    const { text } = await r.json(); return clip(text, 8000);
+  } catch { return ""; }
+}
 
 const fmtD = (d, es) => { if (!d) return "—"; try { return new Date(String(d).length === 10 ? `${d}T12:00:00` : d).toLocaleDateString(es ? "es" : "en", { day: "numeric", month: "short", year: "numeric" }); } catch { return d; } };
 
@@ -33,6 +44,15 @@ export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpen
   const [links, setLinks] = useState([]);
   const [send, setSend] = useState(null);               // { link } — send card open
   const [copied, setCopied] = useState(null);
+  // Proposal-style annexes (Clean Core by case, open questions with the link to answer them, attached documents and
+  // their summary) — for a global report of cases that may already sit in another proposal. No hours or amounts.
+  const [withAnnex, setWithAnnex] = useState(false);
+  const [annex, setAnnex] = useState({ specs: {}, qLinks: {}, docs: [] });
+  const [annexLoading, setAnnexLoading] = useState(false);
+  const [attach, setAttach] = useState(() => new Set());
+  const [summary, setSummary] = useState(null);           // { md, html }
+  const [sumBusy, setSumBusy] = useState(false);
+  const [annexErr, setAnnexErr] = useState(null);
 
   const caseList = useMemo(() => cases.map(c => ({
     ...c, consultants: (c.case_assignments ?? []).map(a => a.users?.full_name).filter(Boolean),
@@ -63,7 +83,69 @@ export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpen
     const n = new Set(s); ids.forEach(id => (allIn ? n.delete(id) : n.add(id))); return n;
   });
   const allSelected = caseList.length > 0 && caseList.every(c => selected.has(c.id));
-  const docArgs = () => ({ project, customer, cases: sel, map, waiting, lang, note, preparedBy: auth.profile?.full_name ?? "", partnerName });
+  const selKey = sel.map(c => c.id).sort().join(",");
+  useEffect(() => {
+    if (!withAnnex || !sel.length) return;
+    let off = false;
+    setAnnexLoading(true);
+    const ids = sel.map(c => c.id);
+    Promise.all([loadAnnexData(ids),
+      supabase.from("case_documents").select("id, case_id, file_name, file_url, file_type, created_at").in("case_id", ids).order("created_at", { ascending: false })])
+      .then(([a, { data: docs }]) => { if (!off) setAnnex({ ...a, docs: docs ?? [] }); })
+      .catch(e => { if (!off) setAnnexErr(e.message); })
+      .finally(() => { if (!off) setAnnexLoading(false); });
+    return () => { off = true; };
+  }, [withAnnex, selKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const annexCases = sel.map(c => ({ ...c, info: caseAnnexInfo(annex.specs[c.id]), prelim: preliminaryInfo(annex.specs[c.id]), qLink: annex.qLinks[c.id] ?? null }));
+  const attachList = () => annex.docs.filter(d => attach.has(d.id) && selected.has(d.case_id))
+    .map(d => ({ ...d, case_title: caseList.find(c => c.id === d.case_id)?.title ?? "" }));
+  const annexMd = () => withAnnex ? statusAnnexMarkdown({ cases: sel, specs: annex.specs, qLinks: annex.qLinks, origin: publicAppOrigin(), lang }) : "";
+  const docArgs = () => ({ project, customer, cases: sel, map, waiting, lang, note, preparedBy: auth.profile?.full_name ?? "", partnerName,
+    annexMd: annexMd(), attachments: withAnnex ? attachList() : [] });
+
+  // Attachments summary: like the proposal's (one document, per case: objective, scope, what is built…), no hours.
+  async function generateSummary() {
+    setSumBusy(true); setAnnexErr(null);
+    try {
+      const atts = attachList();
+      if (!atts.length) throw new Error(L("Tick the documents to attach first.", "Marca primero los documentos a anexar."));
+      const blocks = [];
+      for (const c of sel) {
+        const texts = [];
+        for (const a of atts.filter(x => x.case_id === c.id)) { const t = await docText(a); if (t) texts.push(`DOCUMENT "${a.file_name}":\n${clip(t)}`); }
+        if (texts.length) blocks.push(`### CASE: ${c.title}\n\n${texts.join("\n\n")}`);
+      }
+      if (!blocks.length) throw new Error(L("Could not read the text of the documents.", "No se pudo leer el texto de los documentos."));
+      const H = es ? ["Objetivo", "Alcance", "Qué se construye", "Integraciones", "Supuestos y puntos abiertos"]
+                   : ["Objective", "Scope", "What is built", "Integrations", "Assumptions and open points"];
+      const system = `You summarize the technical documents attached to a project status report into ONE document for the customer. Write in ${es ? "Spanish" : "English"}, clear and concise.
+Output GitHub-flavoured markdown only. Start with "## ${es ? "Introducción" : "Introduction"}" (2-3 sentences: what this document contains). Then one "## " section per case, titled with the case name exactly as given, and inside it these "### " subsections when the material has them: ${H.join(", ")}.
+Use bullet points; under "${H[2]}" list the technical objects (programs, classes, tables, Fiori apps, services) with a short purpose each.
+Rules: NEVER write prices, rates, amounts or hours. Use only facts from the documents; do not invent. About 150-250 words per case.`;
+      const resp = await callClaude({
+        system, messages: [{ role: "user", content: `PROJECT: ${project.name}\n\n${blocks.join("\n\n---\n\n")}` }], max_tokens: 8000,
+        model: settings?.ai_model ?? "claude-haiku-5-5", feature: "status_summary", projectId: project.id, outputLang: lang,
+      });
+      const md = (typeof resp === "string" ? resp : (resp?.content ?? []).filter(b => b.type === "text").map(b => b.text).join("\n")).trim()
+        .replace(/^```(?:markdown|md)?\s*\n/i, "").replace(/\n```\s*$/, "").trim();
+      if (!md) throw new Error(L("The AI returned no text. Try again.", "La IA no devolvió texto. Inténtalo de nuevo."));
+      const html = buildProposalHtml({
+        lang, title: es ? "Resumen técnico de los casos" : "Technical summary of the cases", subtitle: project.name,
+        eyebrow: `${partnerName || "Arena"} · ${es ? "Estatus" : "Status"}`,
+        meta: [
+          { label: es ? "Cliente" : "Customer", value: customer || "—" },
+          { label: es ? "Casos" : "Cases", value: String(blocks.length) },
+          { label: es ? "Documentos" : "Documents", value: String(atts.length) },
+          { label: es ? "Fecha" : "Date", value: fmtD(new Date().toISOString(), es) },
+        ],
+        markdown: md, attachments: atts, preparedBy: auth.profile?.full_name ?? "", customerName: customer ?? "",
+        kindLabel: es ? "Resumen de anexos" : "Attachments summary", acceptLabel: es ? "Recibido por" : "Received by",
+      });
+      setSummary({ md, html });
+      openHtml(html);
+    } catch (e) { setAnnexErr(e.message); }
+    setSumBusy(false);
+  }
 
   async function createLink() {
     if (!sel.length) throw new Error(L("Select at least one case.", "Seleccione al menos un caso."));
@@ -185,6 +267,53 @@ export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpen
         <textarea rows={2} value={note} onChange={e => setNote(e.target.value)}
           placeholder={L("Message for the customer (optional): shown at the top of the document, the presentation and the page.", "Mensaje para el cliente (opcional): se muestra al inicio del documento, la presentación y la página.")}
           className="w-full rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-gray-900 p-2 text-sm" />
+        <div className="rounded-xl border border-gray-100 dark:border-white/10 p-3 space-y-2">
+          <label className="flex items-center gap-2 text-xs font-semibold text-gray-700 dark:text-gray-200 cursor-pointer">
+            <input type="checkbox" checked={withAnnex} onChange={e => setWithAnnex(e.target.checked)} />
+            <ShieldCheck size={13} className="text-emerald-600" />
+            {L("Include the proposal annexes (Clean Core by case, open questions with the link to answer them, attached documents)",
+               "Incluir los anexos de propuesta (Clean Core por caso, preguntas pendientes con su enlace para responder, documentos anexos)")}
+          </label>
+          {withAnnex && (annexLoading ? <p className="text-[11px] text-gray-400 flex items-center gap-1"><Loader2 size={11} className="animate-spin" />{L("Reading the cases…", "Leyendo los casos…")}</p> : (
+            <div className="space-y-2">
+              {annexCases.map(c => {
+                const docs = annex.docs.filter(d => d.case_id === c.id);
+                const cc = c.info.clean_core;
+                return (
+                  <div key={c.id} className="text-xs">
+                    <p className="font-semibold text-gray-800 dark:text-gray-100">{c.title}
+                      <span className="font-normal text-gray-500"> · {cc ? `Clean Core ${cc.level}${cc.complies === true ? ` (${L("complies", "cumple")})` : cc.complies === false ? ` (${L("does not comply", "no cumple")})` : ""}` : L("no Clean Core result", "sin resultado Clean Core")}
+                        {` · ${c.prelim.open.length} ${L("open questions", "preguntas abiertas")}`}
+                        {c.prelim.open.length ? (c.qLink ? ` · ${L("answer link ready", "enlace para responder listo")}` : ` · ${L("no answer link yet (create it in the case)", "sin enlace para responder (créalo en el caso)")}`) : ""}</span>
+                    </p>
+                    {docs.length > 0 && (
+                      <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5 pl-2">
+                        {docs.map(d => (
+                          <label key={d.id} className="inline-flex items-center gap-1 text-[11px] text-gray-600 dark:text-gray-300 cursor-pointer">
+                            <input type="checkbox" checked={attach.has(d.id)} onChange={() => setAttach(s => { const n = new Set(s); n.has(d.id) ? n.delete(d.id) : n.add(d.id); return n; })} />
+                            <Paperclip size={10} />{d.file_name}
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button type="button" disabled={sumBusy || !attachList().length} onClick={generateSummary}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-gray-200 dark:border-white/15 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-50">
+                  {sumBusy ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}{summary ? L("Regenerate attachments summary", "Regenerar resumen de anexos") : L(`Attachments summary (${attachList().length} files)`, `Resumen de anexos (${attachList().length} archivos)`)}
+                </button>
+                {summary && <button type="button" onClick={() => openHtml(summary.html)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-gray-200 dark:border-white/15 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5">
+                  <ScrollText size={13} />{L("Open attachments summary", "Abrir resumen de anexos")}</button>}
+              </div>
+              {annexErr && <p className="text-[11px] text-red-600">{annexErr}</p>}
+              <p className="text-[11px] text-gray-400">{L("The formal document adds the annexes at the end, like a proposal but without investment or acceptance. The attachments summary is a separate document, with no hours or amounts.",
+                "El documento formal agrega los anexos al final, como una propuesta pero sin inversión ni aceptación. El resumen de anexos es un documento aparte, sin horas ni montos.")}</p>
+            </div>
+          ))}
+        </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={!sel.length} onClick={() => openHtml(statusDocumentHtml(docArgs()))}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-gray-200 dark:border-white/15 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-50">
