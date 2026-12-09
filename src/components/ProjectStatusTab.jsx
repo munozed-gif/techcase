@@ -17,7 +17,14 @@ import {
 
 const fmtD = (d, es) => { if (!d) return "—"; try { return new Date(String(d).length === 10 ? `${d}T12:00:00` : d).toLocaleDateString(es ? "es" : "en", { day: "numeric", month: "short", year: "numeric" }); } catch { return d; } };
 
-export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpenCase, lang }) {
+// project.scope === "customer": the status of a customer over all its projects (project = { id: customer id, name:
+// customer name, scope: "customer" }, projectIds = its projects, each case carries project_name). Same view, its own
+// links (/customer-status/:token).
+export function ProjectStatusTab({ project, projectIds = null, auth, cases, stages, labelOf, onOpenCase, lang }) {
+  const isCust = project?.scope === "customer";
+  const linkCfg = isCust
+    ? { table: "customer_status_links", path: "customer-status", rpc: "customer_status_send", key: "customer_id" }
+    : { table: "project_status_links", path: "project-status", rpc: "project_status_send", key: "project_id" };
   const es = lang === "es";
   const L = (en, sp) => (es ? sp : en);
   const ss = useSystemSettings() ?? {};
@@ -44,15 +51,16 @@ export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpen
 
   async function loadW() {
     setLoadingW(true);
-    try { setWaiting(await loadWaiting(project.id, cases)); } catch { /* shown empty */ }
+    try { setWaiting(await loadWaiting(isCust ? (projectIds ?? []) : project.id, cases)); } catch { /* shown empty */ }
     setLoadingW(false);
   }
-  const loadLinks = () => supabase.from("project_status_links").select("*").eq("project_id", project.id).order("created_at", { ascending: false }).limit(20)
+  const loadLinks = () => supabase.from(linkCfg.table).select("*").eq(linkCfg.key, project.id).order("created_at", { ascending: false }).limit(20)
     .then(({ data }) => setLinks(data ?? []));
   useEffect(() => { loadW(); }, [project.id, cases.length]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     loadLinks();
-    if (project.customer_id) supabase.from("customers").select("name").eq("id", project.customer_id).maybeSingle().then(({ data }) => setCustomer(data?.name ?? null));
+    if (isCust) setCustomer(project.name);
+    else if (project.customer_id) supabase.from("customers").select("name").eq("id", project.customer_id).maybeSingle().then(({ data }) => setCustomer(data?.name ?? null));
     if (project.partner_id) supabase.from("partners").select("name").eq("id", project.partner_id).maybeSingle().then(({ data }) => setPartnerName(data?.name ?? null));
   }, [project.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -68,8 +76,8 @@ export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpen
   async function createLink() {
     if (!sel.length) throw new Error(L("Select at least one case.", "Seleccione al menos un caso."));
     const stagesSnap = Object.fromEntries(Object.entries(map).map(([k, v]) => [k, { label: v.label, color: v.color, order: v.order, terminal: v.terminal }]));
-    const { data, error } = await supabase.from("project_status_links").insert({
-      project_id: project.id, case_ids: sel.map(c => c.id), title: project.name, note: note.trim() || null,
+    const { data, error } = await supabase.from(linkCfg.table).insert({
+      [linkCfg.key]: project.id, case_ids: sel.map(c => c.id), title: project.name, note: note.trim() || null,
       platform: { name: settings.platform_name || "Arena Solutions Platform", lang, stages: stagesSnap, partner: partnerName },
     }).select().single();
     if (error) throw error;
@@ -86,10 +94,10 @@ export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpen
   }
   async function revoke(l) {
     if (!window.confirm(L("Revoke this link? The customer will not be able to open it.", "¿Revocar este enlace? El cliente ya no podrá abrirlo."))) return;
-    await supabase.from("project_status_links").update({ status: "revoked" }).eq("id", l.id);
+    await supabase.from(linkCfg.table).update({ status: "revoked" }).eq("id", l.id);
     loadLinks();
   }
-  const copy = async l => { try { await navigator.clipboard.writeText(`${window.location.origin}/project-status/${l.token}`); } catch { /* shown in the list */ } setCopied(l.id); setTimeout(() => setCopied(null), 2500); };
+  const copy = async l => { try { await navigator.clipboard.writeText(`${window.location.origin}/${linkCfg.path}/${l.token}`); } catch { /* shown in the list */ } setCopied(l.id); setTimeout(() => setCopied(null), 2500); };
 
   const tile = (label, value, color, Icon, onClick, active) => (
     <button type="button" key={label} onClick={onClick} disabled={!onClick}
@@ -152,6 +160,7 @@ export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpen
                     </button>
                     <span className="text-[10px] font-bold rounded-full px-2 py-0.5 border" style={{ color: st.color, borderColor: `${st.color}55`, background: `${st.color}14` }}>{st.label}</span>
                     {c.priority && <span className="text-[10px] text-gray-500">{priorityLabel(c.priority, es)}</span>}
+                    {isCust && c.project_name && <span className="text-[10px] text-gray-500 rounded bg-gray-100 dark:bg-white/10 px-1.5 py-0.5">{c.project_name}</span>}
                   </div>
                   <p className="text-[11px] text-gray-500 mt-0.5">
                     {c.consultants.length ? c.consultants.join(", ") : L("No consultant", "Sin consultor")}
@@ -203,9 +212,9 @@ export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpen
           <QuestionsSendCard key={send.key} target={{ area: null, link: send.link, count: sel.length }} caseData={{ id: null, title: project.name }}
             L={L} lang={lang} areas={[]} settings={settings} senderName={auth.profile?.full_name ?? ""}
             ensureLink={createLink} onClose={() => setSend(null)} onDone={loadLinks}
-            variant={{ table: "project_status_links", path: "project-status", rpc: "project_status_send", Icon: BarChart2, loadPeople,
+            variant={{ table: linkCfg.table, path: linkCfg.path, rpc: linkCfg.rpc, Icon: BarChart2, loadPeople,
               buildEmail: () => statusEmail({ project, cases: sel, map, waiting, lang, note, senderName: auth.profile?.full_name, platformName: settings.platform_name }),
-              title: L("Send the project status", "Enviar el estatus del proyecto"),
+              title: isCust ? L("Send the customer status", "Enviar el estatus del cliente") : L("Send the project status", "Enviar el estatus del proyecto"),
               subtitle: L(`${sel.length} cases · ${selSum.waitingItems.length} pending on the customer`, `${sel.length} casos · ${selSum.waitingItems.length} pendientes del cliente`),
               note: L("The page shows the selected cases as they are at each visit (live), with the totals per status and the link to everything that waits for the customer. Valid for 60 days.",
                 "La página muestra los casos seleccionados como estén en cada visita (en vivo), con los totales por estatus y el enlace a todo lo que espera del cliente. Vigente 60 días.") }} />
@@ -225,7 +234,7 @@ export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpen
                     : <span className="text-emerald-700 dark:text-emerald-300">{l.sent_at ? L("Sent", "Enviado") : L("Created, not e-mailed", "Creado, sin enviar por correo")}</span>}
                   {l.status !== "revoked" && (
                     <span className="ml-auto flex items-center gap-2">
-                      <a href={`/project-status/${l.token}`} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline inline-flex items-center gap-0.5"><ExternalLink size={11} />{L("Open", "Abrir")}</a>
+                      <a href={`/${linkCfg.path}/${l.token}`} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline inline-flex items-center gap-0.5"><ExternalLink size={11} />{L("Open", "Abrir")}</a>
                       <button type="button" onClick={() => copy(l)} className="text-blue-600 hover:underline inline-flex items-center gap-0.5"><Copy size={11} />{copied === l.id ? L("Copied", "Copiado") : L("Copy link", "Copiar enlace")}</button>
                       <button type="button" onClick={() => setSend({ link: l, key: Date.now() })} className="text-blue-600 hover:underline inline-flex items-center gap-0.5"><Mail size={11} />{L("Send", "Enviar")}</button>
                       <button type="button" onClick={() => revoke(l)} className="text-red-500 hover:underline">{L("Revoke", "Revocar")}</button>

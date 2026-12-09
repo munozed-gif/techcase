@@ -744,6 +744,8 @@ const _techReportMatch = typeof window !== 'undefined' && window.location.pathna
 const _cleanCoreMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/clean-core\/([0-9a-f-]{36})\/?$/);
 // Intercept /project-status/:token — status of the selected cases of a project for the customer (live, no login)
 const _projectStatusMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/project-status\/([0-9a-f-]{36})\/?$/);
+// Intercept /customer-status/:token — status of the selected cases of all the projects of a customer (live, no login)
+const _customerStatusMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/customer-status\/([0-9a-f-]{36})\/?$/);
 // Intercept /case-hours/:token — hours report of a case for the customer (live hours, no login)
 const _caseHoursMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/case-hours\/([0-9a-f-]{36})\/?$/);
 // /landing and /video — always the public landing (also for visitors who signed in before on this browser, who get
@@ -752,7 +754,7 @@ const _landingMatch = typeof window !== 'undefined' && window.location.pathname.
 // Visits to the pages of the links sent by e-mail (Settings → Visits → "Links sent").
 {
   const _linkKind = _reviewMatch ? 'review' : _approveMatch ? 'approve' : _questionsMatch ? 'questions' : _proposalMatch ? 'proposal'
-    : _techReportMatch ? 'tech_report' : _projectStatusMatch ? 'project_status' : _caseHoursMatch ? 'case_hours' : _prospectInviteMatch ? 'invite' : null;
+    : _techReportMatch ? 'tech_report' : _projectStatusMatch ? 'project_status' : _customerStatusMatch ? 'customer_status' : _caseHoursMatch ? 'case_hours' : _prospectInviteMatch ? 'invite' : null;
   if (_linkKind) trackLinkVisit(_linkKind);
 }
 
@@ -929,6 +931,7 @@ export default function App() {
   if (_techReportMatch) return withLegal(<TechReportView token={_techReportMatch[1]} />);
   if (_cleanCoreMatch) return withLegal(<CleanCoreReportView token={_cleanCoreMatch[1]} />);
   if (_projectStatusMatch) return withLegal(<ProjectStatusView token={_projectStatusMatch[1]} />);
+  if (_customerStatusMatch) return withLegal(<ProjectStatusView token={_customerStatusMatch[1]} scope="customer" />);
   if (_caseHoursMatch) return withLegal(<CaseHoursReportView token={_caseHoursMatch[1]} />);
   if (_landingMatch) return (
     <SystemSettingsProvider>

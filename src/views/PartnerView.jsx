@@ -3,7 +3,7 @@
 // administrators' review list (Settings → Partners).
 import { useEffect, useMemo, useState } from "react";
 import {
-  Building2, Check, CheckCircle2, Clock, CreditCard, Crown, Handshake, Layers, Mail, Pencil,
+  BarChart2, Building2, Check, CheckCircle2, Clock, CreditCard, Crown, Handshake, Layers, Mail, Pencil,
   Plus, RefreshCw, Rocket, Send, Server, Shield, ShieldAlert, UserPlus, Users, X, XCircle, Camera, Trash2, IdCard,
 } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
@@ -19,6 +19,7 @@ import { ServicePlansEditor } from "../components/ServicePlansEditor.jsx";
 import { useT } from "../i18n/index.jsx";
 import { SolutionsEditor } from "../components/SolutionsEditor.jsx";
 import { CustomerSlaModal } from "../components/SlaPanels.jsx";
+import { CustomerStatusPanel } from "../components/CustomerStatusPanel.jsx";
 import { CardCarousel } from "../components/CardCarousel.jsx";
 import { CustomerPersonBadges } from "../components/CustomerPersonBadges.jsx";
 import { loadCustomerDirectory, saveCustomerContacts } from "../lib/customerDirectory.js";
@@ -375,6 +376,7 @@ function CustomersTab({ partner, canManage, onChanged, auth }) {
   const { lang: slaLang } = useT();
   const [editing, setEditing] = useState(null);   // customer row or {} for new
   const [openId, setOpenId] = useState(null);
+  const [statusId, setStatusId] = useState(null);   // customer whose status (all its projects) is open
   const [nonce, setNonce] = useState(0);
   const [projectsBy, setProjectsBy] = useState({});
 
@@ -427,6 +429,11 @@ function CustomersTab({ partner, canManage, onChanged, auth }) {
             <button onClick={() => setSapFor(c)} className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1">
               <Server size={13} /><span className="whitespace-nowrap">SAP systems</span>
             </button>
+            <button onClick={() => setStatusId(statusId === c.id ? null : c.id)} disabled={!projectsBy[c.id]}
+              title={projectsBy[c.id] ? undefined : (slaLang === "es" ? "Sin proyectos" : "No projects")}
+              className={`text-xs font-semibold flex items-center gap-1 ${projectsBy[c.id] ? "text-blue-600 hover:underline" : "text-gray-300 cursor-default"}`}>
+              <BarChart2 size={13} />{slaLang === "es" ? "Estatus" : "Status"}
+            </button>
             <button onClick={() => setSlaFor(c)} className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1">
               <Shield size={13} />SLA{c.sla ? " ★" : ""}
             </button>
@@ -434,6 +441,11 @@ function CustomersTab({ partner, canManage, onChanged, auth }) {
             {canManage && <button onClick={() => setArchived(c, true)} className="text-xs text-gray-400 hover:text-red-600">Archive</button>}
             </div>
           </div>
+          {statusId === c.id && (
+            <div className="px-5 pb-4 border-t border-gray-100 pt-3">
+              <CustomerStatusPanel customer={c} partnerId={partner.id} auth={auth} />
+            </div>
+          )}
           {openId === c.id && (
             <div className="px-5 pb-4 border-t border-gray-100 pt-3">
               <CustomerUsers customer={c} canManage={canManage} partnerName={partner.name} />

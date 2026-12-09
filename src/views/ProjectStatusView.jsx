@@ -34,9 +34,17 @@ const T = {
     message: 'Mensaje del equipo', confidential: b => `Informe elaborado por ${b} para uso exclusivo del destinatario.`, waitingFor: 'Esperando por ustedes',
   },
 };
+// Customer status (/customer-status/:token): the same page over all the projects of a customer.
+const TC = {
+  en: { title: 'Customer status', page: 'Customer status', intro: 'Status of your cases across all your projects as they are now. The page updates on each visit while the link is valid.',
+        info: 'Customer information', projects: 'Projects' },
+  es: { title: 'Estatus del cliente', page: 'Estatus del cliente', intro: 'Estatus de sus casos en todos sus proyectos tal como están ahora. La página se actualiza en cada visita mientras el enlace esté vigente.',
+        info: 'Información del cliente', projects: 'Proyectos' },
+};
 const tile = "rounded-xl border border-white/15 bg-slate-700/40 p-3 shadow-sm";
 
-export default function ProjectStatusView({ token }) {
+export default function ProjectStatusView({ token, scope = 'project' }) {
+  const isCust = scope === 'customer';
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [slide, setSlide] = useState(null);
@@ -52,7 +60,7 @@ export default function ProjectStatusView({ token }) {
     return () => ro.disconnect();
   }, [!!data]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    supabase.rpc('project_status_by_token', { p_token: token }).then(({ data: d, error: e }) => {
+    supabase.rpc(isCust ? 'customer_status_by_token' : 'project_status_by_token', { p_token: token }).then(({ data: d, error: e }) => {
       if (e || !d || d.expired) { setError(true); return; }
       setData(d);
     });
@@ -64,7 +72,7 @@ export default function ProjectStatusView({ token }) {
     const nav = (typeof navigator !== 'undefined' ? navigator.language : 'es').split('-')[0];
     return T[nav] ? nav : 'es';
   })();
-  const L = T[lang];
+  const L = isCust ? { ...T[lang], ...TC[lang] } : T[lang];
   const es = lang === 'es';
   const loc = es ? 'es' : 'en';
   const shell = { ...(dark ? BG : BG_LIGHT), height: '100dvh', overflow: 'hidden', display: 'flex' };
@@ -91,7 +99,9 @@ export default function ProjectStatusView({ token }) {
   const fmtD = iso => { if (!iso) return null; try { return new Date(String(iso).length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString(loc, { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return iso; } };
   const daysLeft = data.expires_at ? Math.ceil((new Date(data.expires_at) - Date.now()) / 86400000) : null;
   const infoRows = [
-    [L.project, data.project?.name], [L.customer, data.project?.customer], [L.total, String(s.total)],
+    ...(isCust ? [[L.customer, data.project?.customer], [L.projects, (data.project?.projects ?? []).join(', ') || null]]
+      : [[L.project, data.project?.name], [L.customer, data.project?.customer]]),
+    [L.total, String(s.total)],
     [L.from, data.creator_name], [L.sentOn, fmtD(data.sent_at || data.created_at)],
     [L.validUntil, data.expires_at ? `${fmtD(data.expires_at)}${daysLeft !== null ? ` (${Math.max(daysLeft, 0)} d)` : ''}` : null],
   ].filter(([, v]) => v);
@@ -101,7 +111,7 @@ export default function ProjectStatusView({ token }) {
       className="flex items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 hover:bg-amber-500/15 transition">
       <Hourglass size={16} className="text-amber-300 flex-shrink-0" />
       <span className="min-w-0 flex-1">
-        {c && <span className="block text-xs text-slate-400 truncate">{c.title}</span>}
+        {c && <span className="block text-xs text-slate-400 truncate">{c.title}{c.project_name ? ` · ${c.project_name}` : ''}</span>}
         <span className="block text-sm font-semibold text-slate-100">{waitingText(w, es)}</span>
         <span className="block text-[11px] text-slate-400">{L.since} {fmtD(w.since)}{w.expires_at ? ` · ${L.until} ${fmtD(w.expires_at)}` : ''}</span>
       </span>
@@ -146,7 +156,8 @@ export default function ProjectStatusView({ token }) {
           return (
             <div key={c.id} className={tile}>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-slate-100 flex-1 min-w-0 break-words">{c.title}</span>
+                <span className="text-sm font-semibold text-slate-100 flex-1 min-w-0 break-words">{c.title}
+                  {c.project_name && <span className="block text-[11px] font-normal text-slate-400">{c.project_name}</span>}</span>
                 {pill(st)}
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-1 mt-1.5 text-[11px]">
