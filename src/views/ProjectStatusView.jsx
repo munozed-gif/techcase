@@ -3,7 +3,7 @@
 // result to accept, technical tests report, spec review, proposal). Live: the cases as they are at each visit.
 // Same look as the questions link, the technical tests report and the Clean Core report.
 import { useState, useEffect, useRef } from "react";
-import { AlertCircle, BarChart2, Download, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FileText, FolderOpen, Hourglass, ListChecks, Loader2, MessageSquare, Paperclip, ScrollText } from "lucide-react";
+import { AlertCircle, BarChart2, Download, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FileSpreadsheet, FileText, FolderOpen, Hourglass, ListChecks, Loader2, MessageSquare, Paperclip, ScrollText } from "lucide-react";
 import { docLinkClick, openHtml } from "../lib/openDoc.js";
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
@@ -12,6 +12,7 @@ import { Tm } from "../components/BrandMark.jsx";
 import { CardCarousel } from "../components/CardCarousel.jsx";
 import { BG, BG_LIGHT, LIGHT_CSS, SIDEBAR_BG, usePublicTheme } from "../components/PublicPageTheme.js";
 import { CasePhaseBreakdown } from "../components/CasePhaseBreakdown.jsx";
+import { xlsxToHtmlSheets } from "../lib/xlsxPreview.js";
 import { stageOf, summarize, waitingText, WAITING_KINDS, priorityLabel, hoursSummary } from "../lib/projectStatus.js";
 
 const T = {
@@ -44,6 +45,63 @@ const TC = {
         info: 'Información del cliente', projects: 'Proyectos' },
 };
 const tile = "rounded-xl border border-white/15 bg-slate-700/40 p-3 shadow-sm";
+
+// The customer's hours report (an .xlsx of the link) shown as a page, with its download in the customer's format.
+const XP_CSS = `.xp{border-collapse:collapse;font:12px/1.35 Calibri,'Segoe UI',system-ui,sans-serif;color:#111827;table-layout:fixed}
+.xp td{border:1px solid #e5e7eb;padding:3px 6px;vertical-align:middle;white-space:pre-wrap;overflow-wrap:anywhere}
+.xp td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.xp td.b{font-weight:700}
+.xp td.th{background:#1f3a68;color:#fff;font-weight:700;border-color:#1f3a68}.xp tr:nth-child(even) td.td{background:#f3f6fb}
+.xp td.h{font-size:16px;font-weight:700;color:#1f3a68;text-align:center}`;
+function HoursReport({ downloads, fileUrl, customer, es }) {
+  const [idx, setIdx] = useState(0);
+  const [state, setState] = useState({});
+  const [tab, setTab] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    setState({ loading: true }); setTab(0);
+    (async () => {
+      const r = await fetch(`${fileUrl(idx)}&mode=url`);
+      if (!r.ok) throw new Error(es ? 'El archivo ya no está disponible.' : 'The file is no longer available.');
+      const { url } = await r.json();
+      const f = await fetch(url);
+      if (!f.ok) throw new Error(es ? 'No se pudo leer el archivo.' : 'Could not read the file.');
+      return xlsxToHtmlSheets(await f.arrayBuffer());
+    })().then(sheets => alive && setState({ sheets }), e => alive && setState({ error: e?.message ?? String(e) }));
+    return () => { alive = false; };
+  }, [idx]); // eslint-disable-line react-hooks/exhaustive-deps
+  const d = downloads[idx];
+  return (
+    <div className="space-y-3">
+      <style>{XP_CSS}</style>
+      <div className="flex flex-wrap items-center gap-2">
+        {downloads.length > 1 ? (
+          <select value={idx} onChange={e => setIdx(Number(e.target.value))} className="text-sm rounded-lg border border-white/15 bg-slate-800 px-2 py-1.5 text-slate-100 max-w-full">
+            {downloads.map((x, i) => <option key={i} value={i}>{x.name}</option>)}
+          </select>
+        ) : <p className="text-sm font-semibold text-slate-100 break-all flex items-center gap-2"><FileSpreadsheet size={16} className="text-emerald-300 flex-shrink-0" />{d.name}</p>}
+        <a href={fileUrl(idx)} className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700">
+          <Download size={14} />{es ? `Descargar en formato ${customer || 'del cliente'} (.xlsx)` : `Download in ${customer || 'your'} format (.xlsx)`}</a>
+      </div>
+      {state.loading && <div className="flex items-center gap-2 text-sm text-slate-400"><Loader2 size={14} className="animate-spin" />{es ? 'Cargando el reporte…' : 'Loading the report…'}</div>}
+      {state.error && <p className="text-sm text-amber-300">{state.error}</p>}
+      {state.sheets && (
+        <>
+          {state.sheets.length > 1 && (
+            <div className="flex gap-1">
+              {state.sheets.map((s, i) => (
+                <button key={s.name} type="button" onClick={() => setTab(i)}
+                  className={`text-xs font-semibold rounded-full px-3 py-1 border ${i === tab ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200' : 'border-white/15 text-slate-300 hover:bg-white/5'}`}>{s.name}</button>
+              ))}
+            </div>
+          )}
+          <div className="rounded-xl bg-white p-3 overflow-auto" style={{ maxHeight: '70vh' }}
+            dangerouslySetInnerHTML={{ __html: state.sheets[tab]?.html ?? '' }} />
+          <p className="text-[11px] text-slate-500">{es ? 'Vista del archivo tal como se genera en su formato. Para guardarlo, use Descargar.' : 'View of the file as generated in your format. Use Download to save it.'}</p>
+        </>
+      )}
+    </div>
+  );
+}
 
 export default function ProjectStatusView({ token, scope = 'project' }) {
   const isCust = scope === 'customer';
@@ -279,6 +337,9 @@ export default function ProjectStatusView({ token, scope = 'project' }) {
         {s.waitingItems.map(w => waitLink(w, w.case))}
       </div>
     ) },
+    ...((data.platform?.downloads ?? []).length ? [{ id: 'hours', label: lang === 'es' ? 'Reporte de horas' : 'Hours report', Icon: FileSpreadsheet, content: (
+      <HoursReport downloads={data.platform.downloads} fileUrl={fileUrl} customer={data.project?.customer} es={lang === 'es'} />
+    ) }] : []),
     ...(annexCases.length || data.platform?.summary_html ? [{ id: 'annex', label: A.title, Icon: Paperclip, content: (
       // Like the proposal's attachments: the technical summary, then one card per case with its Clean Core result
       // (non-technical), a button for its functional spec (Spec D), a button to answer its questions and its documents.
