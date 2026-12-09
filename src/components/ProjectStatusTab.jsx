@@ -8,7 +8,7 @@ import { supabase } from "../lib/supabase.js";
 import { openHtml } from "../lib/openDoc.js";
 import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
 import { CasePhaseBreakdown, loadCaseActivityRows, progressFromRows } from "./CasePhaseBreakdown.jsx";
-import { findCustomerFormats, loadMonthEntries, fillHoursTemplate, monthNameEs } from "../lib/customerHoursFormat.js";
+import { findCustomerFormats, loadMonthEntries, fillHoursTemplate, monthNameEs, periodLabelEs } from "../lib/customerHoursFormat.js";
 import { RecipientsLine } from "./CleanCoreCheckPanel.jsx";
 import { loadCustomerDirectory } from "../lib/customerDirectory.js";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
@@ -226,39 +226,41 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
   const formats = useMemo(() => findCustomerFormats(settings.project_docs ?? {}, formatProjectIds), [settings.project_docs, formatProjectIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
   const [formatUrl, setFormatUrl] = useState(null);
   const chosenFormat = formats.find(f => f.url === formatUrl) ?? formats.find(f => f.suggested) ?? null;
-  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  // "" = every billable hour of the selected cases (the same total as the formal document and the presentation).
+  const [month, setMonth] = useState("");
   const [fmtResult, setFmtResult] = useState(null);     // { files: [{ name, hours, rows }] } | { error } | { empty }
   const [askFormat, setAskFormat] = useState(false);    // before sending the link: ask for the customer's format
   async function generateCustomerFormat() {
     if (!chosenFormat) return false;
     setBuilding("format"); setFmtResult(null);
     try {
-      const [y, m] = month.split("-").map(Number);
+      const [y, m] = month ? month.split("-").map(Number) : [null, null];
       const entries = await loadMonthEntries(sel, y, m);
       if (!entries.length) { setFmtResult({ empty: true }); setBuilding(null); return false; }
       const res = await fetch(chosenFormat.url);
       if (!res.ok) throw new Error(L("Could not read the customer's template.", "No se pudo leer la plantilla del cliente."));
       const buf = await res.arrayBuffer();
-      const byConsultant = {};
-      for (const e of entries) (byConsultant[e.consultant || "—"] = byConsultant[e.consultant || "—"] ?? []).push(e);
+      // One file with every consultant's hours: its total matches the project's registered hours.
+      const consultants = [...new Set(entries.map(e => e.consultant || "—"))];
+      const period = month ? `${monthNameEs(m)} ${y}` : periodLabelEs(entries);
+      const lastYear = Number(String(entries[entries.length - 1].date).slice(0, 4));
+      const out = await fillHoursTemplate(buf, { consultant: consultants, entries, month: m ?? 12, year: y ?? lastYear, period: month ? null : period });
       const base = chosenFormat.name.replace(/\.xls[xm]$/i, "");
-      const files = [];
-      for (const [name, list] of Object.entries(byConsultant)) {
-        const out = await fillHoursTemplate(buf, { consultant: name, entries: list, month: m, year: y });
-        const fileName = `${base} - ${name} - ${monthNameEs(m)} ${y}.xlsx`;
-        const url = URL.createObjectURL(out.content);
-        const a = document.createElement("a"); a.href = url; a.download = fileName; document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
-        // Kept in the private "status-reports" bucket: the e-mail and the status page link to it, and it downloads only
-        // while the status link is valid (status-report-file function).
-        let stored = null;
-        try {
-          const key = `${project.id}/${Date.now()}-${fileName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-          const { error: upErr } = await supabase.storage.from("status-reports").upload(key, out.content, { upsert: false, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-          if (!upErr) stored = `status-reports/${key}`;
-        } catch { /* the file was downloaded anyway */ }
-        files.push({ name: fileName, path: stored, consultant: name, rows: list.length, hours: Math.round(list.reduce((s2, e) => s2 + e.hours, 0) * 10) / 10 });
-      }
+      const fileName = `${base} - ${period}.xlsx`;
+      const url = URL.createObjectURL(out.content);
+      const a = document.createElement("a"); a.href = url; a.download = fileName; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      // Kept in the private "status-reports" bucket: the e-mail and the status page link to it, and it downloads only
+      // while the status link is valid (status-report-file function).
+      let stored = null;
+      try {
+        const key = `${project.id}/${Date.now()}-${fileName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+        const { error: upErr } = await supabase.storage.from("status-reports").upload(key, out.content, { upsert: false, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+        if (!upErr) stored = `status-reports/${key}`;
+      } catch { /* the file was downloaded anyway */ }
+      const r1 = n => Math.round(n * 100) / 100;
+      const byConsultant = consultants.map(c => { const l = entries.filter(e => (e.consultant || "—") === c); return { consultant: c, rows: l.length, hours: r1(l.reduce((t, e) => t + e.hours, 0)) }; });
+      const files = [{ name: fileName, path: stored, consultant: consultants.join(", "), rows: entries.length, hours: r1(entries.reduce((t, e) => t + e.hours, 0)), byConsultant }];
       setFmtResult({ files });
       setBuilding(null);
       return true;
@@ -498,7 +500,11 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
               <select value={chosenFormat?.url ?? ""} onChange={e => setFormatUrl(e.target.value)} className="text-xs border border-gray-200 dark:border-white/15 rounded-lg px-2 py-1.5 bg-white dark:bg-gray-900 max-w-xs">
                 {formats.map(f => <option key={f.url} value={f.url}>{f.name}{f.label ? ` · ${f.label}` : ""}</option>)}
               </select>
-              <input type="month" value={month} onChange={e => setMonth(e.target.value)} className="text-xs border border-gray-200 dark:border-white/15 rounded-lg px-2 py-1 bg-white dark:bg-gray-900" />
+              <select value={month ? "month" : "all"} onChange={e => setMonth(e.target.value === "all" ? "" : new Date().toISOString().slice(0, 7))} className="text-xs border border-gray-200 dark:border-white/15 rounded-lg px-2 py-1.5 bg-white dark:bg-gray-900">
+                <option value="all">{L("Whole project (all hours)", "Todo el proyecto (todas las horas)")}</option>
+                <option value="month">{L("One month", "Un mes")}</option>
+              </select>
+              {month && <input type="month" value={month} onChange={e => setMonth(e.target.value || "")} className="text-xs border border-gray-200 dark:border-white/15 rounded-lg px-2 py-1 bg-white dark:bg-gray-900" />}
               <button type="button" disabled={!sel.length || building === "format"} onClick={generateCustomerFormat}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50">
                 {building === "format" ? <Loader2 size={13} className="animate-spin" /> : <FileSpreadsheet size={13} />}{L("Generate", "Generar")}
@@ -509,21 +515,21 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
               "El proyecto no tiene adjunto un formato de reporte de horas del cliente. Si el cliente tiene uno, adjúntalo en Documentos del proyecto (un .xlsx con la etiqueta «Formato de reporte de horas») y aparecerá aquí.")}</p>
           )}
           {fmtResult?.files && (
-            <p className="text-[11px] text-emerald-700 dark:text-emerald-300">{L("Downloaded", "Descargados")}: {fmtResult.files.map(f => `${f.consultant} (${f.hours} h, ${f.rows} ${L("rows", "registros")})`).join(" · ")}
+            <p className="text-[11px] text-emerald-700 dark:text-emerald-300">{L("Downloaded", "Descargado")}: {fmtResult.files.map(f => `${f.hours} h, ${f.rows} ${L("rows", "registros")} (${(f.byConsultant ?? []).map(c => `${c.consultant} ${c.hours} h`).join(", ") || f.consultant})`).join(" · ")}
               {fmtResult.files.some(f => f.path) ? ` · ${L("the e-mail and the status page will link to them while the link is valid", "el correo y la página de estatus incluirán el enlace para descargarlos mientras el enlace esté vigente")}` : ` · ${L("could not be stored: attach them to the e-mail", "no se pudieron guardar: adjúntalos al correo")}`}</p>
           )}
-          {fmtResult?.empty && <p className="text-[11px] text-amber-700 dark:text-amber-300">{L("No billable hours in that month for the selected cases.", "No hay horas facturables en ese mes para los casos seleccionados.")}</p>}
+          {fmtResult?.empty && <p className="text-[11px] text-amber-700 dark:text-amber-300">{month ? L("No billable hours in that month for the selected cases.", "No hay horas facturables en ese mes para los casos seleccionados.") : L("No billable hours for the selected cases.", "No hay horas facturables para los casos seleccionados.")}</p>}
           {fmtResult?.error && <p className="text-[11px] text-red-600">{fmtResult.error}</p>}
-          <p className="text-[10px] text-gray-400">{L("One file per consultant with the billable hours of the month, in the customer's template (its sheets, styles and formulas kept). Attach it to the e-mail or send it to the customer.",
-            "Un archivo por consultor con las horas facturables del mes en la plantilla del cliente (se conservan sus hojas, estilos y fórmulas). Adjúntalo al correo o envíaselo al cliente.")}</p>
+          <p className="text-[10px] text-gray-400">{L("One file with the billable hours of every consultant (the whole project, as in the formal document and the presentation, or one month), in the customer's template (its sheets, styles and formulas kept). Attach it to the e-mail or send it to the customer.",
+            "Un archivo con las horas facturables de todos los consultores (todo el proyecto, como en el documento formal y la presentación, o un mes), en la plantilla del cliente (se conservan sus hojas, estilos y fórmulas). Adjúntalo al correo o envíaselo al cliente.")}</p>
         </div>
 
         {/* Before sending the link: the customer's hours format */}
         {askFormat && (
           <div className="rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 p-3 space-y-2">
             {formats.length ? (
-              <p className="text-sm text-amber-900 dark:text-amber-200">{L(`${customer || project.name} has its own hours report format (${chosenFormat?.name}). Generate the report of ${monthNameEs(Number(month.split("-")[1]))} ${month.split("-")[0]} in that format before sending the link?`,
-                `${customer || project.name} tiene su propio formato de reporte de horas (${chosenFormat?.name}). ¿Generar el reporte de ${monthNameEs(Number(month.split("-")[1]))} ${month.split("-")[0]} en ese formato antes de enviar el enlace?`)}</p>
+              <p className="text-sm text-amber-900 dark:text-amber-200">{L(`${customer || project.name} has its own hours report format (${chosenFormat?.name}). Generate the report of ${month ? `${monthNameEs(Number(month.split("-")[1]))} ${month.split("-")[0]}` : "the whole project"} in that format before sending the link?`,
+                `${customer || project.name} tiene su propio formato de reporte de horas (${chosenFormat?.name}). ¿Generar el reporte de ${month ? `${monthNameEs(Number(month.split("-")[1]))} ${month.split("-")[0]}` : "todo el proyecto"} en ese formato antes de enviar el enlace?`)}</p>
             ) : (
               <p className="text-sm text-amber-900 dark:text-amber-200">{L("Does the customer use its own hours report format? If so, attach it in the project's Documents first so the report goes in that format.",
                 "¿El cliente usa un formato propio de reporte de horas? Si es así, adjúntalo primero en Documentos del proyecto para que el reporte vaya en ese formato.")}</p>

@@ -39,15 +39,19 @@ export function findCustomerFormats(projectDocs, projectIds) {
   return out.sort((a, b) => Number(b.suggested) - Number(a.suggested));
 }
 
-/** Billable time entries of the cases in a month, with what the template needs. */
+/** Billable time entries of the cases in a month (all of them when year / month are not given), with what the template needs. */
 export async function loadMonthEntries(cases, year, month) {
   const ids = cases.map(c => c.id);
   if (!ids.length) return [];
-  const from = `${year}-${String(month).padStart(2, "0")}-01`;
-  const to = month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, "0")}-01`;
-  const { data: tes, error } = await supabase.from("time_entries")
+  let q = supabase.from("time_entries")
     .select("id, date, hours, description, is_billable, activity_id, case_id, consultant_id, consultant:consultant_id(full_name)")
-    .in("case_id", ids).gte("date", from).lt("date", to).order("date");
+    .in("case_id", ids);
+  if (year && month) {
+    const from = `${year}-${String(month).padStart(2, "0")}-01`;
+    const to = month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, "0")}-01`;
+    q = q.gte("date", from).lt("date", to);
+  }
+  const { data: tes, error } = await q.order("date");
   if (error) throw error;
   const rows = (tes ?? []).filter(e => e.is_billable !== false && Number(e.hours) > 0);
   const actIds = [...new Set(rows.map(e => e.activity_id).filter(Boolean))];
@@ -137,7 +141,18 @@ const FIELD = [
  * Fills a copy of the customer's template with the entries of one consultant in one month.
  * Returns { blob/arrayBuffer (per `as`), filled: number of rows, warnings: [] }.
  */
-export async function fillHoursTemplate(templateBuf, { consultant, entries, month, year, as = "blob" }) {
+/** Name of the period of some entries: "Diciembre 2026", "Noviembre – Diciembre 2026", "Noviembre 2026 – Enero 2027". */
+export function periodLabelEs(entries) {
+  const ds = (entries ?? []).map(e => String(e.date).slice(0, 7)).filter(Boolean).sort();
+  if (!ds.length) return "";
+  const [y1, m1] = ds[0].split("-").map(Number), [y2, m2] = ds[ds.length - 1].split("-").map(Number);
+  if (y1 === y2 && m1 === m2) return `${monthNameEs(m1)} ${y1}`;
+  return y1 === y2 ? `${monthNameEs(m1)} – ${monthNameEs(m2)} ${y2}` : `${monthNameEs(m1)} ${y1} – ${monthNameEs(m2)} ${y2}`;
+}
+
+// consultant: one name or a list (a report with the hours of every consultant); period: the text for "Mes" and the
+// report title when it is not a single month (e.g. the whole project).
+export async function fillHoursTemplate(templateBuf, { consultant, entries, month, year, period = null, as = "blob" }) {
   const zip = await JSZip.loadAsync(templateBuf);
   const warnings = [];
   const read = p => zip.file(p)?.async("string");
@@ -203,7 +218,7 @@ export async function fillHoursTemplate(templateBuf, { consultant, entries, mont
   });
 
   // 3 · Header values next to their labels (above the table).
-  const consultantLine = await consultantLabel(zip, sheets, sst, consultant);
+  const consultantLine = (await Promise.all((Array.isArray(consultant) ? consultant : [consultant]).map(c => consultantLabel(zip, sheets, sst, c)))).join(", ");
   for (const row of keep.filter(r => r.r < headerRow)) {
     for (let i = 0; i < row.cells.length; i++) {
       const text = cellText(row.cells[i].xml, sst).trim();
@@ -211,7 +226,7 @@ export async function fillHoursTemplate(templateBuf, { consultant, entries, mont
       if (!next || !text) continue;
       const nextRef = next.ref, s = styleOf(next.xml);
       if (/^(consultor|consultant|recurso)\s*:?$/i.test(text)) setCellValue(row, nextRef, strCell(nextRef, s, consultantLine));
-      else if (/^(mes|month)\s*:?$/i.test(text)) setCellValue(row, nextRef, strCell(nextRef, s, monthNameEs(month)));
+      else if (/^(mes|month)\s*:?$/i.test(text)) setCellValue(row, nextRef, strCell(nextRef, s, period || monthNameEs(month)));
       else if (/^(ejercicio|a[ñn]o|year)\s*:?$/i.test(text)) setCellValue(row, nextRef, numCell(nextRef, s, year));
     }
   }
@@ -228,7 +243,7 @@ export async function fillHoursTemplate(templateBuf, { consultant, entries, mont
     if (sh.path === target.sheet.path) continue;
     const xml = await read(sh.path);
     if (!xml || !/Tabla|\[/.test(xml) || !/<f>/.test(xml)) continue;
-    const out = rebuildSummary(xml, sst, sorted, month, year);
+    const out = rebuildSummary(xml, sst, sorted, month, year, period);
     if (out) zip.file(sh.path, dropCachedValues(out));
   }
 
@@ -262,7 +277,7 @@ async function consultantLabel(zip, sheets, sst, name) {
   return `${name} / Consultor`;
 }
 
-function rebuildSummary(xml, sst, entries, month, year) {
+function rebuildSummary(xml, sst, entries, month, year, period = null) {
   const parsed = parseRows(xml);
   if (parsed.empty || !parsed.rows.length) return null;
   const txt = c => cellText(c.xml, sst).trim();
@@ -290,7 +305,7 @@ function rebuildSummary(xml, sst, entries, month, year) {
       pushRow(row, row.r + delta, (c, nr) => {
         const t = txt(c);
         const col = splitRef(c.ref).col;
-        if (/reporte de horas|hours report/i.test(t)) return strCell(`${col}${nr}`, styleOf(c.xml), `Reporte de horas ${monthNameEs(month)} ${year}`);
+        if (/reporte de horas|hours report/i.test(t)) return strCell(`${col}${nr}`, styleOf(c.xml), `Reporte de horas ${period || `${monthNameEs(month)} ${year}`}`);
         return c.xml.replace(/\br="([A-Z]+)\d+"/, `r="$1${nr}"`).replace(/<f>([\s\S]*?)<\/f>/, (m0, f) => `<f>${f}</f>`);
       });
     }
