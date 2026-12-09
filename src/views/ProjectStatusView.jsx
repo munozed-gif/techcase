@@ -47,11 +47,14 @@ const TC = {
 const tile = "rounded-xl border border-white/15 bg-slate-700/40 p-3 shadow-sm";
 
 // The customer's hours report (an .xlsx of the link) shown as a page, with its download in the customer's format.
-const XP_CSS = `.xp{border-collapse:collapse;font:12px/1.35 Calibri,'Segoe UI',system-ui,sans-serif;color:#111827;table-layout:fixed}
-.xp td{border:1px solid #e5e7eb;padding:3px 6px;vertical-align:middle;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal}
+const XP_CSS = `.xp-wrap{background:#ffffff !important}.arena-dark .xp-wrap{background:#0f172a !important;border:1px solid rgba(255,255,255,.1)}
+.xp{border-collapse:collapse;font:12px/1.35 Calibri,'Segoe UI',system-ui,sans-serif;table-layout:fixed}
+.xp td{border:1px solid #e5e7eb !important;padding:3px 6px;vertical-align:middle;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;background:transparent !important;color:#111827 !important}
+.arena-dark .xp td{border-color:rgba(255,255,255,.1) !important;color:#e2e8f0 !important}
 .xp td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.xp td.b{font-weight:700}
-.xp td.th{background:#1f3a68;color:#fff;font-weight:700;border-color:#1f3a68}.xp tr:nth-child(even) td.td{background:#f3f6fb}
-.xp td.h{font-size:16px;font-weight:700;color:#1f3a68;text-align:center}`;
+.xp td.th,.arena-dark .xp td.th{background:#1f3a68 !important;color:#fff !important;font-weight:700;border-color:#1f3a68 !important}
+.xp tr:nth-child(even) td.td{background:#f3f6fb !important}.arena-dark .xp tr:nth-child(even) td.td{background:rgba(255,255,255,.05) !important}
+.xp td.h{font-size:16px;font-weight:700;color:#1f3a68 !important;text-align:center}.arena-dark .xp td.h{color:#93c5fd !important}`;
 function HoursReport({ downloads, fileUrl, customer, es }) {
   const [idx, setIdx] = useState(0);
   const [state, setState] = useState({});
@@ -94,7 +97,7 @@ function HoursReport({ downloads, fileUrl, customer, es }) {
               ))}
             </div>
           )}
-          <div className="rounded-xl bg-white p-3 overflow-auto" style={{ maxHeight: '70vh' }}
+          <div className="xp-wrap rounded-xl p-3 overflow-auto" style={{ maxHeight: '70vh' }}
             dangerouslySetInnerHTML={{ __html: state.sheets[tab]?.html ?? '' }} />
           <p className="text-[11px] text-slate-500">{es ? 'Vista del archivo tal como se genera en su formato. Para guardarlo, use Descargar.' : 'View of the file as generated in your format. Use Download to save it.'}</p>
         </>
