@@ -621,12 +621,14 @@ function stagePromptExtras(settings, stage) {
 //    service binding; otherwise ADT's wizard generates it with its whole RAP stack → manual;
 //  - SAP standard objects that are only read (CDS views, tables, BAPIs, /SAPNAMESPACE/ objects) → excluded.
 // Returns { aiCapable?, status?, prefix } to apply, or null.
-function blueprintObjectRule(name, type, customNamespace = '') {
+function blueprintObjectRule(name, type, customNamespace = '', description = '') {
   const n = String(name ?? '').trim().toUpperCase();
   const ns = String(customNamespace ?? '').trim().toUpperCase().replace(/^\/|\/$/g, '');
   const custom = /^(Z|Y)/.test(n) || (ns && n.startsWith(`/${ns}/`));
   if (/^(ZZ1_|YY1_)/.test(n)) return { aiCapable: false, prefix: '[Manual] Campo personalizado de clave de usuario: se crea o mantiene en la app Campos personalizados, no por ADT. ' };
   if (type === 'enhancement') return { aiCapable: false, prefix: '[Manual en SE24/ADT] Implementación de mejora: crear la ampliación (post-método o plug-in al inicio del método) en la clase y el método estándar indicados; su código lo escribe el pipeline (objeto ' + n + '_CODE). ' };
+  // Classic BAdIs (SE18, e.g. EVAL_SCHEDCOND_PPF / EXEC_METHODCALL_PPF): their implementations (SXCI) are made in SE19 only.
+  if (type === 'badi' && /BAdI cl[aá]sica|classic BAdI/i.test(String(description ?? ''))) return { aiCapable: false, prefix: '[Manual en SE19] BAdI clásica: ADT no crea implementaciones de BAdI clásicas (SXCI). Crearla en SE19 → Implementación clásica, con la BAdI y el filtro indicados, y asignar la clase implementadora que genera el pipeline. ' };
   if (/^(Z|Y)\w*BCO_/.test(n) && type !== 'bc_object') return { aiCapable: false, prefix: '[Manual en ADT] Business Configuration: se crea con el asistente de ADT (Generate ABAP Repository Objects → Business Configuration Maintenance Object), que genera sus tablas draft, vistas, comportamiento, clase y servicio. ' };
   if (type !== 'config' && n && !custom) return { aiCapable: false, status: 'skipped', prefix: '[Excluido] Objeto estándar de SAP: solo se lee, no se crea ni se modifica. ' };
   return null;
@@ -639,7 +641,7 @@ Rules for the list:
 - Do NOT include SAP standard objects that are only read or called (CDS views, standard tables, BAPIs, standard classes): mention them in the description of the object that uses them.
 - Key-user custom fields (ZZ1_*, YY1_*) are created in the Custom Fields app: include them with type "config".
 - Objects the specification marks "Modify" / "Modificar" ALREADY EXIST in SAP: keep their exact SAP name and start the description with "[Modificar existente] " followed by what changes. Objects marked "Reuse" / "Reutilizar" are used as is: do NOT list them; mention them in the description of the objects that use them.
-- For a BAdI, add TWO objects: the BAdI implementation (type "badi", named as in the spec) AND its implementing class (type "class"), whose description states the BAdI, its enhancement spot, the interface, the method to implement and the logic (filters, what it reads and which fields it sets). The BAdI implementation depends on its class; its description states the enhancement spot, the BAdI definition and the implementing class by their exact names.
+- For a BAdI, add TWO objects: the BAdI implementation (type "badi", named as in the spec) AND its implementing class (type "class"), whose description states the BAdI, its enhancement spot, the interface, the method to implement and the logic (filters, what it reads and which fields it sets). The BAdI implementation depends on its class; its description states the enhancement spot, the BAdI definition and the implementing class by their exact names. For a CLASSIC BAdI (defined in SE18, without an enhancement spot, e.g. EVAL_SCHEDCOND_PPF, EXEC_METHODCALL_PPF), its description starts with \"BAdI clásica\" and states the BAdI and the filter value.
 - For an implicit enhancement or a class enhancement of a standard object (post-method / pre-method / source code plug-in), add TWO objects: (1) the enhancement implementation, type "enhancement", named as in the spec (e.g. ZXX_EI_...): created BY HAND in SE24 / ADT on the standard class and method — its description states the class, the method, the kind (post-method, or plug-in at the START of the method) and the package / transport; (2) its code, type "enhancement_code", named <name of (1)>_CODE, depending on (1): the pipeline writes the body by ADT — its description states the enhanced class and method, the parameters it uses and the logic.
 - RAP / Fiori Elements apps (S/4HANA): do NOT use the type "odata". List each customer object of the stack with its own type, in this order: "cds_view" (interface / root views ZI_ / ZR_, then projection views ZC_), "behavior_def" (one per root view and one per projection, named exactly as the view it belongs to), "behavior_pool" (the implementation class ZBP_<root view>, only when the behavior has validations, determinations, actions or an unmanaged save), "metadata_ext" (UI annotations of the projection, named as the projection), "service_def" (ZUI_ / ZAPI_ …), "service_binding" (named as the service definition with _O4 / _O2; its description states the service definition, the OData version V4 / V2 and UI or Web API). Each description states the fields, keys, associations / compositions, the draft / ETag / numbering choices and the logic, so the source can be generated from it. Standard CDS views that are only read are NOT listed.
 - Application log objects (CL_BALI_LOG / BAL logs, e.g. ZXXLG_*): type "app_log_object" (name max 20 characters); its description lists its subobjects (name max 20 characters) with a short text each.
@@ -6900,7 +6902,7 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
         const id = prev?.id ?? crypto.randomUUID();
         nameToId[item.name] = id;
         const _objMode = _bpObjTypes[_resolvedType] ?? (item.aiCapable ? 'ai-generate' : 'manual');
-        const _rule = blueprintObjectRule(item.name, _resolvedType, resolveAbapStandards(settings, caseData.client_id, caseData.project_id, caseData.id)?.namespacePrefix);
+        const _rule = blueprintObjectRule(item.name, _resolvedType, resolveAbapStandards(settings, caseData.client_id, caseData.project_id, caseData.id)?.namespacePrefix, item.description);
         return {
           id,
           name: item.name,
@@ -7002,7 +7004,7 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
         nameToId[item.name] = id;
         const _resolvedType = BP_TYPES[item.type] ? item.type : 'program';
         const _objMode = _nlObjTypes[_resolvedType] ?? (item.aiCapable ? 'ai-generate' : 'manual');
-        const _rule = blueprintObjectRule(item.name, _resolvedType, resolveAbapStandards(settings, caseData.client_id, caseData.project_id, caseData.id)?.namespacePrefix);
+        const _rule = blueprintObjectRule(item.name, _resolvedType, resolveAbapStandards(settings, caseData.client_id, caseData.project_id, caseData.id)?.namespacePrefix, item.description);
         return {
           id,
           name: item.name,
