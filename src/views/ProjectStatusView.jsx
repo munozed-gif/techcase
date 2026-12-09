@@ -51,6 +51,8 @@ export default function ProjectStatusView({ token, scope = 'project' }) {
   const [slide, setSlide] = useState(null);
   const [showInfo, setShowInfo] = useState(false);
   const [openProj, setOpenProj] = useState({});
+  // Excel reports of the link: downloaded through the function, only while the link is valid.
+  const fileUrl = i => `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/status-report-file?t=${encodeURIComponent(token)}&i=${i}`;
   const [openCase, setOpenCase] = useState({});
   const dark = usePublicTheme(true);
   const mainRef = useRef(null);
@@ -66,6 +68,9 @@ export default function ProjectStatusView({ token, scope = 'project' }) {
     supabase.rpc(isCust ? 'customer_status_by_token' : 'project_status_by_token', { p_token: token }).then(({ data: d, error: e }) => {
       if (e || !d || d.expired) { setError(true); return; }
       setData(d);
+      // From the e-mail: ?download=<i> starts that file's download.
+      const di = new URLSearchParams(window.location.search).get('download');
+      if (di != null && /^\d+$/.test(di) && d.platform?.downloads?.[Number(di)]) window.location.href = fileUrl(Number(di));
     });
   }, [token]);
 
@@ -142,8 +147,8 @@ export default function ProjectStatusView({ token, scope = 'project' }) {
           <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300 mb-1.5">{lang === 'es' ? 'Reporte de horas en su formato' : 'Hours report in your format'}</p>
             <div className="space-y-1">
-              {data.platform.downloads.map(d => (
-                <a key={d.url} href={d.url} download className="flex items-center gap-2 text-sm text-emerald-200 hover:underline"><Download size={14} />{d.name}</a>
+              {data.platform.downloads.map((d, i) => (
+                <a key={i} href={fileUrl(i)} className="flex items-center gap-2 text-sm text-emerald-200 hover:underline"><Download size={14} />{d.name}</a>
               ))}
             </div>
           </div>

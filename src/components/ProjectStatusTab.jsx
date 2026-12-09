@@ -127,21 +127,22 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
         const url = URL.createObjectURL(out.content);
         const a = document.createElement("a"); a.href = url; a.download = fileName; document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 60000);
-        // Kept in storage so the e-mail and the status page can link to it.
-        let publicUrl = null;
+        // Kept in the private "status-reports" bucket: the e-mail and the status page link to it, and it downloads only
+        // while the status link is valid (status-report-file function).
+        let stored = null;
         try {
-          const path = `status-reports/${project.id}/${Date.now()}-${fileName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-          const { error: upErr } = await supabase.storage.from("case-documents").upload(path, out.content, { upsert: false, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-          if (!upErr) publicUrl = supabase.storage.from("case-documents").getPublicUrl(path).data?.publicUrl ?? null;
+          const key = `${project.id}/${Date.now()}-${fileName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+          const { error: upErr } = await supabase.storage.from("status-reports").upload(key, out.content, { upsert: false, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+          if (!upErr) stored = `status-reports/${key}`;
         } catch { /* the file was downloaded anyway */ }
-        files.push({ name: fileName, url: publicUrl, consultant: name, rows: list.length, hours: Math.round(list.reduce((s2, e) => s2 + e.hours, 0) * 10) / 10 });
+        files.push({ name: fileName, path: stored, consultant: name, rows: list.length, hours: Math.round(list.reduce((s2, e) => s2 + e.hours, 0) * 10) / 10 });
       }
       setFmtResult({ files });
       setBuilding(null);
       return true;
     } catch (e) { setFmtResult({ error: e?.message ?? String(e) }); setBuilding(null); return false; }
   }
-  const downloads = () => (fmtResult?.files ?? []).filter(f => f.url).map(f => ({ name: f.name, url: f.url }));
+  const downloads = () => (fmtResult?.files ?? []).filter(f => f.path).map(f => ({ name: f.name, path: f.path }));
   const openSend = () => setSend({ link: null, key: Date.now() });
 
   async function createLink() {
@@ -340,7 +341,7 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
           )}
           {fmtResult?.files && (
             <p className="text-[11px] text-emerald-700 dark:text-emerald-300">{L("Downloaded", "Descargados")}: {fmtResult.files.map(f => `${f.consultant} (${f.hours} h, ${f.rows} ${L("rows", "registros")})`).join(" · ")}
-              {fmtResult.files.some(f => f.url) ? ` · ${L("the e-mail and the status page will link to them", "el correo y la página de estatus incluirán el enlace para descargarlos")}` : ` · ${L("could not be stored: attach them to the e-mail", "no se pudieron guardar: adjúntalos al correo")}`}</p>
+              {fmtResult.files.some(f => f.path) ? ` · ${L("the e-mail and the status page will link to them while the link is valid", "el correo y la página de estatus incluirán el enlace para descargarlos mientras el enlace esté vigente")}` : ` · ${L("could not be stored: attach them to the e-mail", "no se pudieron guardar: adjúntalos al correo")}`}</p>
           )}
           {fmtResult?.empty && <p className="text-[11px] text-amber-700 dark:text-amber-300">{L("No billable hours in that month for the selected cases.", "No hay horas facturables en ese mes para los casos seleccionados.")}</p>}
           {fmtResult?.error && <p className="text-[11px] text-red-600">{fmtResult.error}</p>}
