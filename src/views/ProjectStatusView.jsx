@@ -3,7 +3,8 @@
 // result to accept, technical tests report, spec review, proposal). Live: the cases as they are at each visit.
 // Same look as the questions link, the technical tests report and the Clean Core report.
 import { useState, useEffect, useRef } from "react";
-import { AlertCircle, BarChart2, Download, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FolderOpen, Hourglass, ListChecks, Loader2 } from "lucide-react";
+import { AlertCircle, BarChart2, Download, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FileText, FolderOpen, Hourglass, ListChecks, Loader2, MessageSquare, Paperclip, ScrollText } from "lucide-react";
+import { docLinkClick, openHtml } from "../lib/openDoc.js";
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
 import { NovaLogo } from "../components/Sidebar.jsx";
@@ -133,6 +134,22 @@ export default function ProjectStatusView({ token, scope = 'project' }) {
     </a>
   );
 
+  const annexCases = data.platform?.annex?.cases ?? [];
+  const A = lang === 'es' ? {
+    title: 'Anexos', summary: 'resumen técnico', intro: 'Por caso: el resultado Clean Core, la especificación funcional y las preguntas que necesitamos que respondan. Mientras tanto el análisis trabaja con los supuestos indicados; sus respuestas los confirman o los ajustan.',
+    summaryT: 'Resumen técnico de los casos', summaryS: 'Objetivo, alcance, qué se construye y horas estimadas por caso', pdf: 'Descargar PDF',
+    level: 'nivel', levelU: 'Nivel', requested: 'solicitado', complies: 'cumple', notComplies: 'no cumple el nivel solicitado', alternatives: 'Alternativas',
+    openQ: n => `${n} preguntas pendientes`, noQ: 'Sin preguntas pendientes', specD: 'Especificación funcional', specDS: 'Documento para revisión del cliente',
+    noSpecD: 'Especificación funcional aún no disponible', answer: 'Responder preguntas', noQLink: 'El enlace para responder se enviará por separado',
+    prelim: 'Estimación preliminar: se ajusta al responder las preguntas.', docs: 'Otros documentos',
+  } : {
+    title: 'Annexes', summary: 'technical summary', intro: 'By case: the Clean Core result, the functional specification and the questions we need you to answer. Meanwhile the analysis works on the assumptions shown; your answers confirm or adjust them.',
+    summaryT: 'Technical summary of the cases', summaryS: 'Objective, scope, what is built and estimated hours per case', pdf: 'Download PDF',
+    level: 'level', levelU: 'Level', requested: 'requested', complies: 'complies', notComplies: 'does not meet the requested level', alternatives: 'Alternatives',
+    openQ: n => `${n} open questions`, noQ: 'No open questions', specD: 'Functional specification', specDS: 'Document for the customer review',
+    noSpecD: 'Functional specification not available yet', answer: 'Answer the questions', noQLink: 'The link to answer will be sent separately',
+    prelim: 'Preliminary estimate: adjusted once the questions are answered.', docs: 'Other documents',
+  };
   const slides = [
     { id: 'summary', label: L.summary, Icon: BarChart2, content: (
       <div className="space-y-3">
@@ -187,6 +204,11 @@ export default function ProjectStatusView({ token, scope = 'project' }) {
             ))}
           </div>
         </div>
+        {annexCases.length > 0 && (
+          <button type="button" onClick={() => setSlide('annex')} className="w-full text-left rounded-xl border border-[#4F6EF7]/50 bg-[#4F6EF7]/10 px-3 py-2 text-sm text-blue-200 font-semibold inline-flex items-center gap-2">
+            <Paperclip size={15} />{A.title} · {annexCases.length} {L.cases.toLowerCase()}{data.platform?.summary_html ? ` · ${A.summary}` : ''}<ChevronRight size={14} className="ml-auto" />
+          </button>
+        )}
         {s.waitingItems.length > 0 && (
           <button type="button" onClick={() => setSlide('pending')} className="w-full text-left rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300 font-semibold inline-flex items-center gap-2">
             <Hourglass size={15} />{s.waitingItems.length} {L.waiting.toLowerCase()} · {s.waitingCases} {L.cases.toLowerCase()}<ChevronRight size={14} className="ml-auto" />
@@ -257,6 +279,81 @@ export default function ProjectStatusView({ token, scope = 'project' }) {
         {s.waitingItems.map(w => waitLink(w, w.case))}
       </div>
     ) },
+    ...(annexCases.length || data.platform?.summary_html ? [{ id: 'annex', label: A.title, Icon: Paperclip, content: (
+      // Like the proposal's attachments: the technical summary, then one card per case with its Clean Core result
+      // (non-technical), a button for its functional spec (Spec D), a button to answer its questions and its documents.
+      <div className="space-y-3">
+        <p className="text-sm text-slate-300">{A.intro}</p>
+        {data.platform?.summary_html && (
+          <div className={`${tile} flex flex-wrap items-center gap-3`}>
+            <span className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: 'rgba(79,110,247,.18)', color: '#A5B4FC' }}><ScrollText size={18} /></span>
+            <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-slate-100">{A.summaryT}</span><span className="block text-[11px] text-slate-400">{A.summaryS}</span></span>
+            <button type="button" onClick={() => openHtml(data.platform.summary_html)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white border border-white/20 hover:bg-white/10"><ExternalLink size={13} />{L.open}</button>
+            <button type="button" onClick={() => openHtml(data.platform.summary_html, { print: true })} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#4F6EF7] hover:bg-[#3d5bea]"><Download size={13} />{A.pdf}</button>
+          </div>
+        )}
+        {annexCases.map(c => {
+          const cc = c.info?.clean_core;
+          const ok = cc ? (cc.complies === true || cc.complies === 'yes' ? true : cc.complies === false || cc.complies === 'no' ? false : null) : null;
+          const nq = Number(c.open_questions ?? c.info?.open_questions ?? 0);
+          return (
+            <div key={c.id ?? c.title} className={tile}>
+              <p className="text-sm font-semibold text-slate-100 break-words">{c.title}</p>
+              <div className="flex flex-wrap items-center gap-2 mt-2">
+                {cc && (
+                  <span className="text-xs font-semibold rounded-full px-2.5 py-1"
+                    style={ok === false ? { background: 'rgba(245,158,11,.15)', color: '#FCD34D', border: '1px solid rgba(245,158,11,.35)' }
+                      : { background: 'rgba(16,185,129,.15)', color: '#6EE7B7', border: '1px solid rgba(16,185,129,.35)' }}>
+                    Clean Core: {A.level} {cc.level}{cc.requested_level ? ` (${A.requested} ${cc.requested_level})` : ''}{ok === true ? ` · ${A.complies}` : ok === false ? ` · ${A.notComplies}` : ''}
+                  </span>
+                )}
+                <span className="text-xs font-semibold rounded-full px-2.5 py-1"
+                  style={nq > 0 ? { background: 'rgba(79,110,247,.15)', color: '#A5B4FC', border: '1px solid rgba(79,110,247,.35)' } : { background: 'rgba(255,255,255,.06)', color: '#D1D5DB', border: '1px solid rgba(255,255,255,.15)' }}>
+                  {nq > 0 ? A.openQ(nq) : A.noQ}
+                </span>
+              </div>
+              {cc?.summary && <p className="text-xs text-slate-300 mt-2 leading-relaxed">{cc.summary}</p>}
+              {cc?.alternatives?.length > 0 && (
+                <div className="mt-2">
+                  <div className="text-[11px] uppercase tracking-wide text-slate-500">{A.alternatives}</div>
+                  <ul className="mt-1 space-y-0.5">{cc.alternatives.map((x, i) => <li key={i} className="text-xs text-slate-300">{x.level ? `${A.levelU} ${x.level}: ` : ''}{x.title}</li>)}</ul>
+                </div>
+              )}
+              <div className="grid sm:grid-cols-2 gap-2 mt-3">
+                {c.spec_d ? (
+                  <a href={c.spec_d.file_url} onClick={docLinkClick(c.spec_d.file_url, c.spec_d.file_name)} target="_blank" rel="noreferrer"
+                    className="flex items-center gap-3 rounded-xl p-2.5 hover:bg-white/10 transition" style={{ border: '1px solid rgba(79,110,247,.45)', background: 'rgba(79,110,247,.1)' }}>
+                    <span className="w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: 'rgba(79,110,247,.2)', color: '#A5B4FC' }}><FileText size={18} /></span>
+                    <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-white">{A.specD}</span><span className="block text-[11px] text-slate-400">{A.specDS}</span></span>
+                    <span className="text-xs font-semibold text-blue-300 flex-shrink-0">{L.open} →</span>
+                  </a>
+                ) : <div className="rounded-xl p-2.5 text-xs text-slate-500" style={{ border: '1px dashed rgba(255,255,255,.15)' }}>{A.noSpecD}</div>}
+                {nq > 0 && c.q_token ? (
+                  <a href={`/questions/${c.q_token}`} target="_blank" rel="noreferrer"
+                    className="flex items-center gap-3 rounded-xl p-2.5 hover:bg-amber-500/15 transition" style={{ border: '1px solid rgba(245,158,11,.45)', background: 'rgba(245,158,11,.1)' }}>
+                    <span className="w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: 'rgba(245,158,11,.2)', color: '#FCD34D' }}><MessageSquare size={18} /></span>
+                    <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-white">{A.answer}</span><span className="block text-[11px] text-slate-400">{A.openQ(nq)}</span></span>
+                    <span className="text-xs font-semibold text-amber-300 flex-shrink-0">{L.open} →</span>
+                  </a>
+                ) : nq > 0 ? <div className="rounded-xl p-2.5 text-xs text-slate-500" style={{ border: '1px dashed rgba(255,255,255,.15)' }}>{A.noQLink}</div> : null}
+              </div>
+              {nq > 0 && <p className="text-[11px] text-slate-500 mt-2">{A.prelim}</p>}
+              {(c.files ?? []).length > 0 && (
+                <div className="mt-3">
+                  <div className="text-[11px] uppercase tracking-wide text-slate-500 mb-1">{A.docs}</div>
+                  <div className="space-y-1">
+                    {c.files.map(f => (
+                      <a key={f.file_url} href={f.file_url} onClick={docLinkClick(f.file_url, f.file_name)} target="_blank" rel="noreferrer" title={f.file_name}
+                        className="flex items-center gap-2 text-xs text-blue-300 hover:underline break-all"><Paperclip size={12} className="flex-shrink-0" />{String(f.file_name ?? '').replace(/\.[a-z0-9]{1,5}$/i, '').replace(/_+/g, ' ').trim()}</a>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    ) }] : []),
   ];
   const cardH = Math.max(320, mainH - 24);
 

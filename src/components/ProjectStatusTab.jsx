@@ -13,7 +13,7 @@ import { RecipientsLine } from "./CleanCoreCheckPanel.jsx";
 import { loadCustomerDirectory } from "../lib/customerDirectory.js";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
 import { callClaude, publicAppOrigin } from "../lib/utils.js";
-import { buildProposalHtml, caseAnnexInfo, preliminaryInfo, htmlToText } from "../lib/proposals.js";
+import { buildProposalHtml, caseAnnexInfo, preliminaryInfo, htmlToText, specHoursFromNotes } from "../lib/proposals.js";
 import {
   loadWaiting, loadHours, hoursSummary, hoursOfCase, stageMap, stageOf, summarize, waitingText, waitingUrl, WAITING_KINDS, priorityLabel, TERMINAL_STATUSES,
   statusDocumentHtml, statusDeckHtml, statusEmail, loadAnnexData, statusAnnexMarkdown,
@@ -112,7 +112,19 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
     const ids = sel.map(c => c.id);
     Promise.all([loadAnnexData(ids),
       supabase.from("case_documents").select("id, case_id, file_name, file_url, file_type, created_at").in("case_id", ids).order("created_at", { ascending: false })])
-      .then(([a, { data: docs }]) => { if (!off) setAnnex({ ...a, docs: docs ?? [] }); })
+      .then(([a, { data: docs }]) => {
+        if (off) return;
+        setAnnex({ ...a, docs: docs ?? [] });
+        // By default the latest Spec C (customer proposal) and Spec D (functional spec for the customer) of each case.
+        setAttach(prev => {
+          const n = new Set(prev);
+          for (const id of ids) {
+            if ((docs ?? []).some(d => d.case_id === id && n.has(d.id))) continue;
+            for (const re of [/^SpecC_/i, /^SpecD_/i]) { const d = (docs ?? []).find(x => x.case_id === id && re.test(x.file_name ?? "")); if (d) n.add(d.id); }
+          }
+          return n;
+        });
+      })
       .catch(e => { if (!off) setAnnexErr(e.message); })
       .finally(() => { if (!off) setAnnexLoading(false); });
     return () => { off = true; };
@@ -121,6 +133,23 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
   const attachList = () => annex.docs.filter(d => attach.has(d.id) && selected.has(d.case_id))
     .map(d => ({ ...d, case_title: caseList.find(c => c.id === d.case_id)?.title ?? "" }));
   const annexMd = () => withAnnex ? statusAnnexMarkdown({ cases: sel, specs: annex.specs, qLinks: annex.qLinks, origin: publicAppOrigin(), lang }) : "";
+  // What the status link carries (platform.annex / platform.summary_html): per case its Clean Core result, open
+  // questions with the link to answer them, its functional spec for the customer (Spec D) and the other attached
+  // documents; plus the attachments summary. The status page shows them as cards, like the proposal's.
+  const latestDoc = (cid, re) => annex.docs.find(d => d.case_id === cid && re.test(d.file_name ?? ""));
+  const annexPayload = () => {
+    if (!withAnnex) return {};
+    const att = attachList();
+    return {
+      annex: { cases: annexCases.map(c => {
+        const d = latestDoc(c.id, /^SpecD_/i);
+        return { id: c.id, title: c.title, info: c.info, open_questions: c.prelim.open.length, q_token: c.qLink ?? null,
+          spec_d: d ? { file_name: d.file_name, file_url: d.file_url } : null,
+          files: att.filter(a => a.case_id === c.id && a.id !== d?.id).map(a => ({ file_name: a.file_name, file_url: a.file_url })) };
+      }) },
+      summary_html: summary?.html ?? null,
+    };
+  };
   const docArgs = () => ({ project, customer, cases: sel, map, waiting, lang, note, preparedBy: auth.profile?.full_name ?? "", partnerName, hours,
     annexMd: annexMd(), attachments: withAnnex ? attachList() : [] });
 
@@ -150,6 +179,15 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
       const md = (typeof resp === "string" ? resp : (resp?.content ?? []).filter(b => b.type === "text").map(b => b.text).join("\n")).trim()
         .replace(/^```(?:markdown|md)?\s*\n/i, "").replace(/\n```\s*$/, "").trim();
       if (!md) throw new Error(L("The AI returned no text. Try again.", "La IA no devolvió texto. Inténtalo de nuevo."));
+      // Both estimates per case, like the proposal's summary (hours only, no rates or amounts): from each case's spec.
+      const hrs = v => `${(Number(v) || 0).toLocaleString(es ? "es" : "en-US", { maximumFractionDigits: 1 })} h`;
+      const hl = sel.map(c => ({ title: c.title, h: specHoursFromNotes(annex.specs[c.id]) })).filter(x => x.h);
+      const hoursTable = hl.length ? [
+        `## ${es ? "Horas estimadas por caso" : "Estimated hours per case"}`,
+        `| ${es ? "Caso" : "Case"} | ${es ? "Horas estándar" : "Standard hours"} | ${es ? "Horas Arena" : "Arena hours"} |`, "|---|---|---|",
+        ...hl.map(x => `| ${x.title} | ${hrs(x.h.standard)} | ${hrs(x.h.arena)} |`),
+        `| **Total** | **${hrs(hl.reduce((t, x) => t + (Number(x.h.standard) || 0), 0))}** | **${hrs(hl.reduce((t, x) => t + (Number(x.h.arena) || 0), 0))}** |`,
+      ].join("\n") : "";
       const html = buildProposalHtml({
         lang, title: es ? "Resumen técnico de los casos" : "Technical summary of the cases", subtitle: project.name,
         eyebrow: `${partnerName || "Arena"} · ${es ? "Estatus" : "Status"}`,
@@ -159,7 +197,7 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
           { label: es ? "Documentos" : "Documents", value: String(atts.length) },
           { label: es ? "Fecha" : "Date", value: fmtD(new Date().toISOString(), es) },
         ],
-        markdown: md, attachments: atts, preparedBy: auth.profile?.full_name ?? "", customerName: customer ?? "",
+        markdown: hoursTable ? `${md}\n\n${hoursTable}` : md, attachments: atts, preparedBy: auth.profile?.full_name ?? "", customerName: customer ?? "",
         kindLabel: es ? "Resumen de anexos" : "Attachments summary", acceptLabel: es ? "Recibido por" : "Received by",
       });
       setSummary({ md, html });
@@ -234,7 +272,7 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
     const stagesSnap = Object.fromEntries(Object.entries(map).map(([k, v]) => [k, { label: v.label, color: v.color, order: v.order, terminal: v.terminal }]));
     const { data, error } = await supabase.from(linkCfg.table).insert({
       [linkCfg.key]: project.id, case_ids: sel.map(c => c.id), title: project.name, note: note.trim() || null,
-      platform: { name: settings.platform_name || "Arena Solutions Platform", lang, stages: stagesSnap, partner: partnerName, downloads: downloads() },
+      platform: { name: settings.platform_name || "Arena Solutions Platform", lang, stages: stagesSnap, partner: partnerName, downloads: downloads(), ...annexPayload() },
     }).select().single();
     if (error) throw error;
     loadLinks();
@@ -430,8 +468,8 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
                   <ScrollText size={13} />{L("Open attachments summary", "Abrir resumen de anexos")}</button>}
               </div>
               {annexErr && <p className="text-[11px] text-red-600">{annexErr}</p>}
-              <p className="text-[11px] text-gray-400">{L("The formal document adds the annexes at the end, like a proposal but without investment or acceptance. The attachments summary is a separate document, with no hours or amounts.",
-                "El documento formal agrega los anexos al final, como una propuesta pero sin inversión ni aceptación. El resumen de anexos es un documento aparte, sin horas ni montos.")}</p>
+              <p className="text-[11px] text-gray-400">{L("The formal document adds the annexes at the end, like a proposal but without investment or acceptance. The link sent to the customer shows them as cards: per case its Clean Core result, a button for its functional spec (Spec D), a button to answer its questions and the other ticked documents; plus the attachments summary (with the estimated hours per case, like the proposal's). Generate the summary before sending the link.",
+                "El documento formal agrega los anexos al final, como una propuesta pero sin inversión ni aceptación. El enlace que se envía al cliente los muestra como tarjetas: por caso su resultado Clean Core, un botón para su especificación funcional (Spec D), un botón para responder sus preguntas y los demás documentos marcados; además el resumen de anexos (con las horas estimadas por caso, como el de la propuesta). Genera el resumen antes de enviar el enlace.")}</p>
             </div>
           ))}
         </div>
@@ -510,7 +548,7 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
             L={L} lang={lang} areas={[]} settings={settings} senderName={auth.profile?.full_name ?? ""}
             ensureLink={createLink} onClose={() => setSend(null)} onDone={loadLinks}
             variant={{ table: linkCfg.table, path: linkCfg.path, rpc: linkCfg.rpc, Icon: BarChart2, loadPeople,
-              buildEmail: () => statusEmail({ project, cases: sel, map, waiting, lang, note, hours, downloads: downloads(), senderName: auth.profile?.full_name, platformName: settings.platform_name }),
+              buildEmail: () => statusEmail({ project, cases: sel, map, waiting, lang, note, hours, downloads: downloads(), annex: annexPayload(), senderName: auth.profile?.full_name, platformName: settings.platform_name }),
               title: isCust ? L("Send the customer status", "Enviar el estatus del cliente") : L("Send the project status", "Enviar el estatus del proyecto"),
               subtitle: L(`${sel.length} cases · ${selSum.waitingItems.length} pending on the customer`, `${sel.length} casos · ${selSum.waitingItems.length} pendientes del cliente`),
               note: L("The page shows the selected cases as they are at each visit (live), with the totals per status and the link to everything that waits for the customer. Valid for 60 days.",
@@ -535,7 +573,8 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
                       <button type="button" onClick={() => copy(l)} className="text-blue-600 hover:underline inline-flex items-center gap-0.5"><Copy size={11} />{copied === l.id ? L("Copied", "Copiado") : L("Copy link", "Copiar enlace")}</button>
                       <button type="button" onClick={async () => {
                         // Excel reports generated in this session: the page of this link links to them too.
-                        if (downloads().length) await supabase.from(linkCfg.table).update({ platform: { ...(l.platform ?? {}), downloads: downloads() } }).eq("id", l.id);
+                        // and, with the annexes ticked, their cards (Spec D, questions, Clean Core) and the attachments summary.
+                        if (downloads().length || withAnnex) await supabase.from(linkCfg.table).update({ platform: { ...(l.platform ?? {}), ...(downloads().length ? { downloads: downloads() } : {}), ...annexPayload() } }).eq("id", l.id);
                         setSend({ link: l, key: Date.now() });
                       }} className="text-blue-600 hover:underline inline-flex items-center gap-0.5"><Mail size={11} />{L("Send", "Enviar")}</button>
                       <button type="button" onClick={() => revoke(l)} className="text-red-500 hover:underline">{L("Revoke", "Revocar")}</button>

@@ -364,7 +364,7 @@ d.addEventListener('scroll',()=>{i=Math.round(d.scrollTop/(s[0]?.offsetHeight||1
 }
 
 /** E-mail with the totals already shown and the link to the status page. */
-export function statusEmail({ project, cases, map, waiting, lang = "es", note = "", senderName, platformName, hours = null, downloads = [] }) {
+export function statusEmail({ project, cases, map, waiting, lang = "es", note = "", senderName, platformName, hours = null, downloads = [], annex = null }) {
   const es = lang === "es";
   const sw = scopeWords(project, es);
   const s = summarize(cases, map, waiting);
@@ -379,6 +379,13 @@ export function statusEmail({ project, cases, map, waiting, lang = "es", note = 
       + (() => { const h = hoursSummary(cases, map, hours, c => c.project_name || project?.name || ""); return h.withPlan
           ? `<p>${es ? `Horas registradas: <b>${h.hours} h</b> de ${h.est} h estimadas (avance ${h.pct} %).` : `Hours logged: <b>${h.hours} h</b> of ${h.est} h estimated (progress ${h.pct}%).`}</p>` : ""; })()
       + (downloads?.length ? `<div style="background:#ecfdf5;border:1px solid #6ee7b7;border-radius:8px;padding:10px 12px;margin:6px 0 12px"><p style="margin:0 0 6px;color:#065f46;font-weight:600">${es ? "Reporte de horas en su formato (Excel)" : "Hours report in your format (Excel)"}</p>${downloads.map((d, i) => `<p style="margin:2px 0"><a href="{{link_url}}?download=${i}" style="color:#047857;font-weight:600">${es ? "Descargar" : "Download"} ${esc(d.name)}</a></p>`).join("")}<p style="margin:6px 0 0;font-size:12px;color:#047857">${es ? "Disponible mientras el enlace esté vigente." : "Available while the link is valid."}</p></div>` : "")
+      + (() => { const ac = annex?.annex?.cases ?? []; if (!ac.length) return "";
+          const items = ac.map(c => `<li style="margin:2px 0"><b>${esc(c.title)}</b>: ${[c.spec_d ? (es ? "especificación funcional" : "functional specification") : null,
+            c.info?.clean_core ? `Clean Core ${es ? "nivel" : "level"} ${esc(c.info.clean_core.level)}` : null,
+            c.open_questions ? (es ? `${c.open_questions} pregunta(s) por responder` : `${c.open_questions} question(s) to answer`) : null].filter(Boolean).join(" · ")}</li>`).join("");
+          return `<div style="background:#eef2ff;border:1px solid #a5b4fc;border-radius:8px;padding:10px 12px;margin:6px 0 12px"><p style="margin:0 0 6px;color:#3730a3;font-weight:600">${es ? "Anexos por caso" : "Annexes by case"}</p><ul style="margin:0;padding-left:18px">${items}</ul>`
+            + (annex.summary_html ? `<p style="margin:6px 0 0">${es ? "Incluye además el resumen técnico de los casos." : "It also includes the technical summary of the cases."}</p>` : "")
+            + `<p style="margin:6px 0 0;font-size:12px;color:#4338ca">${es ? "Ábralos desde la página de estatus, en la tarjeta «Anexos»." : "Open them from the status page, in the «Annexes» card."}</p></div>`; })()
       + (s.waitingItems.length ? `<p style="background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:10px 12px;color:#92400e">${es ? `Hay <b>${s.waitingItems.length}</b> acción(es) pendiente(s) de su parte en ${s.waitingCases} caso(s) (preguntas por responder, resultados por aceptar o documentos por revisar). En la página de estatus encontrará el enlace de cada una.` : `There are <b>${s.waitingItems.length}</b> action(s) pending on your side in ${s.waitingCases} case(s) (questions to answer, results to accept or documents to review). The status page has the link to each one.`}</p>` : "")
       + `<p>${es ? "La página muestra el detalle actualizado de cada caso mientras el enlace esté vigente." : "The page shows the up-to-date detail of each case while the link is valid."}</p>`,
     ctaText: es ? `Ver el estatus ${sw.of}` : `See the status ${sw.of}`, ctaUrl: "{{link_url}}",
