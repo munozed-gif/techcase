@@ -227,7 +227,7 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
   const [formatUrl, setFormatUrl] = useState(null);
   const chosenFormat = formats.find(f => f.url === formatUrl) ?? formats.find(f => f.suggested) ?? null;
   // "" = every billable hour of the selected cases (the same total as the formal document and the presentation).
-  const [month, setMonth] = useState("");
+  const [month, setMonth] = useState(() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return d.toISOString().slice(0, 7); });
   const [fmtResult, setFmtResult] = useState(null);     // { files: [{ name, hours, rows }] } | { error } | { empty }
   const [askFormat, setAskFormat] = useState(false);    // before sending the link: ask for the customer's format
   async function generateCustomerFormat() {
@@ -500,11 +500,7 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
               <select value={chosenFormat?.url ?? ""} onChange={e => setFormatUrl(e.target.value)} className="text-xs border border-gray-200 dark:border-white/15 rounded-lg px-2 py-1.5 bg-white dark:bg-gray-900 max-w-xs">
                 {formats.map(f => <option key={f.url} value={f.url}>{f.name}{f.label ? ` · ${f.label}` : ""}</option>)}
               </select>
-              <select value={month ? "month" : "all"} onChange={e => setMonth(e.target.value === "all" ? "" : new Date().toISOString().slice(0, 7))} className="text-xs border border-gray-200 dark:border-white/15 rounded-lg px-2 py-1.5 bg-white dark:bg-gray-900">
-                <option value="all">{L("Whole project (all hours)", "Todo el proyecto (todas las horas)")}</option>
-                <option value="month">{L("One month", "Un mes")}</option>
-              </select>
-              {month && <input type="month" value={month} onChange={e => setMonth(e.target.value || "")} className="text-xs border border-gray-200 dark:border-white/15 rounded-lg px-2 py-1 bg-white dark:bg-gray-900" />}
+              <input type="month" value={month} onChange={e => e.target.value && setMonth(e.target.value)} className="text-xs border border-gray-200 dark:border-white/15 rounded-lg px-2 py-1 bg-white dark:bg-gray-900" />
               <button type="button" disabled={!sel.length || building === "format"} onClick={generateCustomerFormat}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50">
                 {building === "format" ? <Loader2 size={13} className="animate-spin" /> : <FileSpreadsheet size={13} />}{L("Generate", "Generar")}
@@ -520,8 +516,8 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
           )}
           {fmtResult?.empty && <p className="text-[11px] text-amber-700 dark:text-amber-300">{month ? L("No billable hours in that month for the selected cases.", "No hay horas facturables en ese mes para los casos seleccionados.") : L("No billable hours for the selected cases.", "No hay horas facturables para los casos seleccionados.")}</p>}
           {fmtResult?.error && <p className="text-[11px] text-red-600">{fmtResult.error}</p>}
-          <p className="text-[10px] text-gray-400">{L("One file with the billable hours of every consultant (the whole project, as in the formal document and the presentation, or one month), in the customer's template (its sheets, styles and formulas kept). Attach it to the e-mail or send it to the customer.",
-            "Un archivo con las horas facturables de todos los consultores (todo el proyecto, como en el documento formal y la presentación, o un mes), en la plantilla del cliente (se conservan sus hojas, estilos y fórmulas). Adjúntalo al correo o envíaselo al cliente.")}</p>
+          <p className="text-[10px] text-gray-400">{L("One file with the billable hours of every consultant for the month (the template states one month), in the customer's template (its sheets, styles and formulas kept). Attach it to the e-mail or send it to the customer.",
+            "Un archivo con las horas facturables de todos los consultores del mes (la plantilla indica un solo mes), en la plantilla del cliente (se conservan sus hojas, estilos y fórmulas). Adjúntalo al correo o envíaselo al cliente.")}</p>
         </div>
 
         {/* Before sending the link: the customer's hours format */}
