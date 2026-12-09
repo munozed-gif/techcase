@@ -24,6 +24,7 @@ import { existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { isFormObjtype, createFormObject } from './formObjects.js';
 import { execSync } from 'node:child_process';
 import net from 'node:net';
 import https from 'node:https';
@@ -953,7 +954,7 @@ app.get('/health', (_req, res) => {
     service: 'abap-adt-bridge',
     version: '1.0.0',
     // What this build can do (to check from outside that the VM runs the current code) and when it started.
-    features: ['ddic-properties', 'class-language-version', 'message-class-texts', 'msag-unlock-existing', 'logon-language', 'message-class-translations', 'ddic-translations', 'ddic-original-language-only', 'create-in-logon-language', 'rap-objects'],
+    features: ['ddic-properties', 'class-language-version', 'message-class-texts', 'msag-unlock-existing', 'logon-language', 'message-class-translations', 'ddic-translations', 'ddic-original-language-only', 'create-in-logon-language', 'rap-objects', 'form-objects'],
     startedAt: BRIDGE_STARTED_AT,
     servers: {
       'abap-adt':          { available: existsSync(ADT_SCRIPTS['abap-adt']),          tools: 127 },
@@ -1760,6 +1761,44 @@ app.post('/sap-write-mcp', async (req, res) => {
     if (createOnly) {
       if (!objtype || !resolvedName) {
         return res.status(400).json({ ok: false, error: 'createOnly requires objtype and name' });
+      }
+      // Form-based objects (application log object, authorization field / object, Business Configuration object,
+      // BAdI implementation): created with their definition in one stateful ADT session (formObjects.js).
+      if (isFormObjtype(objtype)) {
+        const { ADTClient, session_types } = loadAdtApi();
+        const c = new ADTClient(host, username, password, sapClient, language, await adtClientOptions(host));
+        c.stateful = session_types.stateful;
+        try {
+          await c.login();
+          const io = {
+            http: (path, o = {}) => c.httpClient.request(path, { method: o.method || 'GET', body: o.body, headers: o.headers || {}, qs: o.qs || {} }),
+            lock: async url => (await c.lock(url))?.LOCK_HANDLE,
+            unlock: (url, h) => c.unLock(url, h),
+            activate: async (name, url) => {
+              const r = await c.activate(name, url);
+              return { success: r?.success, messages: (r?.messages ?? []).map(m => ({ type: m.type, text: String(m.shortText ?? '').trim() })) };
+            },
+          };
+          const activate = !deferActivation && effectivePolicy.activateAfterWrite !== false && effectiveCaps.hasActivation !== false;
+          const r = await createFormObject(io, { objtype, name: resolvedName, description, language, responsible: username,
+            pkg: parentName, transport, overwrite: !!req.body?.overwriteDdic, activate }, req.body?.ddicProperties ?? {});
+          console.log(`[bridge] form object ${objtype} ${resolvedName}: ${JSON.stringify({ ...r, definition: undefined }).slice(0, 400)}`);
+          const verifyOk = r.verified && !r.missing.length;
+          return res.json({
+            ok: true, status: 200, createOnly: true, created: r.created, formObject: true,
+            package: parentName, transport: transport || null, transportSource,
+            note: `${objtype} ${resolvedName} ${r.existed ? 'already existed' : 'created'} in SAP (pkg: ${parentName}).${r.contentWritten ? ' Definition written.' : r.existed ? ' Definition kept as it was.' : ''}`,
+            verify: { ok: verifyOk, method: 'form-read-back', ...(verifyOk ? {} : { reason: r.missing.length ? `missing in SAP: ${r.missing.join(', ')}` : 'not read back' }) },
+            steps: { created: r.created, existed: r.existed, unlocked: null, propertiesSet: r.contentWritten,
+              activated: r.activated, ...(deferActivation ? { activationDeferred: true } : {}), verified: verifyOk },
+            ...(r.activateError ? { activateError: r.activateError } : {}),
+            ddic: { set: r.contentWritten, ...(r.contentWritten ? {} : { reason: r.existed ? 'already defined in SAP' : 'not written' }), language },
+          });
+        } catch (e) {
+          const msg = String(e?.message ?? e).slice(0, 400);
+          console.warn(`[bridge] form object ${objtype} ${resolvedName} failed: ${msg}`);
+          return res.json({ ok: false, step: /needs|only customer|at most/i.test(msg) ? 'definition' : 'create', error: msg });
+        } finally { try { await c.logout(); } catch {} }
       }
       const _coT0 = Date.now();
       const _coElapsed = () => `+${Math.round((Date.now() - _coT0) / 1000)}s`;

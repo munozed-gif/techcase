@@ -169,7 +169,12 @@ const SAP_ADT_OBJECT_MAP_DEFAULTS = {
   table:         { pathTpl: '/sap/bc/adt/ddic/tables/{N}/source/main', urlTpl: '/sap/bc/adt/ddic/tables/{N}', objtype: 'TABL/DT', createOnly: false, roToolHint: 'gettable' },
   structure:     { pathTpl: '/sap/bc/adt/ddic/structures/{N}/source/main', urlTpl: '/sap/bc/adt/ddic/structures/{N}', objtype: 'TABL/DS', createOnly: false, roToolHint: 'getstructure' },
   enhancement:   { pathTpl: '/sap/bc/adt/enhancements/{N}/source/main', urlTpl: '/sap/bc/adt/enhancements/{N}', objtype: 'ENHO', createOnly: false, roToolHint: null },
-  badi:          { pathTpl: '/sap/bc/adt/enhancements/badi_impl/{N}/source/main', urlTpl: '/sap/bc/adt/enhancements/badi_impl/{N}', objtype: null, createOnly: false, roToolHint: null },
+  // Form-based objects (vm-mcp-adt/formObjects.js): created with their definition, no source.
+  badi:          { pathTpl: null, urlTpl: '/sap/bc/adt/enhancements/enhoxhb/{N}', objtype: 'ENHO/XHB', createOnly: true, roToolHint: null },
+  app_log_object:{ pathTpl: null, urlTpl: '/sap/bc/adt/applicationlog/objects/{N}', objtype: 'APLO/TYP', createOnly: true, roToolHint: null },
+  auth_field:    { pathTpl: null, urlTpl: '/sap/bc/adt/aps/iam/auth/{N}', objtype: 'AUTH', createOnly: true, roToolHint: null },
+  auth_object:   { pathTpl: null, urlTpl: '/sap/bc/adt/aps/iam/suso/{N}', objtype: 'SUSO/B', createOnly: true, roToolHint: null },
+  bc_object:     { pathTpl: null, urlTpl: '/sap/bc/adt/bct/smbctyp/{N}', objtype: 'SMBC/TYP', createOnly: true, roToolHint: null },
   domain:        { pathTpl: null, urlTpl: '/sap/bc/adt/ddic/domains/{N}', objtype: 'DOMA/DD', createOnly: true, roToolHint: 'getdomain' },
   data_element:  { pathTpl: null, urlTpl: '/sap/bc/adt/ddic/dataelements/{N}', objtype: 'DTEL/DE', createOnly: true, roToolHint: 'getdataelement' },
   message_class: { pathTpl: null, urlTpl: '/sap/bc/adt/messageclass/{N}', objtype: 'MSAG/N', createOnly: true, roToolHint: 'getmessageclass' },
@@ -610,8 +615,10 @@ function stagePromptExtras(settings, stage) {
 
 // Blueprint objects the pipeline must not create by ADT, decided when the blueprint is generated:
 //  - key-user custom fields (ZZ1_ / YY1_): created in the Custom Fields app → manual;
-//  - BAdI implementations (type badi, an enhancement implementation): created in ADT with the wizard,
-//    the pipeline generates the implementing class → manual;
+//  - BAdI implementations (type badi): created by ADT with their definition (spot, BAdI, implementing class),
+//    after the implementing class the pipeline generates;
+//  - a Business Configuration object (ZBCO_) is created by ADT (type bc_object) when the blueprint has its own
+//    service binding; otherwise ADT's wizard generates it with its whole RAP stack → manual;
 //  - SAP standard objects that are only read (CDS views, tables, BAPIs, /SAPNAMESPACE/ objects) → excluded.
 // Returns { aiCapable?, status?, prefix } to apply, or null.
 function blueprintObjectRule(name, type, customNamespace = '') {
@@ -620,8 +627,7 @@ function blueprintObjectRule(name, type, customNamespace = '') {
   const custom = /^(Z|Y)/.test(n) || (ns && n.startsWith(`/${ns}/`));
   if (/^(ZZ1_|YY1_)/.test(n)) return { aiCapable: false, prefix: '[Manual] Campo personalizado de clave de usuario: se crea o mantiene en la app Campos personalizados, no por ADT. ' };
   if (type === 'enhancement') return { aiCapable: false, prefix: '[Manual en SE24/ADT] Implementación de mejora: crear la ampliación (post-método o plug-in al inicio del método) en la clase y el método estándar indicados; su código lo escribe el pipeline (objeto ' + n + '_CODE). ' };
-  if (/^(Z|Y)\w*BCO_/.test(n)) return { aiCapable: false, prefix: '[Manual en ADT] Business Configuration: se crea con el asistente de ADT (Generate ABAP Repository Objects → Business Configuration Maintenance Object), que genera sus tablas draft, vistas, comportamiento, clase y servicio. ' };
-  if (type === 'badi') return { aiCapable: false, prefix: '[Manual en ADT] Implementación de BAdI (ampliación): crear con el asistente de ADT y asignar la clase implementadora que genera el pipeline. ' };
+  if (/^(Z|Y)\w*BCO_/.test(n) && type !== 'bc_object') return { aiCapable: false, prefix: '[Manual en ADT] Business Configuration: se crea con el asistente de ADT (Generate ABAP Repository Objects → Business Configuration Maintenance Object), que genera sus tablas draft, vistas, comportamiento, clase y servicio. ' };
   if (type !== 'config' && n && !custom) return { aiCapable: false, status: 'skipped', prefix: '[Excluido] Objeto estándar de SAP: solo se lee, no se crea ni se modifica. ' };
   return null;
 }
@@ -633,9 +639,11 @@ Rules for the list:
 - Do NOT include SAP standard objects that are only read or called (CDS views, standard tables, BAPIs, standard classes): mention them in the description of the object that uses them.
 - Key-user custom fields (ZZ1_*, YY1_*) are created in the Custom Fields app: include them with type "config".
 - Objects the specification marks "Modify" / "Modificar" ALREADY EXIST in SAP: keep their exact SAP name and start the description with "[Modificar existente] " followed by what changes. Objects marked "Reuse" / "Reutilizar" are used as is: do NOT list them; mention them in the description of the objects that use them.
-- For a BAdI, add TWO objects: the BAdI implementation (type "badi", named as in the spec) AND its implementing class (type "class"), whose description states the BAdI, its enhancement spot, the interface, the method to implement and the logic (filters, what it reads and which fields it sets).
+- For a BAdI, add TWO objects: the BAdI implementation (type "badi", named as in the spec) AND its implementing class (type "class"), whose description states the BAdI, its enhancement spot, the interface, the method to implement and the logic (filters, what it reads and which fields it sets). The BAdI implementation depends on its class; its description states the enhancement spot, the BAdI definition and the implementing class by their exact names.
 - For an implicit enhancement or a class enhancement of a standard object (post-method / pre-method / source code plug-in), add TWO objects: (1) the enhancement implementation, type "enhancement", named as in the spec (e.g. ZXX_EI_...): created BY HAND in SE24 / ADT on the standard class and method — its description states the class, the method, the kind (post-method, or plug-in at the START of the method) and the package / transport; (2) its code, type "enhancement_code", named <name of (1)>_CODE, depending on (1): the pipeline writes the body by ADT — its description states the enhanced class and method, the parameters it uses and the logic.
 - RAP / Fiori Elements apps (S/4HANA): do NOT use the type "odata". List each customer object of the stack with its own type, in this order: "cds_view" (interface / root views ZI_ / ZR_, then projection views ZC_), "behavior_def" (one per root view and one per projection, named exactly as the view it belongs to), "behavior_pool" (the implementation class ZBP_<root view>, only when the behavior has validations, determinations, actions or an unmanaged save), "metadata_ext" (UI annotations of the projection, named as the projection), "service_def" (ZUI_ / ZAPI_ …), "service_binding" (named as the service definition with _O4 / _O2; its description states the service definition, the OData version V4 / V2 and UI or Web API). Each description states the fields, keys, associations / compositions, the draft / ETag / numbering choices and the logic, so the source can be generated from it. Standard CDS views that are only read are NOT listed.
+- Application log objects (CL_BALI_LOG / BAL logs, e.g. ZXXLG_*): type "app_log_object" (name max 20 characters); its description lists its subobjects (name max 20 characters) with a short text each.
+- Authorization checks with customer objects: one object of type "auth_field" per customer authorization field (name max 10 characters; its description states its data element) and one of type "auth_object" per authorization object (name max 10 characters; its description lists its fields, including ACTVT when it checks activities, the allowed activities such as 01 / 02 / 03 / 16, and object class CPAE for ABAP Cloud). The authorization object depends on its customer fields. Standard fields (ACTVT, BUKRS, WERKS …) are not listed as objects.
 - Maintenance of customizing / configuration tables with a Business Configuration object (ADT's Business Configuration wizard, e.g. ZBCO_*): list the tables it maintains (type "table") and ONE object for the BC object (type "odata", the only case where "odata" is used), depending on those tables. Do NOT list its draft tables, CDS views, behavior definitions, behavior class, service definition or binding: the wizard generates them; name them in the BC object's description.`;
 
 async function buildSapMcpConfig(sapConfig, mcpServerUrl) {
@@ -761,6 +769,7 @@ const _langName = c => ({ ES: 'Spanish', EN: 'English', PT: 'Portuguese', DE: 'G
 // language: SAP logon language of the write — the texts (labels, fixed values, messages) are written in it.
 function buildDdicPropsPrompt(type, obj, caseData, related = [], feedback = '', language = null) {
   if (type === 'message_class') return buildMessageClassPrompt(obj, caseData, feedback, language);
+  if (FORM_OBJECT_TYPES.has(type)) return buildFormObjectPrompt(type, obj, caseData, related, feedback, language);
   if (type !== 'domain' && type !== 'data_element') return null;
   const others = (related ?? [])
     .filter(o => o && o.id !== obj.id && ['domain', 'data_element', 'table', 'structure'].includes(o.type))
@@ -782,6 +791,47 @@ Rules: datatype is a DDIC type (CHAR, NUMC, DEC, INT4, DATS, TIMS, CURR, QUAN, C
 Return ONLY a JSON object (no markdown) with the data element's definition:
 {"domain":"ZD_EXAMPLE","dataType":"CHAR","length":4,"decimals":0,"labels":{"short":"Pay code","medium":"Payment code","long":"Payment terms code","heading":"Pay code"}}
 Rules: if a domain from the list above (or a standard SAP domain) fits, set "domain" to it and copy its dataType/length; otherwise set "domain":"" and give a DDIC dataType and length directly. Labels: short max 10, medium max 20, long max 40, heading max 55 characters, in ${language ? `${_langName(language)} (the SAP logon language ${language})` : "the case's language"}.`;
+}
+
+// Form-based objects (application log object, authorization field / object, BC object, BAdI implementation):
+// the definition the bridge writes after creating them (vm-mcp-adt/formObjects.js), as JSON.
+// One line for the run log: what the definition of a form-based object contains.
+function formObjectSummary(type, d = {}) {
+  if (type === 'app_log_object') return `${d.subobjects?.length ?? 0} subobject(s)${d.subobjects?.length ? ': ' + d.subobjects.map(x => x?.name ?? x).join(', ') : ''}`;
+  if (type === 'auth_field') return `data element ${d.dataElement ?? '?'}`;
+  if (type === 'auth_object') return `class ${d.objectClass || 'CPAE'}, fields ${(d.fields ?? []).join(', ')}${d.activities?.length ? `, activities ${d.activities.join(', ')}` : ''}`;
+  if (type === 'bc_object') return `service ${d.serviceBinding ?? '?'}, root ${d.rootEntitySet ?? '?'}`;
+  return `${d.enhancementSpot ?? '?'} / ${d.badiDefinition ?? '?'} → ${d.implementingClass ?? '?'}`;
+}
+
+function buildFormObjectPrompt(type, obj, caseData, related = [], feedback = '', language = null) {
+  const rel = (types, withCode = 0) => (related ?? [])
+    .filter(o => o && o.id !== obj.id && types.includes(o.type))
+    .map(o => `- ${o.name} (${o.type})${o.description ? ': ' + String(o.description).slice(0, 300) : ''}${withCode && o.generatedCode ? `\n  Source:\n${String(o.generatedCode).slice(0, withCode)}` : ''}`)
+    .join('\n');
+  const prev = obj.previousCode ? `\nPrevious definition (revise it):\n${String(obj.previousCode).slice(0, 2000)}\n` : '';
+  const fb = feedback ? `\nFeedback to apply:\n${feedback}\n` : '';
+  const lang = language ? `${_langName(language)} (SAP logon language ${language})` : 'the language of the description';
+  const head = (what, others) => `SAP ${what} ${obj.name} (created through ADT).
+Description / spec: ${obj.description ?? ''}
+Case: ${caseData?.title ?? ''} · SAP module: ${caseData?.area_sap ?? 'general'}
+${others ? `Related objects in this solution:\n${others}\n` : ''}${prev}${fb}
+Return ONLY a JSON object (no markdown).`;
+  if (type === 'app_log_object') return `${head('application log object', rel(['class', 'program', 'report']))}
+{"description":"Short text (max 60)","subobjects":[{"name":"SEND","description":"Sending to the external system"}]}
+Rules: the subobjects the description lists, with the same names (uppercase, max 20 characters); none when it lists none. Texts (max 60 characters) in ${lang}.`;
+  if (type === 'auth_field') return `${head('authorization field', rel(['data_element', 'domain', 'auth_object']))}
+{"description":"Short text (max 60)","dataElement":"ZE26XXDE_EXAMPLE","checkTable":""}
+Rules: dataElement is the data element of the field's values (a customer one from the list or a standard one, e.g. BUKRS, WERKS_D, VKORG); checkTable only when the description names one. Text in ${lang}.`;
+  if (type === 'auth_object') return `${head('authorization object', rel(['auth_field']))}
+{"description":"Short text (max 60)","objectClass":"CPAE","fields":["ACTVT","ZXXAC_FIELD"],"activities":["01","02","03"]}
+Rules: fields = the authorization fields the description lists (customer ones from the list, standard ones such as ACTVT, BUKRS), at most 10; ACTVT first when activities are checked. activities = the two-digit activity codes it allows (01 create, 02 change, 03 display, 06 delete, 16 execute …), [] when it has no ACTVT. objectClass = the one the description names, else CPAE (Authorization Objects for Cloud Development). Text in ${lang}.`;
+  if (type === 'bc_object') return `${head('Business Configuration maintenance object', rel(['service_binding', 'service_def', 'cds_view', 'table'], 3000))}
+{"description":"Short text (max 60)","serviceBinding":"ZUI_XX_O4","serviceName":"ZUI_XX_O4","serviceVersion":"0001","rootEntitySet":"EntityAll","name":"Name shown in the Custom Business Configurations app","skipRootEntity":true}
+Rules: serviceBinding / serviceName = the OData V4 UI service binding of this configuration in the list (its name, uppercase); rootEntitySet = the entity set the service definition exposes for the root (singleton) entity, as written after "as" in the service definition; skipRootEntity true when the root is a singleton (…All / _S). name max 60 characters in ${lang}.`;
+  return `${head('BAdI implementation (enhancement implementation)', rel(['class'], 1500))}
+{"description":"Short text (max 60)","enhancementSpot":"ES_EXAMPLE","badiDefinition":"BADI_EXAMPLE","implementingClass":"ZCL_XX_EXAMPLE","implementationName":"${String(obj.name ?? '').toUpperCase().slice(0, 30)}","shortText":"Short text"}
+Rules: enhancementSpot and badiDefinition are the exact SAP names the description gives; implementingClass is the customer class in the list that implements the BAdI interface; implementationName max 30 characters (the object's name unless the description gives another). Texts in ${lang}.`;
 }
 
 // Message class: the messages (number + text) the bridge writes after creating the class.
@@ -989,7 +1039,7 @@ async function recordCaseTransport(caseId, requestNumber, objectName, objectType
 // Done = written AND activated (AND confirmed). Message classes are active as soon as they
 // are created, so activation does not apply to them; everything else must report a
 // successful activation - "not attempted" (null) is not done.
-const SAP_NO_ACTIVATION_TYPES = new Set(['message_class']);
+const SAP_NO_ACTIVATION_TYPES = new Set(['message_class', 'app_log_object', 'auth_field', 'auth_object']);
 function sapApplyOutcome(result, objectType) {
   const st = result?.steps ?? {};
   let activated = st.activated !== undefined ? st.activated : (result?.activateError ? false : null);
@@ -1286,7 +1336,11 @@ function sapObjectPath(objectType, objectName) {
     case 'table':       return `/sap/bc/adt/ddic/tables/${n}/source/main`;
     case 'structure':   return `/sap/bc/adt/ddic/structures/${n}/source/main`;
     case 'enhancement': return `/sap/bc/adt/enhancements/${n}/source/main`;
-    case 'badi':        return `/sap/bc/adt/enhancements/badi_impl/${n}/source/main`;
+    case 'badi':
+    case 'app_log_object':
+    case 'auth_field':
+    case 'auth_object':
+    case 'bc_object':   return null;
     // RAP / CDS sources
     case 'cds_view':    return `/sap/bc/adt/ddic/ddl/sources/${n}/source/main`;
     case 'metadata_ext':return `/sap/bc/adt/ddic/ddlx/sources/${n}/source/main`;
@@ -1321,7 +1375,11 @@ function sapObjectUrl(objectType, objectName) {
     case 'table':       return `/sap/bc/adt/ddic/tables/${n}`;
     case 'structure':   return `/sap/bc/adt/ddic/structures/${n}`;
     case 'enhancement': return `/sap/bc/adt/enhancements/${n}`;
-    case 'badi':        return `/sap/bc/adt/enhancements/badi_impl/${n}`;
+    case 'badi':        return `/sap/bc/adt/enhancements/enhoxhb/${n}`;
+    case 'app_log_object': return `/sap/bc/adt/applicationlog/objects/${n}`;
+    case 'auth_field':  return `/sap/bc/adt/aps/iam/auth/${n}`;
+    case 'auth_object': return `/sap/bc/adt/aps/iam/suso/${n}`;
+    case 'bc_object':   return `/sap/bc/adt/bct/smbctyp/${n}`;
     case 'domain':      return `/sap/bc/adt/ddic/domains/${n}`;
     case 'data_element':return `/sap/bc/adt/ddic/dataelements/${n}`;
     case 'message_class':return `/sap/bc/adt/messageclass/${n}`;
@@ -1353,13 +1411,22 @@ function sapAdtObjtype(objectType) {
     case 'behavior_pool': return 'CLAS/OC';
     case 'service_def': return 'SRVD/SRV';
     case 'service_binding': return 'SRVB/SVB';
+    case 'badi':        return 'ENHO/XHB';
+    case 'app_log_object': return 'APLO/TYP';
+    case 'auth_field':  return 'AUTH';
+    case 'auth_object': return 'SUSO/B';
+    case 'bc_object':   return 'SMBC/TYP';
     default:            return null;
   }
 }
 
+// Form-based objects: created through ADT with a definition (JSON) the AI writes; the bridge creates them
+// with formObjects.js (application log object, authorization field / object, BC object, BAdI implementation).
+const FORM_OBJECT_TYPES = new Set(['app_log_object', 'auth_field', 'auth_object', 'bc_object', 'badi']);
+
 // Types that are created via ADT metadata (no ABAP source/main), just createObject + activate
 function sapIsCreateOnly(objectType) {
-  return objectType === 'domain' || objectType === 'data_element' || objectType === 'message_class' || objectType === 'service_binding';
+  return objectType === 'domain' || objectType === 'data_element' || objectType === 'message_class' || objectType === 'service_binding' || FORM_OBJECT_TYPES.has(objectType);
 }
 
 // RAP / CDS object types. Their source always stops for the consultant's review before it is written,
@@ -5940,6 +6007,10 @@ const BP_TYPES = {
   service_binding:{ label: 'Service Binding',    short: 'SRVB', ai: true,  phase: 'integration' },
   metadata_ext:   { label: 'Metadata Extension', short: 'DDLX', ai: true,  phase: 'ui'          },
   badi:           { label: 'BAdI Impl',          short: 'BADI', ai: true,  phase: 'enhancement' },
+  app_log_object: { label: 'Application Log Object', short: 'APLO', ai: true, phase: 'dictionary' },
+  auth_field:     { label: 'Authorization Field', short: 'AUTH', ai: true,  phase: 'dictionary'  },
+  auth_object:    { label: 'Authorization Object',short: 'SUSO', ai: true,  phase: 'dictionary'  },
+  bc_object:      { label: 'Business Configuration', short: 'SMBC', ai: true, phase: 'ui'       },
   enhancement:    { label: 'Enhancement',        short: 'ENHO', ai: true,  phase: 'enhancement' },
   enhancement_code: { label: 'Enhancement code', short: 'ENHC', ai: true, phase: 'enhancement' },
   report:         { label: 'Report (ALV)',        short: 'RPT',  ai: true,  phase: 'ui'          },
@@ -8555,7 +8626,9 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
       }
 
       // An object marked manual in the blueprint (AI-capable off) stays manual whatever its type's policy.
-      const objMode = obj.aiCapable === false ? 'manual' : (pipelineObjTypes[obj.type] ?? (obj.aiCapable ? 'ai-generate' : 'manual'));
+      const _objMode0 = obj.aiCapable === false ? 'manual' : (pipelineObjTypes[obj.type] ?? (obj.aiCapable ? 'ai-generate' : 'manual'));
+      // Form-based objects have no source to generate: "AI generate" means their definition, created through ADT.
+      const objMode = FORM_OBJECT_TYPES.has(obj.type) && _objMode0 === 'ai-generate' ? 'adt-create-only' : _objMode0;
       if (objMode === 'manual') {
         updateObj(obj.id, { status: 'manual' });
         addLog(`${obj.name}: manual (${obj.aiCapable === false ? 'marked manual in the blueprint' : `policy: ${obj.type} → manual`}).`, 'manual');
@@ -8606,17 +8679,17 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
                   runPromptsRef.current = { ...runPromptsRef.current, [obj.id]: { reused: true, at: new Date().toISOString() } };
                 } else {
                   updateObj(obj.id, { status: 'generating', error: null });
-                  addLog(`${obj.name}: generating ${obj.type === 'domain' ? 'domain definition' : obj.type === 'message_class' ? 'message texts' : 'data element definition'}...`, 'generating');
+                  addLog(`${obj.name}: generating ${obj.type === 'domain' ? 'domain definition' : obj.type === 'message_class' ? 'message texts' : FORM_OBJECT_TYPES.has(obj.type) ? `${BP_TYPES[obj.type]?.label ?? obj.type} definition` : 'data element definition'}...`, 'generating');
                   notePrompt(obj, { kind: 'definition', model: implModel,
                     system: 'You are an expert SAP ABAP Dictionary developer. Output only JSON.', prompt: _ddicPrompt });
                   const _resp = await callClaude({ feature: 'sap_implementation',  model: implModel,
                     system: 'You are an expert SAP ABAP Dictionary developer. Output only JSON.',
-                    messages: [{ role: 'user', content: [{ type: 'text', text: _ddicPrompt }] }], max_tokens: implNum(implPol, 'ddic_definition_max_tokens', 256) });
+                    messages: [{ role: 'user', content: [{ type: 'text', text: _ddicPrompt }] }], max_tokens: Math.max(implNum(implPol, 'ddic_definition_max_tokens', 256), FORM_OBJECT_TYPES.has(obj.type) ? 1024 : 0) });
                   _ddicProps = parseDdicProps(typeof _resp === 'string' ? _resp : (_resp.content?.[0]?.text ?? ''));
                 }
                 updateObj(obj.id, { generatedCode: JSON.stringify(_ddicProps, null, 2) });
                 const _d = _ddicProps;
-                addLog(`${obj.name}: definition — ${obj.type === 'message_class' ? `${_d.messages?.length ?? 0} message(s)` : obj.type === 'domain'
+                addLog(`${obj.name}: definition — ${FORM_OBJECT_TYPES.has(obj.type) ? formObjectSummary(obj.type, _d) : obj.type === 'message_class' ? `${_d.messages?.length ?? 0} message(s)` : obj.type === 'domain'
                   ? `${_d.datatype} ${_d.length}${_d.decimals ? ',' + _d.decimals : ''}${_d.fixValues?.length ? `, ${_d.fixValues.length} fixed values` : ''}`
                   : `${_d.domain ? 'domain ' + _d.domain : `${_d.dataType} ${_d.length}`}, label "${_d.labels?.medium ?? ''}"`}.`, 'generated');
               } catch (e) {
@@ -8646,7 +8719,7 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
               const _up = _r.package   || obj.package   || packageReq   || null;
               const _verifyOk = _r.verify?.ok === true;
               const _verifySkipped = _r.verify?.skipped === true;
-              const _seTx = obj.type === 'message_class' ? 'SE91' : 'SE11';
+              const _seTx = obj.type === 'message_class' ? 'SE91' : FORM_OBJECT_TYPES.has(obj.type) ? 'ADT' : 'SE11';
               const _note = `${_verifyOk ? '✓ Confirmed in SAP.' : _verifySkipped ? '' : `⚠ Not confirmed in SAP${_r.verify?.status ? ` (HTTP ${_r.verify.status})` : ''} — check ${_seTx}.`}${_r.activateError ? ' Activation warning: ' + _r.activateError : ''}`.trim() || null;
               const _out = sapApplyOutcome(_r, obj.type);
               // A message class without its texts is not finished: "unverified" until they are in SAP (Retry writes them).

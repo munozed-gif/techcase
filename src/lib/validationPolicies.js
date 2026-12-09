@@ -118,6 +118,7 @@ const NAME_MAX = {
   class: 30, interface: 30, program: 30, report: 30, include: 30,
   function_module: 30, function_group: 26, cds_view: 30, badi: 30, enhancement: 30,
   metadata_ext: 30, behavior_def: 30, behavior_pool: 30, service_def: 30, service_binding: 26,
+  app_log_object: 20, auth_field: 10, auth_object: 10, bc_object: 30,
 };
 
 /** Returns a list of problems (empty = OK). */

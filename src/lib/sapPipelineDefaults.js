@@ -27,7 +27,12 @@ export const PIPELINE_OBJECT_TYPE_DEFAULTS = {
   service_def:     'ai-generate',
   // Binding: created through ADT with its properties (service definition, OData V4, UI/API), then published.
   service_binding: 'adt-create-only',
-  badi:            'ai-generate',
+  // Form-based ADT objects: created through ADT with their definition (JSON the AI writes), no ABAP source.
+  badi:            'adt-create-only',
+  app_log_object:  'adt-create-only',
+  auth_field:      'adt-create-only',
+  auth_object:     'adt-create-only',
+  bc_object:       'adt-create-only',
   enhancement:     'ai-generate',
   report:          'ai-generate',
   smartform:       'manual',
