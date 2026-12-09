@@ -6,6 +6,7 @@
 // Arena platform fee and support (% of income), payment fees, headhunter commission, manual
 // expenses, contingency and taxes. Amounts are in the platform currency (USD); when the
 // customer / project / case uses another currency, it is shown converted too.
+import { countsInPlan } from "../lib/testExecution.js";
 import { useEffect, useMemo, useState } from "react";
 import { BarChart2, Bot, ChevronDown, Plus, Receipt, RotateCcw, Server, Users, Wallet, X } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
@@ -66,7 +67,7 @@ export function CaseCostsTab({ caseData, activities, settings, lang = 'en', auth
           .in('event_type', ['case.status_changed', 'case.reopened']).order('created_at'),
         caseData.partner_id ? supabase.from('partners').select('id, name, plan').eq('id', caseData.partner_id).maybeSingle() : Promise.resolve({ data: null }),
         caseData.partner_id ? supabase.from('cases').select('id, created_at, completed_at, status').eq('partner_id', caseData.partner_id) : Promise.resolve({ data: [] }),
-        // Hours reported in the case's Time tab (no activity) count too.
+        // Entries of the older time_logs table, if any, count too (the Time tab now logs into time_entries).
         supabase.from('time_logs').select('id, user_id, hours, log_date, start_time, end_time').eq('case_id', cid),
       ]);
       const te = { data: [
@@ -105,7 +106,7 @@ export function CaseCostsTab({ caseData, activities, settings, lang = 'en', auth
     const planRateSrc = assigned.length ? L('assigned consultant rate', 'tarifa del consultor asignado') : L(`default ${expSen} rate`, `tarifa por defecto ${expSen}`);
 
     // Consultants: plan vs actual
-    const acts = activities ?? [];
+    const acts = (activities ?? []).filter(countsInPlan);   // no cancelled activities nor tests the customer runs
     const hArena = sum(acts, a => a.est_hours);
     const hStd = sum(acts, a => a.est_hours_manual ?? a.est_hours);
     const agreedPrice = hArena * planRate;

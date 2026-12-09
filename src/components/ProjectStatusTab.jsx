@@ -3,17 +3,19 @@
 // (all, or by status), the formal document, the presentation with charts and the link for the customer
 // (/project-status/:token), e-mailed to the people chosen — the same send card as the questions and the reports.
 import { useEffect, useMemo, useState } from "react";
-import { BarChart2, CheckCircle2, Clock, Copy, ExternalLink, FileText, FolderOpen, Hourglass, Link2, Loader2, Mail, Paperclip, Presentation, RefreshCw, ScrollText, ShieldCheck, Sparkles } from "lucide-react";
+import { BarChart2, CheckCircle2, ChevronRight, FileSpreadsheet, Timer, Clock, Copy, ExternalLink, FileText, FolderOpen, Hourglass, Link2, Loader2, Mail, Paperclip, Presentation, RefreshCw, ScrollText, ShieldCheck, Sparkles } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { openHtml } from "../lib/openDoc.js";
 import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
+import { CasePhaseBreakdown, loadCaseActivityRows, progressFromRows } from "./CasePhaseBreakdown.jsx";
+import { findCustomerFormats, loadMonthEntries, fillHoursTemplate, monthNameEs } from "../lib/customerHoursFormat.js";
 import { RecipientsLine } from "./CleanCoreCheckPanel.jsx";
 import { loadCustomerDirectory } from "../lib/customerDirectory.js";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
 import { callClaude, publicAppOrigin } from "../lib/utils.js";
 import { buildProposalHtml, caseAnnexInfo, preliminaryInfo, htmlToText } from "../lib/proposals.js";
 import {
-  loadWaiting, stageMap, stageOf, summarize, waitingText, waitingUrl, WAITING_KINDS, priorityLabel, TERMINAL_STATUSES,
+  loadWaiting, loadHours, hoursSummary, hoursOfCase, stageMap, stageOf, summarize, waitingText, waitingUrl, WAITING_KINDS, priorityLabel, TERMINAL_STATUSES,
   statusDocumentHtml, statusDeckHtml, statusEmail, loadAnnexData, statusAnnexMarkdown,
 } from "../lib/projectStatus.js";
 
@@ -26,15 +28,26 @@ async function docText(d) {
   } catch { return ""; }
 }
 
+
 const fmtD = (d, es) => { if (!d) return "—"; try { return new Date(String(d).length === 10 ? `${d}T12:00:00` : d).toLocaleDateString(es ? "es" : "en", { day: "numeric", month: "short", year: "numeric" }); } catch { return d; } };
 
-export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpenCase, lang }) {
+// project.scope === "customer": the status of a customer over all its projects (project = { id: customer id, name:
+// customer name, scope: "customer" }, projectIds = its projects, each case carries project_name). Same view, its own
+// links (/customer-status/:token).
+export function ProjectStatusTab({ project, projectIds = null, auth, cases, stages, labelOf, onOpenCase, lang }) {
+  const isCust = project?.scope === "customer";
+  const linkCfg = isCust
+    ? { table: "customer_status_links", path: "customer-status", rpc: "customer_status_send", key: "customer_id" }
+    : { table: "project_status_links", path: "project-status", rpc: "project_status_send", key: "project_id" };
   const es = lang === "es";
   const L = (en, sp) => (es ? sp : en);
   const ss = useSystemSettings() ?? {};
   const settings = ss.settings ?? {};
   const map = useMemo(() => stageMap(stages, labelOf), [stages, labelOf]);
   const [waiting, setWaiting] = useState({});
+  const [hours, setHours] = useState({});
+  const [openProj, setOpenProj] = useState({});        // project groups open (one project: open)
+  const [openCase, setOpenCase] = useState({});        // cases open (progress per phase)               // { caseId: { est, hours, pct } } — as in each case's Status tab
   const [loadingW, setLoadingW] = useState(true);
   const [selected, setSelected] = useState(() => new Set(cases.filter(c => !TERMINAL_STATUSES.includes(c.status)).map(c => c.id)));
   const [filter, setFilter] = useState(null);           // status shown in the list (null: all)
@@ -61,18 +74,26 @@ export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpen
   const all = summarize(caseList, map, waiting);
   const selSum = summarize(sel, map, waiting);
   const shown = filter ? caseList.filter(c => c.status === filter) : caseList;
+  const pname = c => c.project_name || project.name;
+  const hAll = hoursSummary(caseList, map, hours, pname);
+  const hSel = hoursSummary(sel, map, hours, pname);
 
   async function loadW() {
     setLoadingW(true);
-    try { setWaiting(await loadWaiting(project.id, cases)); } catch { /* shown empty */ }
+    const [w, h] = await Promise.all([
+      loadWaiting(isCust ? (projectIds ?? []) : project.id, cases).catch(() => ({})),
+      loadHours(cases.map(c => c.id)).catch(() => ({})),
+    ]);
+    setWaiting(w); setHours(h);
     setLoadingW(false);
   }
-  const loadLinks = () => supabase.from("project_status_links").select("*").eq("project_id", project.id).order("created_at", { ascending: false }).limit(20)
+  const loadLinks = () => supabase.from(linkCfg.table).select("*").eq(linkCfg.key, project.id).order("created_at", { ascending: false }).limit(20)
     .then(({ data }) => setLinks(data ?? []));
   useEffect(() => { loadW(); }, [project.id, cases.length]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     loadLinks();
-    if (project.customer_id) supabase.from("customers").select("name").eq("id", project.customer_id).maybeSingle().then(({ data }) => setCustomer(data?.name ?? null));
+    if (isCust) setCustomer(project.name);
+    else if (project.customer_id) supabase.from("customers").select("name").eq("id", project.customer_id).maybeSingle().then(({ data }) => setCustomer(data?.name ?? null));
     if (project.partner_id) supabase.from("partners").select("name").eq("id", project.partner_id).maybeSingle().then(({ data }) => setPartnerName(data?.name ?? null));
   }, [project.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -100,7 +121,7 @@ export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpen
   const attachList = () => annex.docs.filter(d => attach.has(d.id) && selected.has(d.case_id))
     .map(d => ({ ...d, case_title: caseList.find(c => c.id === d.case_id)?.title ?? "" }));
   const annexMd = () => withAnnex ? statusAnnexMarkdown({ cases: sel, specs: annex.specs, qLinks: annex.qLinks, origin: publicAppOrigin(), lang }) : "";
-  const docArgs = () => ({ project, customer, cases: sel, map, waiting, lang, note, preparedBy: auth.profile?.full_name ?? "", partnerName,
+  const docArgs = () => ({ project, customer, cases: sel, map, waiting, lang, note, preparedBy: auth.profile?.full_name ?? "", partnerName, hours,
     annexMd: annexMd(), attachments: withAnnex ? attachList() : [] });
 
   // Attachments summary: like the proposal's (one document, per case: objective, scope, what is built…), no hours.
@@ -124,7 +145,7 @@ Use bullet points; under "${H[2]}" list the technical objects (programs, classes
 Rules: NEVER write prices, rates, amounts or hours. Use only facts from the documents; do not invent. About 150-250 words per case.`;
       const resp = await callClaude({
         system, messages: [{ role: "user", content: `PROJECT: ${project.name}\n\n${blocks.join("\n\n---\n\n")}` }], max_tokens: 8000,
-        model: settings?.ai_model ?? "claude-haiku-5-5", feature: "status_summary", projectId: project.id, outputLang: lang,
+        model: settings?.ai_model ?? "claude-haiku-5-5", feature: "status_summary", projectId: isCust ? undefined : project.id, outputLang: lang,
       });
       const md = (typeof resp === "string" ? resp : (resp?.content ?? []).filter(b => b.type === "text").map(b => b.text).join("\n")).trim()
         .replace(/^```(?:markdown|md)?\s*\n/i, "").replace(/\n```\s*$/, "").trim();
@@ -147,12 +168,73 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
     setSumBusy(false);
   }
 
+  // Document / presentation: per project the cases (name and status) and, per case with a plan, its progress per phase
+  // with the activities and hours (read when the document is built).
+  const [building, setBuilding] = useState(null);
+  async function openWithDetail(kind) {
+    setBuilding(kind);
+    try {
+      const withPlan = sel.filter(c => { const h = hoursOfCase(c, hours); return h && (Number(h.est) > 0 || Number(h.hours) > 0); });
+      const detail = {};
+      await Promise.all(withPlan.map(async c => { detail[c.id] = progressFromRows(await loadCaseActivityRows(c.id), es); }));
+      const args = { ...docArgs(), detail };
+      openHtml(kind === "deck" ? statusDeckHtml(args) : statusDocumentHtml(args));
+    } catch (e) { alert(e?.message ?? String(e)); }
+    setBuilding(null);
+  }
+
+  // Hours report in the customer's own format (a template attached to the project's documents), per consultant and month.
+  const formatProjectIds = isCust ? (projectIds ?? []) : [project.id];
+  const formats = useMemo(() => findCustomerFormats(settings.project_docs ?? {}, formatProjectIds), [settings.project_docs, formatProjectIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [formatUrl, setFormatUrl] = useState(null);
+  const chosenFormat = formats.find(f => f.url === formatUrl) ?? formats.find(f => f.suggested) ?? null;
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [fmtResult, setFmtResult] = useState(null);     // { files: [{ name, hours, rows }] } | { error } | { empty }
+  const [askFormat, setAskFormat] = useState(false);    // before sending the link: ask for the customer's format
+  async function generateCustomerFormat() {
+    if (!chosenFormat) return false;
+    setBuilding("format"); setFmtResult(null);
+    try {
+      const [y, m] = month.split("-").map(Number);
+      const entries = await loadMonthEntries(sel, y, m);
+      if (!entries.length) { setFmtResult({ empty: true }); setBuilding(null); return false; }
+      const res = await fetch(chosenFormat.url);
+      if (!res.ok) throw new Error(L("Could not read the customer's template.", "No se pudo leer la plantilla del cliente."));
+      const buf = await res.arrayBuffer();
+      const byConsultant = {};
+      for (const e of entries) (byConsultant[e.consultant || "—"] = byConsultant[e.consultant || "—"] ?? []).push(e);
+      const base = chosenFormat.name.replace(/\.xls[xm]$/i, "");
+      const files = [];
+      for (const [name, list] of Object.entries(byConsultant)) {
+        const out = await fillHoursTemplate(buf, { consultant: name, entries: list, month: m, year: y });
+        const fileName = `${base} - ${name} - ${monthNameEs(m)} ${y}.xlsx`;
+        const url = URL.createObjectURL(out.content);
+        const a = document.createElement("a"); a.href = url; a.download = fileName; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        // Kept in the private "status-reports" bucket: the e-mail and the status page link to it, and it downloads only
+        // while the status link is valid (status-report-file function).
+        let stored = null;
+        try {
+          const key = `${project.id}/${Date.now()}-${fileName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+          const { error: upErr } = await supabase.storage.from("status-reports").upload(key, out.content, { upsert: false, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+          if (!upErr) stored = `status-reports/${key}`;
+        } catch { /* the file was downloaded anyway */ }
+        files.push({ name: fileName, path: stored, consultant: name, rows: list.length, hours: Math.round(list.reduce((s2, e) => s2 + e.hours, 0) * 10) / 10 });
+      }
+      setFmtResult({ files });
+      setBuilding(null);
+      return true;
+    } catch (e) { setFmtResult({ error: e?.message ?? String(e) }); setBuilding(null); return false; }
+  }
+  const downloads = () => (fmtResult?.files ?? []).filter(f => f.path).map(f => ({ name: f.name, path: f.path }));
+  const openSend = () => setSend({ link: null, key: Date.now() });
+
   async function createLink() {
     if (!sel.length) throw new Error(L("Select at least one case.", "Seleccione al menos un caso."));
     const stagesSnap = Object.fromEntries(Object.entries(map).map(([k, v]) => [k, { label: v.label, color: v.color, order: v.order, terminal: v.terminal }]));
-    const { data, error } = await supabase.from("project_status_links").insert({
-      project_id: project.id, case_ids: sel.map(c => c.id), title: project.name, note: note.trim() || null,
-      platform: { name: settings.platform_name || "Arena Solutions Platform", lang, stages: stagesSnap, partner: partnerName },
+    const { data, error } = await supabase.from(linkCfg.table).insert({
+      [linkCfg.key]: project.id, case_ids: sel.map(c => c.id), title: project.name, note: note.trim() || null,
+      platform: { name: settings.platform_name || "Arena Solutions Platform", lang, stages: stagesSnap, partner: partnerName, downloads: downloads() },
     }).select().single();
     if (error) throw error;
     loadLinks();
@@ -168,10 +250,10 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
   }
   async function revoke(l) {
     if (!window.confirm(L("Revoke this link? The customer will not be able to open it.", "¿Revocar este enlace? El cliente ya no podrá abrirlo."))) return;
-    await supabase.from("project_status_links").update({ status: "revoked" }).eq("id", l.id);
+    await supabase.from(linkCfg.table).update({ status: "revoked" }).eq("id", l.id);
     loadLinks();
   }
-  const copy = async l => { try { await navigator.clipboard.writeText(`${window.location.origin}/project-status/${l.token}`); } catch { /* shown in the list */ } setCopied(l.id); setTimeout(() => setCopied(null), 2500); };
+  const copy = async l => { try { await navigator.clipboard.writeText(`${window.location.origin}/${linkCfg.path}/${l.token}`); } catch { /* shown in the list */ } setCopied(l.id); setTimeout(() => setCopied(null), 2500); };
 
   const tile = (label, value, color, Icon, onClick, active) => (
     <button type="button" key={label} onClick={onClick} disabled={!onClick}
@@ -195,6 +277,9 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
         {tile(L("To approve", "Por aprobar"), all.toApprove, "#C9922A", Clock)}
         {tile(L("Waiting for the customer", "Esperando al cliente"), loadingW ? "…" : all.waitingCases, "#f59e0b", Hourglass)}
         {all.byStatus.map(b => tile(b.label, b.count, b.color, Clock, () => setFilter(f => (f === b.key ? null : b.key)), filter === b.key))}
+        {tile(L("Hours logged", "Horas registradas"), loadingW ? "…" : `${hAll.hours} h`, "#10b981", Timer)}
+        {tile(L("Hours estimated", "Horas estimadas"), loadingW ? "…" : `${hAll.est} h`, "#60a5fa", Timer)}
+        {tile(L("Progress (hours)", "Avance (horas)"), loadingW ? "…" : `${hAll.pct}%`, "#4F6EF7", BarChart2)}
       </div>
 
       {/* Cases: select all / by status, shortcut to the case, what the customer has pending */}
@@ -219,41 +304,77 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
           <span className="ml-auto text-xs text-gray-500">{sel.length} {L("selected", "seleccionados")}</span>
           <button type="button" onClick={loadW} title={L("Refresh", "Actualizar")} className="p-1 text-gray-400 hover:text-gray-600"><RefreshCw size={13} className={loadingW ? "animate-spin" : ""} /></button>
         </div>
+        {/* Per project (collapsible): its cases by stage and hours; each case (collapsible): what waits for the
+            customer and the progress per phase with the activity detail, as in the case's Status tab. */}
         <div className="divide-y divide-gray-100 dark:divide-white/5">
           {shown.length === 0 && <p className="text-sm text-gray-400 px-3 py-6 text-center">{L("No cases.", "Sin casos.")}</p>}
-          {shown.map(c => {
-            const st = stageOf(map, c.status);
-            const ws = waiting[c.id] ?? [];
+          {hAll.byProject.map(g => {
+            const list = shown.filter(c => (pname(c) || "—") === g.name);
+            if (!list.length) return null;
+            const pOpen = openProj[g.name] ?? hAll.byProject.length === 1;
             return (
-              <div key={c.id} className="flex items-start gap-2 px-3 py-2">
-                <input type="checkbox" className="mt-1" checked={selected.has(c.id)} onChange={() => toggle(c.id)} />
-                <div className="flex-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button type="button" onClick={() => onOpenCase?.(c)} className="text-sm font-semibold text-blue-700 dark:text-blue-300 hover:underline text-left inline-flex items-center gap-1">
-                      {c.title}<ExternalLink size={11} className="opacity-60" />
-                    </button>
-                    <span className="text-[10px] font-bold rounded-full px-2 py-0.5 border" style={{ color: st.color, borderColor: `${st.color}55`, background: `${st.color}14` }}>{st.label}</span>
-                    {c.priority && <span className="text-[10px] text-gray-500">{priorityLabel(c.priority, es)}</span>}
+              <div key={g.name}>
+                <button type="button" onClick={() => setOpenProj(o => ({ ...o, [g.name]: !pOpen }))}
+                  className="w-full grid grid-cols-[minmax(0,1fr)_auto_10rem] items-center gap-3 px-3 py-2.5 text-left hover:bg-gray-50 dark:hover:bg-white/5">
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-1.5 text-sm font-semibold text-gray-800 dark:text-white">
+                      <ChevronRight size={14} className={`flex-shrink-0 text-gray-400 transition-transform ${pOpen ? "rotate-90" : ""}`} />
+                      <span className="truncate">{g.name}</span>
+                    </span>
+                    <span className="block text-[11px] text-gray-500 ml-5">
+                      {g.cases} {L("cases", "casos")} · {g.done} {L("finished", "terminados")} · {g.active} {L("in progress", "en curso")} · {g.toApprove} {L("to approve", "por aprobar")}
+                    </span>
+                  </span>
+                  <span className="text-xs text-gray-600 dark:text-gray-300 whitespace-nowrap">{loadingW ? "…" : `${g.hours} / ${g.est} h`}</span>
+                  <span className="flex items-center gap-2"><span className="flex-1 h-2 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden"><span className="block h-full bg-blue-500 rounded-full" style={{ width: `${g.pct}%` }} /></span><b className="text-xs w-9 text-right text-gray-700 dark:text-gray-200">{g.pct}%</b></span>
+                </button>
+                {pOpen && (
+                  <div className="pb-1">
+                    {list.map(c => {
+                      const st = stageOf(map, c.status);
+                      const ws = waiting[c.id] ?? [];
+                      const cOpen = !!openCase[c.id];
+                      return (
+                        <div key={c.id} className="pl-7 pr-3">
+                          <div className="flex flex-wrap items-center gap-2 py-1.5">
+                            <input type="checkbox" checked={selected.has(c.id)} onChange={() => toggle(c.id)} />
+                            <button type="button" onClick={() => setOpenCase(o => ({ ...o, [c.id]: !cOpen }))} className="p-0.5 text-gray-400 hover:text-gray-600" title={L("Detail", "Detalle")}>
+                              <ChevronRight size={14} className={`transition-transform ${cOpen ? "rotate-90" : ""}`} />
+                            </button>
+                            <button type="button" onClick={() => onOpenCase?.(c)} className="text-sm font-medium text-blue-700 dark:text-blue-300 hover:underline text-left inline-flex items-center gap-1 min-w-0">
+                              <span className="truncate">{c.title}</span><ExternalLink size={11} className="opacity-60 flex-shrink-0" />
+                            </button>
+                            <span className="text-[10px] font-bold rounded-full px-2 py-0.5 border" style={{ color: st.color, borderColor: `${st.color}55`, background: `${st.color}14` }}>{st.label}</span>
+                            {ws.length > 0 && <span className="text-[10px] font-semibold rounded-full px-2 py-0.5 bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 inline-flex items-center gap-1"><Hourglass size={10} />{ws.length}</span>}
+                          </div>
+                          {cOpen && (
+                            <div className="ml-12 mb-2 p-3 rounded-lg bg-gray-50 dark:bg-gray-800/60 space-y-2">
+                              {ws.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {ws.map((w, i) => (
+                                    <a key={i} href={waitingUrl(w)} target="_blank" rel="noreferrer"
+                                      className="inline-flex items-center gap-1 text-[11px] rounded-lg px-2 py-0.5 bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 hover:underline">
+                                      <Hourglass size={10} />{waitingText(w, es)} · {L("since", "desde")} {fmtD(w.since, es)}
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
+                              <CasePhaseBreakdown load={() => loadCaseActivityRows(c.id)} es={es} />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                  <p className="text-[11px] text-gray-500 mt-0.5">
-                    {c.consultants.length ? c.consultants.join(", ") : L("No consultant", "Sin consultor")}
-                    {c.due_date ? ` · ${L("due", "compromiso")} ${fmtD(c.due_date, es)}` : ""}
-                    {` · ${L("updated", "actualizado")} ${fmtD(c.updated_at, es)}`}
-                  </p>
-                  {ws.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 mt-1">
-                      {ws.map((w, i) => (
-                        <a key={i} href={waitingUrl(w)} target="_blank" rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] rounded-lg px-2 py-0.5 bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 hover:underline">
-                          <Hourglass size={10} />{waitingText(w, es)} · {L("since", "desde")} {fmtD(w.since, es)}
-                        </a>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                )}
               </div>
             );
           })}
+          {hAll.byProject.length > 1 && (
+            <div className="grid grid-cols-[minmax(0,1fr)_auto_10rem] items-center gap-3 px-3 py-2 text-sm font-bold text-gray-800 dark:text-white">
+              <span>Total · {all.total} {L("cases", "casos")}</span><span className="text-xs whitespace-nowrap">{hAll.hours} / {hAll.est} h</span><span className="text-xs text-right">{hAll.pct}%</span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -262,7 +383,7 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
         <div className="flex items-center gap-2">
           <BarChart2 size={16} className="text-blue-600" />
           <p className="text-sm font-semibold text-gray-800 dark:text-white">{L("Status for the customer", "Estatus para el cliente")}</p>
-          <span className="text-xs text-gray-500">· {selSum.total} {L("cases", "casos")} · {selSum.done} {L("finished", "terminados")} · {selSum.waitingItems.length} {L("pending on the customer", "pendientes del cliente")}</span>
+          <span className="text-xs text-gray-500">· {selSum.total} {L("cases", "casos")} · {selSum.done} {L("finished", "terminados")} · {hSel.hours} / {hSel.est} h · {selSum.waitingItems.length} {L("pending on the customer", "pendientes del cliente")}</span>
         </div>
         <textarea rows={2} value={note} onChange={e => setNote(e.target.value)}
           placeholder={L("Message for the customer (optional): shown at the top of the document, the presentation and the page.", "Mensaje para el cliente (opcional): se muestra al inicio del documento, la presentación y la página.")}
@@ -315,26 +436,82 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
           ))}
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={!sel.length} onClick={() => openHtml(statusDocumentHtml(docArgs()))}
+          <button type="button" disabled={!sel.length} onClick={() => openWithDetail("doc")}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-gray-200 dark:border-white/15 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-50">
-            <FileText size={14} />{L("Formal document", "Documento formal")}
+            {building === "doc" ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}{L("Formal document", "Documento formal")}
           </button>
-          <button type="button" disabled={!sel.length} onClick={() => openHtml(statusDeckHtml(docArgs()))}
+          <button type="button" disabled={!sel.length} onClick={() => openWithDetail("deck")}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-gray-200 dark:border-white/15 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-50">
-            <Presentation size={14} />{L("Presentation with charts", "Presentación con gráficos")}
+            {building === "deck" ? <Loader2 size={14} className="animate-spin" /> : <Presentation size={14} />}{L("Presentation with charts", "Presentación con gráficos")}
           </button>
-          <button type="button" disabled={!sel.length} onClick={() => setSend({ link: null, key: Date.now() })}
+          <button type="button" disabled={!sel.length} onClick={() => (fmtResult?.files ? openSend() : setAskFormat(true))}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-white bg-[#4F6EF7] hover:bg-[#3d5bea] disabled:opacity-50">
             <Mail size={14} />{L("Send link to recipients", "Enviar enlace a destinatarios")}
           </button>
         </div>
+        {/* Customer's hours format: generated per consultant for the month (one .xlsx each) */}
+        <div className="rounded-xl border border-gray-200 dark:border-white/10 p-3 space-y-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <FileSpreadsheet size={15} className="text-emerald-600" />
+            <span className="text-xs font-semibold text-gray-700 dark:text-gray-200">{L("Hours report in the customer's format", "Reporte de horas en el formato del cliente")}</span>
+          </div>
+          {formats.length ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <select value={chosenFormat?.url ?? ""} onChange={e => setFormatUrl(e.target.value)} className="text-xs border border-gray-200 dark:border-white/15 rounded-lg px-2 py-1.5 bg-white dark:bg-gray-900 max-w-xs">
+                {formats.map(f => <option key={f.url} value={f.url}>{f.name}{f.label ? ` · ${f.label}` : ""}</option>)}
+              </select>
+              <input type="month" value={month} onChange={e => setMonth(e.target.value)} className="text-xs border border-gray-200 dark:border-white/15 rounded-lg px-2 py-1 bg-white dark:bg-gray-900" />
+              <button type="button" disabled={!sel.length || building === "format"} onClick={generateCustomerFormat}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50">
+                {building === "format" ? <Loader2 size={13} className="animate-spin" /> : <FileSpreadsheet size={13} />}{L("Generate", "Generar")}
+              </button>
+            </div>
+          ) : (
+            <p className="text-[11px] text-gray-500">{L("No customer hours format attached to the project. If the customer has one, attach it in the project's Documents (an .xlsx labelled \"Hours report format\") and it will be offered here.",
+              "El proyecto no tiene adjunto un formato de reporte de horas del cliente. Si el cliente tiene uno, adjúntalo en Documentos del proyecto (un .xlsx con la etiqueta «Formato de reporte de horas») y aparecerá aquí.")}</p>
+          )}
+          {fmtResult?.files && (
+            <p className="text-[11px] text-emerald-700 dark:text-emerald-300">{L("Downloaded", "Descargados")}: {fmtResult.files.map(f => `${f.consultant} (${f.hours} h, ${f.rows} ${L("rows", "registros")})`).join(" · ")}
+              {fmtResult.files.some(f => f.path) ? ` · ${L("the e-mail and the status page will link to them while the link is valid", "el correo y la página de estatus incluirán el enlace para descargarlos mientras el enlace esté vigente")}` : ` · ${L("could not be stored: attach them to the e-mail", "no se pudieron guardar: adjúntalos al correo")}`}</p>
+          )}
+          {fmtResult?.empty && <p className="text-[11px] text-amber-700 dark:text-amber-300">{L("No billable hours in that month for the selected cases.", "No hay horas facturables en ese mes para los casos seleccionados.")}</p>}
+          {fmtResult?.error && <p className="text-[11px] text-red-600">{fmtResult.error}</p>}
+          <p className="text-[10px] text-gray-400">{L("One file per consultant with the billable hours of the month, in the customer's template (its sheets, styles and formulas kept). Attach it to the e-mail or send it to the customer.",
+            "Un archivo por consultor con las horas facturables del mes en la plantilla del cliente (se conservan sus hojas, estilos y fórmulas). Adjúntalo al correo o envíaselo al cliente.")}</p>
+        </div>
+
+        {/* Before sending the link: the customer's hours format */}
+        {askFormat && (
+          <div className="rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 p-3 space-y-2">
+            {formats.length ? (
+              <p className="text-sm text-amber-900 dark:text-amber-200">{L(`${customer || project.name} has its own hours report format (${chosenFormat?.name}). Generate the report of ${monthNameEs(Number(month.split("-")[1]))} ${month.split("-")[0]} in that format before sending the link?`,
+                `${customer || project.name} tiene su propio formato de reporte de horas (${chosenFormat?.name}). ¿Generar el reporte de ${monthNameEs(Number(month.split("-")[1]))} ${month.split("-")[0]} en ese formato antes de enviar el enlace?`)}</p>
+            ) : (
+              <p className="text-sm text-amber-900 dark:text-amber-200">{L("Does the customer use its own hours report format? If so, attach it in the project's Documents first so the report goes in that format.",
+                "¿El cliente usa un formato propio de reporte de horas? Si es así, adjúntalo primero en Documentos del proyecto para que el reporte vaya en ese formato.")}</p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {formats.length > 0 && (
+                <button type="button" disabled={building === "format"} onClick={async () => { const ok = await generateCustomerFormat(); if (ok) { setAskFormat(false); openSend(); } }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50">
+                  {building === "format" ? <Loader2 size={13} className="animate-spin" /> : <FileSpreadsheet size={13} />}{L("Generate and continue", "Generar y continuar")}
+                </button>
+              )}
+              <button type="button" onClick={() => { setAskFormat(false); openSend(); }} className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-gray-300 dark:border-white/20 text-gray-700 dark:text-gray-200">
+                {formats.length ? L("Continue without it", "Continuar sin generarlo") : L("No own format, continue", "No tiene formato propio, continuar")}
+              </button>
+              <button type="button" onClick={() => setAskFormat(false)} className="px-3 py-1.5 text-xs text-gray-500">{L("Cancel", "Cancelar")}</button>
+            </div>
+          </div>
+        )}
+
         {send && (
           <QuestionsSendCard key={send.key} target={{ area: null, link: send.link, count: sel.length }} caseData={{ id: null, title: project.name }}
             L={L} lang={lang} areas={[]} settings={settings} senderName={auth.profile?.full_name ?? ""}
             ensureLink={createLink} onClose={() => setSend(null)} onDone={loadLinks}
-            variant={{ table: "project_status_links", path: "project-status", rpc: "project_status_send", Icon: BarChart2, loadPeople,
-              buildEmail: () => statusEmail({ project, cases: sel, map, waiting, lang, note, senderName: auth.profile?.full_name, platformName: settings.platform_name }),
-              title: L("Send the project status", "Enviar el estatus del proyecto"),
+            variant={{ table: linkCfg.table, path: linkCfg.path, rpc: linkCfg.rpc, Icon: BarChart2, loadPeople,
+              buildEmail: () => statusEmail({ project, cases: sel, map, waiting, lang, note, hours, downloads: downloads(), senderName: auth.profile?.full_name, platformName: settings.platform_name }),
+              title: isCust ? L("Send the customer status", "Enviar el estatus del cliente") : L("Send the project status", "Enviar el estatus del proyecto"),
               subtitle: L(`${sel.length} cases · ${selSum.waitingItems.length} pending on the customer`, `${sel.length} casos · ${selSum.waitingItems.length} pendientes del cliente`),
               note: L("The page shows the selected cases as they are at each visit (live), with the totals per status and the link to everything that waits for the customer. Valid for 60 days.",
                 "La página muestra los casos seleccionados como estén en cada visita (en vivo), con los totales por estatus y el enlace a todo lo que espera del cliente. Vigente 60 días.") }} />
@@ -354,9 +531,13 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
                     : <span className="text-emerald-700 dark:text-emerald-300">{l.sent_at ? L("Sent", "Enviado") : L("Created, not e-mailed", "Creado, sin enviar por correo")}</span>}
                   {l.status !== "revoked" && (
                     <span className="ml-auto flex items-center gap-2">
-                      <a href={`/project-status/${l.token}`} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline inline-flex items-center gap-0.5"><ExternalLink size={11} />{L("Open", "Abrir")}</a>
+                      <a href={`/${linkCfg.path}/${l.token}`} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline inline-flex items-center gap-0.5"><ExternalLink size={11} />{L("Open", "Abrir")}</a>
                       <button type="button" onClick={() => copy(l)} className="text-blue-600 hover:underline inline-flex items-center gap-0.5"><Copy size={11} />{copied === l.id ? L("Copied", "Copiado") : L("Copy link", "Copiar enlace")}</button>
-                      <button type="button" onClick={() => setSend({ link: l, key: Date.now() })} className="text-blue-600 hover:underline inline-flex items-center gap-0.5"><Mail size={11} />{L("Send", "Enviar")}</button>
+                      <button type="button" onClick={async () => {
+                        // Excel reports generated in this session: the page of this link links to them too.
+                        if (downloads().length) await supabase.from(linkCfg.table).update({ platform: { ...(l.platform ?? {}), downloads: downloads() } }).eq("id", l.id);
+                        setSend({ link: l, key: Date.now() });
+                      }} className="text-blue-600 hover:underline inline-flex items-center gap-0.5"><Mail size={11} />{L("Send", "Enviar")}</button>
                       <button type="button" onClick={() => revoke(l)} className="text-red-500 hover:underline">{L("Revoke", "Revocar")}</button>
                     </span>
                   )}

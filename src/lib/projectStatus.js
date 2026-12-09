@@ -30,6 +30,7 @@ export const waitingUrl = (w, origin = typeof window !== "undefined" ? window.lo
 
 /** The open links that wait for the customer, per case: { [caseId]: [{ kind, token, since, ... }] } (same rules as project_status_by_token). */
 export async function loadWaiting(projectId, cases) {
+  const projectIds = (Array.isArray(projectId) ? projectId : [projectId]).filter(Boolean);
   const ids = (cases ?? []).map(c => c.id);
   const out = Object.fromEntries(ids.map(id => [id, []]));
   if (!ids.length) return out;
@@ -42,7 +43,7 @@ export async function loadWaiting(projectId, cases) {
     safe(supabase.from("tech_test_reports").select("case_id, token, sent_at, expires_at").in("case_id", ids).eq("status", "sent")),
     safe(supabase.from("spec_review_tokens").select("case_id, token, created_at, expires_at").in("case_id", ids).eq("status", "pending").order("created_at", { ascending: false })),
     safe(supabase.from("case_specifications").select("case_id, status, created_at").in("case_id", ids).order("created_at", { ascending: false })),
-    safe(supabase.from("project_proposals").select("token, title, sent_at, valid_until, case_ids, status").eq("project_id", projectId).in("status", ["sent", "viewed"])),
+    safe(supabase.from("project_proposals").select("token, title, sent_at, valid_until, case_ids, status").in("project_id", projectIds.length ? projectIds : ["00000000-0000-0000-0000-000000000000"]).in("status", ["sent", "viewed"])),
   ]);
   const specStatus = {};
   for (const s of specs) if (!(s.case_id in specStatus)) specStatus[s.case_id] = s.status;
@@ -89,37 +90,108 @@ export function summarize(cases, map, waiting = {}) {
   return { total: cases.length, byStatus, done, toApprove, active: cases.length - done - toApprove, waitingCases: new Set(items.map(i => i.case.id)).size, waitingItems: items };
 }
 
+// ── Hours (same numbers as each case's Status tab: plan estimate, billable hours logged, progress) ──
+/** { caseId: { est, hours, pct } } of the cases the user can access. */
+export async function loadHours(caseIds) {
+  if (!caseIds?.length) return {};
+  const { data, error } = await supabase.rpc("case_hours_summaries", { p_case_ids: caseIds });
+  if (error) throw error;
+  return data ?? {};
+}
+const r1h = n => Math.round((Number(n) || 0) * 10) / 10;
+export const hoursOfCase = (c, hours) => hours?.[c.id] ?? c.hours ?? null;
+function rollup(list, hours) {
+  const hs = list.map(c => hoursOfCase(c, hours)).filter(h => h && (Number(h.est) > 0 || Number(h.hours) > 0));
+  const est = r1h(hs.reduce((a, h) => a + (Number(h.est) || 0), 0));
+  const logged = r1h(hs.reduce((a, h) => a + (Number(h.hours) || 0), 0));
+  const w = h => Number(h.est) > 0 ? Number(h.est) : 1;
+  const pct = hs.length ? Math.round(hs.reduce((a, h) => a + (Number(h.pct) || 0) * w(h), 0) / hs.reduce((a, h) => a + w(h), 0)) : 0;
+  return { est, hours: logged, pct, withPlan: hs.length };
+}
+/** Hours of the cases: totals and, per project, the cases by stage together with their hours. */
+export function hoursSummary(cases, map, hours, projectNameOf = c => c.project_name ?? "") {
+  const groups = {};
+  for (const c of cases) { const k = projectNameOf(c) || "—"; (groups[k] = groups[k] ?? []).push(c); }
+  const byProject = Object.entries(groups).sort((a, b) => a[0].localeCompare(b[0])).map(([name, list]) => {
+    const s = summarize(list, map);
+    return { name, cases: list.length, done: s.done, active: s.active, toApprove: s.toApprove, ...rollup(list, hours) };
+  });
+  return { ...rollup(cases, hours), byProject };
+}
+
 const fmtDate = (d, es) => { if (!d) return "—"; try { return new Date(String(d).length === 10 ? `${d}T12:00:00` : d).toLocaleDateString(es ? "es-MX" : "en-US", { year: "numeric", month: "short", day: "numeric" }); } catch { return String(d); } };
 const PRIO = { low: ["Low", "Baja"], medium: ["Medium", "Media"], high: ["High", "Alta"], critical: ["Critical", "Crítica"], urgent: ["Urgent", "Urgente"] };
 export const priorityLabel = (p, es) => PRIO[p]?.[es ? 1 : 0] ?? (p ?? "—");
 
+// Scope of the status: one project, or a customer (all of its projects; each case then shows its project).
+const isCustomerScope = project => project?.scope === "customer";
+function scopeWords(project, es) {
+  const c = isCustomerScope(project);
+  return {
+    of: es ? (c ? "del cliente" : "del proyecto") : (c ? "of the customer" : "of the project"),
+    title: es ? (c ? "Estatus del cliente" : "Estatus del proyecto") : (c ? "Customer status" : "Project status"),
+    report: es ? (c ? "Informe de estatus del cliente" : "Informe de estatus del proyecto") : (c ? "Customer status report" : "Project status report"),
+    team: es ? (c ? "el equipo" : "el equipo del proyecto") : (c ? "the team" : "the project team"),
+    forWhat: es ? (c ? "el cliente" : "el proyecto") : (c ? "the customer" : "the project"),
+  };
+}
+export const caseLabel = c => (c?.project_name ? `${c.title} · ${c.project_name}` : c?.title ?? "");
+
 /** Markdown of the formal status document (numbers from the platform). */
-export function statusMarkdown({ project, cases, map, waiting, lang = "es", note = "", annexMd = "" }) {
+export function statusMarkdown({ project, cases, map, waiting, lang = "es", note = "", hours = null, detail = null, annexMd = "" }) {
   const es = lang === "es";
+  const sw = scopeWords(project, es);
   const s = summarize(cases, map, waiting);
   const pct = n => (s.total ? Math.round((n / s.total) * 100) : 0);
   const lines = [];
   lines.push(`## ${es ? "Resumen" : "Summary"}`);
   if (note?.trim()) lines.push(note.trim(), "");
   lines.push(es
-    ? `Este informe presenta el estado de **${s.total}** caso${s.total === 1 ? "" : "s"} del proyecto **${project?.name ?? ""}** al ${fmtDate(new Date().toISOString(), true)}: **${s.done}** terminado${s.done === 1 ? "" : "s"} (${pct(s.done)} %), **${s.active}** en curso y **${s.toApprove}** por aprobar${s.waitingCases ? `; **${s.waitingCases}** tienen acciones pendientes de su parte` : ""}.`
-    : `This report shows the status of **${s.total}** case${s.total === 1 ? "" : "s"} of the project **${project?.name ?? ""}** as of ${fmtDate(new Date().toISOString(), false)}: **${s.done}** finished (${pct(s.done)}%), **${s.active}** in progress and **${s.toApprove}** to approve${s.waitingCases ? `; **${s.waitingCases}** have actions pending on your side` : ""}.`, "");
+    ? `Este informe presenta el estado de **${s.total}** caso${s.total === 1 ? "" : "s"} ${sw.of} **${project?.name ?? ""}** al ${fmtDate(new Date().toISOString(), true)}: **${s.done}** terminado${s.done === 1 ? "" : "s"} (${pct(s.done)} %), **${s.active}** en curso y **${s.toApprove}** por aprobar${s.waitingCases ? `; **${s.waitingCases}** tienen acciones pendientes de su parte` : ""}.`
+    : `This report shows the status of **${s.total}** case${s.total === 1 ? "" : "s"} ${sw.of} **${project?.name ?? ""}** as of ${fmtDate(new Date().toISOString(), false)}: **${s.done}** finished (${pct(s.done)}%), **${s.active}** in progress and **${s.toApprove}** to approve${s.waitingCases ? `; **${s.waitingCases}** have actions pending on your side` : ""}.`, "");
   lines.push(`## ${es ? "Casos por estatus" : "Cases by status"}`, `| ${es ? "Estatus" : "Status"} | ${es ? "Casos" : "Cases"} | % |`, "|---|---|---|");
   for (const b of s.byStatus) lines.push(`| ${b.label} | ${b.count} | ${pct(b.count)} % |`);
   lines.push(`| **Total** | **${s.total}** | 100 % |`, "");
+  // Hours: per project (cases by stage with their hours) and the totals.
+  const pname = c => c.project_name || project?.name || "";
+  const hsum = hoursSummary(cases, map, hours, pname);
+  lines.push(`## ${es ? "Horas y avance" : "Hours and progress"}`,
+    es ? `Horas registradas **${hsum.hours} h** de **${hsum.est} h** estimadas · avance **${hsum.pct} %**. Las horas son las facturables registradas en las actividades del plan de cada caso (incluye las de versiones anteriores del plan); las pruebas que ejecuta su equipo no llevan horas.`
+       : `Hours logged **${hsum.hours} h** of **${hsum.est} h** estimated · progress **${hsum.pct}%**. Hours are the billable hours logged on the plan activities of each case (including earlier versions of the plan); tests run by your team carry no hours.`, "",
+    `| ${es ? "Proyecto" : "Project"} | ${es ? "Casos" : "Cases"} | ${es ? "Terminados" : "Finished"} | ${es ? "En curso" : "In progress"} | ${es ? "Por aprobar" : "To approve"} | ${es ? "Horas registradas" : "Hours logged"} | ${es ? "Horas estimadas" : "Hours estimated"} | ${es ? "Avance" : "Progress"} |`,
+    "|---|---|---|---|---|---|---|---|");
+  for (const g of hsum.byProject) lines.push(`| ${g.name} | ${g.cases} | ${g.done} | ${g.active} | ${g.toApprove} | ${g.hours} h | ${g.est} h | ${g.pct} % |`);
+  lines.push(`| **Total** | **${s.total}** | **${s.done}** | **${s.active}** | **${s.toApprove}** | **${hsum.hours} h** | **${hsum.est} h** | **${hsum.pct} %** |`, "");
   if (s.waitingItems.length) {
     lines.push(`## ${es ? "Pendientes de su parte" : "Pending on your side"}`,
       es ? "Para avanzar, el equipo espera lo siguiente. Cada punto tiene su enlace en la página de estatus." : "To move forward the team is waiting for the following. Each item has its link in the status page.", "",
       `| ${es ? "Caso" : "Case"} | ${es ? "Acción" : "Action"} | ${es ? "Desde" : "Since"} |`, "|---|---|---|");
-    for (const w of s.waitingItems) lines.push(`| ${w.case.title} | ${waitingText(w, es)} | ${fmtDate(w.since, es)} |`);
+    for (const w of s.waitingItems) lines.push(`| ${caseLabel(w.case)} | ${waitingText(w, es)} | ${fmtDate(w.since, es)} |`);
     lines.push("");
   }
-  lines.push(`## ${es ? "Detalle de los casos" : "Case detail"}`,
-    `| ${es ? "Caso" : "Case"} | ${es ? "Estatus" : "Status"} | ${es ? "Prioridad" : "Priority"} | ${es ? "Consultor(es)" : "Consultant(s)"} | ${es ? "Fecha compromiso" : "Due date"} | ${es ? "Pendiente del cliente" : "Pending on customer"} |`,
-    "|---|---|---|---|---|---|");
-  for (const c of cases) {
-    const ws = waiting[c.id] ?? c.waiting ?? [];
-    lines.push(`| ${c.title} | ${stageOf(map, c.status).label} | ${priorityLabel(c.priority, es)} | ${(c.consultants ?? []).join(", ") || "—"} | ${c.due_date ? fmtDate(c.due_date, es) : "—"} | ${ws.length ? ws.map(w => waitingText(w, es)).join("; ") : "—"} |`);
+  // Per project: its cases (name and status); then, per case with a plan, the progress per phase with its activities
+  // and hours — like the case's Status tab.
+  const cell = x => String(x ?? "").replace(/\|/g, "/");
+  for (const g of hsum.byProject) {
+    const list = cases.filter(c => (pname(c) || "—") === g.name);
+    lines.push(`## ${es ? "Proyecto" : "Project"} ${cell(g.name)}`,
+      es ? `${g.cases} caso(s) · ${g.done} terminado(s) · ${g.active} en curso · ${g.toApprove} por aprobar · **${g.hours} h** de ${g.est} h · avance **${g.pct} %**.`
+         : `${g.cases} case(s) · ${g.done} finished · ${g.active} in progress · ${g.toApprove} to approve · **${g.hours} h** of ${g.est} h · progress **${g.pct}%**.`, "",
+      `| ${es ? "Caso" : "Case"} | ${es ? "Estatus" : "Status"} |`, "|---|---|");
+    for (const c of list) lines.push(`| ${cell(c.title)} | ${stageOf(map, c.status).label} |`);
+    lines.push("");
+    for (const c of list) {
+      const pr = detail?.[c.id];
+      if (!pr?.phases?.length) continue;
+      lines.push(`### ${cell(c.title)}`, es ? `Progreso general **${pr.overall} %** · **${pr.hours} h** registradas de **${pr.estHours} h** estimadas.` : `Overall progress **${pr.overall}%** · **${pr.hours} h** logged of **${pr.estHours} h** estimated.`, "",
+        `| # | ${es ? "Fase / actividad" : "Phase / activity"} | ${es ? "Avance" : "Progress"} | ${es ? "Horas" : "Hours"} |`, "|---|---|---|---|");
+      for (const ph of pr.phases) {
+        lines.push(`| | **${cell(ph.label)}** | **${ph.pct} %** | **${ph.customer ? (es ? "su equipo" : "your team") : `${ph.hours} / ${ph.estHours} h`}** |`);
+        if (ph.customer) continue;
+        for (const it of ph.items ?? []) lines.push(`| ${it.no ?? ""} | ${cell(it.title)}${it.previous ? ` (${es ? "plan anterior" : "previous plan"})` : ""} | ${it.pct ?? 0} % | ${it.hours ?? 0} / ${it.estHours ?? 0} h |`);
+      }
+      lines.push("");
+    }
   }
   if (annexMd?.trim()) lines.push("", annexMd.trim());
   return lines.join("\n");
@@ -151,11 +223,13 @@ export function statusAnnexMarkdown({ cases, specs, qLinks, origin, lang = "es" 
   return [cc, a].filter(Boolean).join("\n\n");
 }
 
-export function statusDocumentHtml({ project, customer, cases, map, waiting, lang = "es", note = "", preparedBy, partnerName, annexMd = "", attachments = [] }) {
+
+export function statusDocumentHtml({ project, customer, cases, map, waiting, lang = "es", note = "", preparedBy, partnerName, hours = null, detail = null, annexMd = "", attachments = [] }) {
   const es = lang === "es";
   const s = summarize(cases, map, waiting);
+  const hsum = hoursSummary(cases, map, hours, c => c.project_name || project?.name || "");
   return buildProposalHtml({
-    lang, title: es ? "Informe de estatus del proyecto" : "Project status report", subtitle: project?.name ?? "",
+    lang, title: scopeWords(project, es).report, subtitle: project?.name ?? "",
     eyebrow: `${partnerName || "Arena"} · ${es ? "Estatus" : "Status"}`,
     meta: [
       { label: es ? "Cliente" : "Customer", value: customer || "—" },
@@ -164,16 +238,18 @@ export function statusDocumentHtml({ project, customer, cases, map, waiting, lan
       { label: es ? "En curso" : "In progress", value: String(s.active) },
       { label: es ? "Por aprobar" : "To approve", value: String(s.toApprove) },
       { label: es ? "Pendientes del cliente" : "Pending on customer", value: String(s.waitingItems.length) },
+      { label: es ? "Horas" : "Hours", value: `${hsum.hours} / ${hsum.est} h` },
+      { label: es ? "Avance" : "Progress", value: `${hsum.pct} %` },
       { label: es ? "Fecha" : "Date", value: fmtDate(new Date().toISOString(), es) },
     ],
-    markdown: statusMarkdown({ project, cases, map, waiting, lang, note, annexMd }), attachments,
+    markdown: statusMarkdown({ project, cases, map, waiting, lang, note, hours, detail, annexMd }), attachments,
     preparedBy: preparedBy ?? "", customerName: customer ?? "",
     kindLabel: es ? "Informe de estatus" : "Status report", acceptLabel: es ? "Recibido por" : "Received by",
   });
 }
 
 // ── Presentation with charts (self-contained HTML, 16:9 slides, arrows to move, P to print) ──
-export function statusDeckHtml({ project, customer, cases, map, waiting, lang = "es", note = "", preparedBy, partnerName }) {
+export function statusDeckHtml({ project, customer, cases, map, waiting, lang = "es", note = "", preparedBy, partnerName, hours = null, detail = null }) {
   const es = lang === "es";
   const L = (en, sp) => (es ? sp : en);
   const s = summarize(cases, map, waiting);
@@ -181,7 +257,7 @@ export function statusDeckHtml({ project, customer, cases, map, waiting, lang = 
   const date = fmtDate(new Date().toISOString(), es);
   const slides = [];
   slides.push(`<section class="slide cover"><div class="inner"><div class="mark">${novaMarkSvg(64, "c")}</div>
-    <div class="kicker">${esc(L("Project status", "Estatus del proyecto"))}</div><h1>${esc(project?.name ?? "")}</h1>
+    <div class="kicker">${esc(scopeWords(project, es).title)}</div><h1>${esc(project?.name ?? "")}</h1>
     <p class="lead">${esc(customer || "")}${customer ? " · " : ""}${esc(date)}</p>
     <p class="by">${esc(L("Prepared by", "Preparado por"))} ${esc(preparedBy || partnerName || "")}</p></div></section>`);
   const tiles = [[L("Cases", "Casos"), s.total, "#4F6EF7"], [L("Finished", "Terminados"), s.done, "#10b981"], [L("In progress", "En curso"), s.active, "#60a5fa"], [L("To approve", "Por aprobar"), s.toApprove, "#C9922A"], [L("Pending on your side", "Pendientes de su parte"), s.waitingItems.length, "#f59e0b"]];
@@ -196,26 +272,50 @@ export function statusDeckHtml({ project, customer, cases, map, waiting, lang = 
   slides.push(`<section class="slide"><div class="inner"><div class="kicker">${esc(L("Cases by status", "Casos por estatus"))}</div>
     <h2>${esc(L("Where each case is", "Dónde está cada caso"))}</h2>
     <div class="bars">${s.byStatus.map(b => `<div class="bar-row"><div class="bl">${esc(b.label)}</div><div class="bt"><div class="bf" style="width:${(b.count / max) * 100}%;background:${esc(b.color)}"></div></div><div class="bv">${b.count}<span> · ${pct(b.count)}%</span></div></div>`).join("")}</div></div></section>`);
+  // Hours: totals and per project (cases by stage with their hours).
+  const hsum = hoursSummary(cases, map, hours, c => c.project_name || project?.name || "");
+  if (hsum.withPlan) {
+    const hmax = Math.max(1, ...hsum.byProject.map(g => Math.max(g.est, g.hours)));
+    slides.push(`<section class="slide"><div class="inner"><div class="kicker">${esc(L("Hours and progress", "Horas y avance"))}</div>
+      <h2>${esc(es ? `${hsum.hours} h registradas de ${hsum.est} h estimadas · ${hsum.pct} % de avance` : `${hsum.hours} h logged of ${hsum.est} h estimated · ${hsum.pct}% progress`)}</h2>
+      <div class="kpis">${[[L("Hours logged", "Horas registradas"), `${hsum.hours} h`, "#10b981"], [L("Hours estimated", "Horas estimadas"), `${hsum.est} h`, "#60a5fa"], [L("Progress", "Avance"), `${hsum.pct}%`, "#4F6EF7"], [L("Cases with a plan", "Casos con plan"), hsum.withPlan, "#C9922A"], [L("Projects", "Proyectos"), hsum.byProject.length, "#94a3b8"]].map(([l, v, c]) => `<div class="kpi" style="border-top-color:${c}"><div class="kv">${v}</div><div class="kl">${esc(l)}</div></div>`).join("")}</div>
+      <table><thead><tr><th>${esc(L("Project", "Proyecto"))}</th><th>${esc(L("Cases", "Casos"))}</th><th>${esc(L("Finished", "Terminados"))}</th><th>${esc(L("In progress", "En curso"))}</th><th>${esc(L("Hours", "Horas"))}</th><th>${esc(L("Progress", "Avance"))}</th></tr></thead>
+      <tbody>${hsum.byProject.map(g => `<tr><td>${esc(g.name)}</td><td>${g.cases}</td><td>${g.done}</td><td>${g.active}</td><td><div class="bt" style="height:1vw;width:12vw;display:inline-block;vertical-align:middle;margin-right:.6vw"><div class="bf" style="width:${(g.hours / hmax) * 100}%;background:#10b981"></div></div>${g.hours} / ${g.est} h</td><td>${g.pct}%</td></tr>`).join("")}</tbody></table></div></section>`);
+  }
   if (s.waitingItems.length) {
     const per = 7;
     for (let i = 0; i < s.waitingItems.length; i += per) {
       const chunk = s.waitingItems.slice(i, i + per);
       slides.push(`<section class="slide"><div class="inner"><div class="kicker">${esc(L("Pending on your side", "Pendientes de su parte"))}</div>
         <h2>${esc(L("What we need from you to move forward", "Lo que necesitamos de ustedes para avanzar"))}</h2>
-        <div class="wl">${chunk.map(w => `<div class="wi"><div class="wk">${esc(WAITING_KINDS[w.kind]?.short?.[es ? 1 : 0] ?? w.kind)}</div><div class="wt"><b>${esc(w.case.title)}</b><span>${esc(waitingText(w, es))}</span></div><div class="ws">${esc(L("since", "desde"))} ${esc(fmtDate(w.since, es))}</div></div>`).join("")}</div></div></section>`);
+        <div class="wl">${chunk.map(w => `<div class="wi"><div class="wk">${esc(WAITING_KINDS[w.kind]?.short?.[es ? 1 : 0] ?? w.kind)}</div><div class="wt"><b>${esc(caseLabel(w.case))}</b><span>${esc(waitingText(w, es))}</span></div><div class="ws">${esc(L("since", "desde"))} ${esc(fmtDate(w.since, es))}</div></div>`).join("")}</div></div></section>`);
     }
   }
-  const per = 8;
-  for (let i = 0; i < cases.length; i += per) {
-    const chunk = cases.slice(i, i + per);
-    slides.push(`<section class="slide"><div class="inner"><div class="kicker">${esc(L("Case detail", "Detalle de los casos"))}${cases.length > per ? ` · ${Math.floor(i / per) + 1}/${Math.ceil(cases.length / per)}` : ""}</div>
-      <table><thead><tr><th>${esc(L("Case", "Caso"))}</th><th>${esc(L("Status", "Estatus"))}</th><th>${esc(L("Consultant(s)", "Consultor(es)"))}</th><th>${esc(L("Pending on you", "Pendiente de ustedes"))}</th></tr></thead>
-      <tbody>${chunk.map(c => { const st = stageOf(map, c.status); const ws = waiting[c.id] ?? c.waiting ?? [];
-        return `<tr><td>${esc(c.title)}</td><td><span class="pill" style="background:${esc(st.color)}22;color:${esc(st.color)};border-color:${esc(st.color)}55">${esc(st.label)}</span></td><td>${esc((c.consultants ?? []).join(", ") || "—")}</td><td>${ws.length ? ws.map(w => esc(waitingText(w, es))).join("<br>") : "—"}</td></tr>`; }).join("")}</tbody></table></div></section>`);
+  // Per project: its cases (name and status); then one slide per case with a plan: its progress per phase and hours.
+  const per = 10;
+  for (const g of hsum.byProject) {
+    const list = cases.filter(c => (c.project_name || project?.name || "—") === g.name);
+    for (let i = 0; i < list.length; i += per) {
+      const chunk = list.slice(i, i + per);
+      slides.push(`<section class="slide"><div class="inner"><div class="kicker">${esc(L("Project", "Proyecto"))} · ${esc(g.name)}${list.length > per ? ` · ${Math.floor(i / per) + 1}/${Math.ceil(list.length / per)}` : ""}</div>
+        <h2>${esc(es ? `${g.cases} caso(s) · ${g.hours} h de ${g.est} h · ${g.pct} % de avance` : `${g.cases} case(s) · ${g.hours} h of ${g.est} h · ${g.pct}% progress`)}</h2>
+        <table><thead><tr><th>${esc(L("Case", "Caso"))}</th><th>${esc(L("Status", "Estatus"))}</th></tr></thead>
+        <tbody>${chunk.map(c => { const st = stageOf(map, c.status);
+          return `<tr><td>${esc(c.title)}</td><td><span class="pill" style="background:${esc(st.color)}22;color:${esc(st.color)};border-color:${esc(st.color)}55">${esc(st.label)}</span></td></tr>`; }).join("")}</tbody></table></div></section>`);
+    }
+    for (const c of list) {
+      const pr = detail?.[c.id];
+      if (!pr?.phases?.length) continue;
+      const st = stageOf(map, c.status);
+      slides.push(`<section class="slide"><div class="inner"><div class="kicker">${esc(g.name)} · ${esc(L("Case progress", "Avance del caso"))}</div>
+        <h2>${esc(c.title)} <span class="pill" style="font-size:1vw;vertical-align:middle;background:${esc(st.color)}22;color:${esc(st.color)};border-color:${esc(st.color)}55">${esc(st.label)}</span></h2>
+        <p class="lead">${esc(es ? `Progreso general ${pr.overall} % · ${pr.hours} h registradas de ${pr.estHours} h estimadas` : `Overall progress ${pr.overall}% · ${pr.hours} h logged of ${pr.estHours} h estimated`)}</p>
+        <div class="bars">${pr.phases.map(ph => `<div class="bar-row"><div class="bl">${esc(ph.label)}</div><div class="bt"><div class="bf" style="width:${ph.pct}%;background:${esc(ph.color)}"></div></div><div class="bv">${ph.pct}%<span> · ${ph.customer ? esc(L("your team", "su equipo")) : `${ph.hours}/${ph.estHours} h`}</span></div></div>`).join("")}</div></div></section>`);
+    }
   }
   slides.push(`<section class="slide cover"><div class="inner"><div class="mark">${novaMarkSvg(56, "e")}</div><h1>${esc(L("Thank you", "Gracias"))}</h1>
     <p class="lead">${esc(L("The status page with the live detail is in the link we sent you.", "La página de estatus con el detalle actualizado está en el enlace que les enviamos."))}</p></div></section>`);
-  return deckShell(slides, { title: `${L("Project status", "Estatus del proyecto")} — ${project?.name ?? ""}`, es });
+  return deckShell(slides, { title: `${scopeWords(project, es).title} — ${project?.name ?? ""}`, es });
 }
 
 function donut(s, L) {
@@ -264,22 +364,26 @@ d.addEventListener('scroll',()=>{i=Math.round(d.scrollTop/(s[0]?.offsetHeight||1
 }
 
 /** E-mail with the totals already shown and the link to the status page. */
-export function statusEmail({ project, cases, map, waiting, lang = "es", note = "", senderName, platformName }) {
+export function statusEmail({ project, cases, map, waiting, lang = "es", note = "", senderName, platformName, hours = null, downloads = [] }) {
   const es = lang === "es";
+  const sw = scopeWords(project, es);
   const s = summarize(cases, map, waiting);
-  const title = es ? `Estatus del proyecto — ${project?.name ?? ""}` : `Project status — ${project?.name ?? ""}`;
+  const title = `${sw.title} — ${project?.name ?? ""}`;
   const rows = s.byStatus.map(b => `<tr><td style="padding:4px 10px 4px 0"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${esc(b.color)};margin-right:6px"></span>${esc(b.label)}</td><td style="padding:4px 0;text-align:right;font-weight:700">${b.count}</td></tr>`).join("");
   const html = buildEmailHtml({
     title, preheader: es ? `${s.total} casos · ${s.done} terminados · ${s.waitingItems.length} pendientes de su parte` : `${s.total} cases · ${s.done} finished · ${s.waitingItems.length} pending on your side`,
     bodyHtml: `<p>${es ? "Hola" : "Hello"} {{name}},</p>`
-      + `<p>${es ? `Le compartimos el estatus del proyecto <b>${esc(project?.name ?? "")}</b>: ${s.total} caso(s), ${s.done} terminado(s), ${s.active} en curso y ${s.toApprove} por aprobar.` : `Here is the status of the project <b>${esc(project?.name ?? "")}</b>: ${s.total} case(s), ${s.done} finished, ${s.active} in progress and ${s.toApprove} to approve.`}</p>`
+      + `<p>${es ? `Le compartimos el estatus ${sw.of} <b>${esc(project?.name ?? "")}</b>: ${s.total} caso(s), ${s.done} terminado(s), ${s.active} en curso y ${s.toApprove} por aprobar.` : `Here is the status ${sw.of} <b>${esc(project?.name ?? "")}</b>: ${s.total} case(s), ${s.done} finished, ${s.active} in progress and ${s.toApprove} to approve.`}</p>`
       + (note?.trim() ? `<p>${esc(note.trim())}</p>` : "")
       + `<table role="presentation" style="border-collapse:collapse;margin:6px 0 12px;font-size:14px">${rows}</table>`
+      + (() => { const h = hoursSummary(cases, map, hours, c => c.project_name || project?.name || ""); return h.withPlan
+          ? `<p>${es ? `Horas registradas: <b>${h.hours} h</b> de ${h.est} h estimadas (avance ${h.pct} %).` : `Hours logged: <b>${h.hours} h</b> of ${h.est} h estimated (progress ${h.pct}%).`}</p>` : ""; })()
+      + (downloads?.length ? `<div style="background:#ecfdf5;border:1px solid #6ee7b7;border-radius:8px;padding:10px 12px;margin:6px 0 12px"><p style="margin:0 0 6px;color:#065f46;font-weight:600">${es ? "Reporte de horas en su formato (Excel)" : "Hours report in your format (Excel)"}</p>${downloads.map((d, i) => `<p style="margin:2px 0"><a href="{{link_url}}?download=${i}" style="color:#047857;font-weight:600">${es ? "Descargar" : "Download"} ${esc(d.name)}</a></p>`).join("")}<p style="margin:6px 0 0;font-size:12px;color:#047857">${es ? "Disponible mientras el enlace esté vigente." : "Available while the link is valid."}</p></div>` : "")
       + (s.waitingItems.length ? `<p style="background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:10px 12px;color:#92400e">${es ? `Hay <b>${s.waitingItems.length}</b> acción(es) pendiente(s) de su parte en ${s.waitingCases} caso(s) (preguntas por responder, resultados por aceptar o documentos por revisar). En la página de estatus encontrará el enlace de cada una.` : `There are <b>${s.waitingItems.length}</b> action(s) pending on your side in ${s.waitingCases} case(s) (questions to answer, results to accept or documents to review). The status page has the link to each one.`}</p>` : "")
       + `<p>${es ? "La página muestra el detalle actualizado de cada caso mientras el enlace esté vigente." : "The page shows the up-to-date detail of each case while the link is valid."}</p>`,
-    ctaText: es ? "Ver el estatus del proyecto" : "See the project status", ctaUrl: "{{link_url}}",
+    ctaText: es ? `Ver el estatus ${sw.of}` : `See the status ${sw.of}`, ctaUrl: "{{link_url}}",
     platformName: platformName || "Arena Solutions Platform",
-    bottomNote: es ? `Enviado por ${senderName || "el equipo del proyecto"} para el proyecto "${project?.name ?? ""}".` : `Sent by ${senderName || "the project team"} for the project "${project?.name ?? ""}".`,
+    bottomNote: es ? `Enviado por ${senderName || sw.team} para ${sw.forWhat} "${project?.name ?? ""}".` : `Sent by ${senderName || sw.team} for ${sw.forWhat} "${project?.name ?? ""}".`,
   });
   return { title, html };
 }

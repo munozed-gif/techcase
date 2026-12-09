@@ -20,6 +20,10 @@ const T = {
     assumptionOk: a => `Agreed: ${a}`,
     name: 'Your name', email: 'Your e-mail (optional)', save: 'Save draft', saved: 'Draft saved', send: 'Send answers', sending: 'Sending…',
     nameReq: 'Please enter your name to send the answers.', confirmSend: n => `Send the answers? ${n} question(s) without an answer will use the stated assumption.`,
+    confirmTitle: 'Send your answers?', confirmCount: (a, t) => `You answered ${a} of ${t} question(s).`,
+    confirmMissing: n => `${n} question(s) without an answer will use the assumption shown next to each one.`,
+    confirmBy: n => `Sent by: ${n}`, confirmFinal: 'Once sent, the answers can no longer be changed from this link. If you are not done, save a draft and come back later.',
+    certify: 'I confirm that I finished answering and that these are the answers I want to send.', keepEditing: 'Keep answering', confirmSendBtn: 'Yes, send the answers',
     doneTitle: 'Answers received', doneMsg: 'Thank you. The team will use your answers in the specification.',
     notFound: 'Link not found', notFoundMsg: 'This link does not exist, was revoked or has expired.', contact: 'If you think this is a mistake, contact the team that sent you the link.',
     caseInfo: 'Case information', case: 'Case', project: 'Project', area: 'Area', sapArea: 'SAP area', priority: 'Priority', consultants: 'Consultant(s)',
@@ -34,6 +38,10 @@ const T = {
     assumptionOk: a => `De acuerdo: ${a}`,
     name: 'Su nombre', email: 'Su correo (opcional)', save: 'Guardar borrador', saved: 'Borrador guardado', send: 'Enviar respuestas', sending: 'Enviando…',
     nameReq: 'Ingrese su nombre para enviar las respuestas.', confirmSend: n => `¿Enviar las respuestas? ${n} pregunta(s) sin respuesta usarán el supuesto indicado.`,
+    confirmTitle: '¿Enviar sus respuestas?', confirmCount: (a, t) => `Respondió ${a} de ${t} pregunta(s).`,
+    confirmMissing: n => `${n} pregunta(s) sin respuesta usarán el supuesto indicado en cada una.`,
+    confirmBy: n => `Enviado por: ${n}`, confirmFinal: 'Una vez enviadas, las respuestas ya no se pueden cambiar desde este enlace. Si no ha terminado, guarde un borrador y vuelva más tarde.',
+    certify: 'Confirmo que terminé de responder y que estas son las respuestas que deseo enviar.', keepEditing: 'Seguir respondiendo', confirmSendBtn: 'Sí, enviar las respuestas',
     doneTitle: 'Respuestas recibidas', doneMsg: 'Gracias. El equipo usará sus respuestas en la especificación.',
     notFound: 'Enlace no encontrado', notFoundMsg: 'Este enlace no existe, fue revocado o venció.', contact: 'Si cree que es un error, contacte al equipo que le envió el enlace.',
     caseInfo: 'Información del caso', case: 'Caso', project: 'Proyecto', area: 'Área', sapArea: 'Área SAP', priority: 'Prioridad', consultants: 'Consultor(es)',
@@ -55,6 +63,8 @@ export default function CustomerQuestionsView({ token, embedded = false, default
   const [answers, setAnswers] = useState({});
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [confirming, setConfirming] = useState(false);   // the confirmation before sending
+  const [certified, setCertified] = useState(false);
   const [busy, setBusy] = useState(null);       // 'save' | 'send'
   const [msg, setMsg] = useState(null);
   const [done, setDone] = useState(false);
@@ -95,12 +105,13 @@ export default function CustomerQuestionsView({ token, embedded = false, default
   const payload = () => Object.fromEntries(qs.map(q => [q.id, { answer: answers[q.id] ?? '' }]));
   const shell = { ...(dark ? BG : BG_LIGHT), ...(embedded ? { minHeight: 0, height: '78vh', borderRadius: 16, overflow: 'hidden' } : { height: '100dvh', overflow: 'hidden' }), display: 'flex' };
 
-  async function save(final) {
+  async function save(final, confirmed = false) {
     setMsg(null);
     if (final) {
       if (!name.trim()) { setMsg({ err: true, text: L.nameReq }); return; }
-      const missing = qs.length - nAnswered;
-      if (missing > 0 && !window.confirm(L.confirmSend(missing))) return;
+      // Always confirm: sending is final (the answers can no longer be changed).
+      if (!confirmed) { setCertified(false); setConfirming(true); return; }
+      setConfirming(false);
     }
     setBusy(final ? 'send' : 'save');
     const { error: e } = await supabase.rpc('spec_questions_answer', { p_token: token, p_answers: payload(), p_name: name || null, p_email: email || null, p_final: final });
@@ -288,6 +299,31 @@ export default function CustomerQuestionsView({ token, embedded = false, default
             </div>
             {msg && <p className={`px-4 ${embedded ? '' : 'sm:px-[72px]'} pb-2 -mt-1 text-xs ${msg.err ? 'text-red-300' : 'text-green-300'}`}>{msg.text}</p>}
           </footer>
+        )}
+
+        {/* Confirmation before sending: the person certifies that they finished and the answers are final */}
+        {confirming && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(2,6,23,.6)' }} onClick={() => setConfirming(false)}>
+            <div role="dialog" aria-modal="true" className="w-full max-w-md rounded-2xl border border-white/15 bg-slate-900 p-5 space-y-3 shadow-2xl" onClick={e => e.stopPropagation()}>
+              <div className="flex items-center gap-2"><Send size={18} className="text-blue-300" /><h2 className="text-base font-bold text-slate-100">{L.confirmTitle}</h2></div>
+              <div className="rounded-xl border border-white/10 bg-slate-800/60 p-3 text-sm text-slate-200 space-y-1">
+                <p>{L.confirmCount(nAnswered, qs.length)}</p>
+                {qs.length - nAnswered > 0 && <p className="text-amber-300">{L.confirmMissing(qs.length - nAnswered)}</p>}
+                <p className="text-slate-400 text-xs">{L.confirmBy(name.trim())}</p>
+              </div>
+              <p className="text-xs text-slate-400">{L.confirmFinal}</p>
+              <label className="flex items-start gap-2 text-sm text-slate-100 cursor-pointer">
+                <input type="checkbox" className="mt-1" checked={certified} onChange={e => setCertified(e.target.checked)} />
+                <span>{L.certify}</span>
+              </label>
+              <div className="flex justify-end gap-2 pt-1">
+                <button type="button" onClick={() => setConfirming(false)} className="rounded-xl border border-white/15 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-white/5">{L.keepEditing}</button>
+                <button type="button" onClick={() => save(true, true)} disabled={!certified || !!busy}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#4F6EF7] px-4 py-2 text-sm font-bold text-white hover:bg-[#3d5bea] disabled:opacity-50">
+                  <Send size={14} />{L.confirmSendBtn}</button>
+              </div>
+            </div>
+          </div>
         )}
       </div>
     </div>

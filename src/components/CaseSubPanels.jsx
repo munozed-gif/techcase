@@ -1952,6 +1952,9 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   // Latest closures for the queued spec generation (state such as acknowledged questions changes between steps).
   const specGenRef = useRef(null);
   specGenRef.current = handleGenerateSpecs;
+  // clean_core_only (queued job): only the Clean Core verification, nothing else is analyzed or generated.
+  const cleanCoreRef = useRef(null);
+  cleanCoreRef.current = () => checkCleanCore();
   const genGatesRef = useRef(null);
   genGatesRef.current = () => generationGateOk() && openQuestionsOk();
   const staleAnalysisStepsRef = useRef(null);
@@ -1996,6 +1999,14 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
       // generate_specs: the analysis runs only when it is not current; then the specs are generated with the
       // default generation profile, as a consultant would (open questions go on their assumptions, recorded).
       // recalc_hours alone: only the hours tables of the generated specs are recalculated (no analysis, no AI).
+      if (!out && opts.clean_core_only) {
+        await reportAutorun(ar.job, 'running', 'clean_core');
+        await sleep(1500);   // the case's requirements and summary reach the render
+        try {
+          const r = await cleanCoreRef.current();
+          out = r ? { ok: true, step: 'clean_core' } : { ok: false, step: 'clean_core', error: L('The Clean Core verification did not finish (see the case).', 'La verificación Clean Core no terminó (ver el caso).') };
+        } catch (e) { out = { ok: false, step: 'clean_core', error: e?.message ?? String(e) }; }
+      }
       const onlyRecalc = opts.recalc_hours && !opts.generate_specs;
       const onlyDocs = opts.refresh_docs && !opts.generate_specs && !opts.recalc_hours;
       if (!out && onlyDocs) {

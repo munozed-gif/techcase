@@ -3,14 +3,15 @@
 // result to accept, technical tests report, spec review, proposal). Live: the cases as they are at each visit.
 // Same look as the questions link, the technical tests report and the Clean Core report.
 import { useState, useEffect, useRef } from "react";
-import { AlertCircle, BarChart2, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FolderOpen, Hourglass, ListChecks, Loader2 } from "lucide-react";
+import { AlertCircle, BarChart2, Download, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FolderOpen, Hourglass, ListChecks, Loader2 } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
 import { NovaLogo } from "../components/Sidebar.jsx";
 import { Tm } from "../components/BrandMark.jsx";
 import { CardCarousel } from "../components/CardCarousel.jsx";
 import { BG, BG_LIGHT, LIGHT_CSS, SIDEBAR_BG, usePublicTheme } from "../components/PublicPageTheme.js";
-import { stageOf, summarize, waitingText, WAITING_KINDS, priorityLabel } from "../lib/projectStatus.js";
+import { CasePhaseBreakdown } from "../components/CasePhaseBreakdown.jsx";
+import { stageOf, summarize, waitingText, WAITING_KINDS, priorityLabel, hoursSummary } from "../lib/projectStatus.js";
 
 const T = {
   en: {
@@ -34,13 +35,25 @@ const T = {
     message: 'Mensaje del equipo', confidential: b => `Informe elaborado por ${b} para uso exclusivo del destinatario.`, waitingFor: 'Esperando por ustedes',
   },
 };
+// Customer status (/customer-status/:token): the same page over all the projects of a customer.
+const TC = {
+  en: { title: 'Customer status', page: 'Customer status', intro: 'Status of your cases across all your projects as they are now. The page updates on each visit while the link is valid.',
+        info: 'Customer information', projects: 'Projects' },
+  es: { title: 'Estatus del cliente', page: 'Estatus del cliente', intro: 'Estatus de sus casos en todos sus proyectos tal como están ahora. La página se actualiza en cada visita mientras el enlace esté vigente.',
+        info: 'Información del cliente', projects: 'Proyectos' },
+};
 const tile = "rounded-xl border border-white/15 bg-slate-700/40 p-3 shadow-sm";
 
-export default function ProjectStatusView({ token }) {
+export default function ProjectStatusView({ token, scope = 'project' }) {
+  const isCust = scope === 'customer';
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [slide, setSlide] = useState(null);
   const [showInfo, setShowInfo] = useState(false);
+  const [openProj, setOpenProj] = useState({});
+  // Excel reports of the link: downloaded through the function, only while the link is valid.
+  const fileUrl = i => `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/status-report-file?t=${encodeURIComponent(token)}&i=${i}`;
+  const [openCase, setOpenCase] = useState({});
   const dark = usePublicTheme(true);
   const mainRef = useRef(null);
   const [mainH, setMainH] = useState(600);
@@ -52,9 +65,12 @@ export default function ProjectStatusView({ token }) {
     return () => ro.disconnect();
   }, [!!data]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    supabase.rpc('project_status_by_token', { p_token: token }).then(({ data: d, error: e }) => {
+    supabase.rpc(isCust ? 'customer_status_by_token' : 'project_status_by_token', { p_token: token }).then(({ data: d, error: e }) => {
       if (e || !d || d.expired) { setError(true); return; }
       setData(d);
+      // From the e-mail: ?download=<i> starts that file's download.
+      const di = new URLSearchParams(window.location.search).get('download');
+      if (di != null && /^\d+$/.test(di) && d.platform?.downloads?.[Number(di)]) window.location.href = fileUrl(Number(di));
     });
   }, [token]);
 
@@ -64,7 +80,7 @@ export default function ProjectStatusView({ token }) {
     const nav = (typeof navigator !== 'undefined' ? navigator.language : 'es').split('-')[0];
     return T[nav] ? nav : 'es';
   })();
-  const L = T[lang];
+  const L = isCust ? { ...T[lang], ...TC[lang] } : T[lang];
   const es = lang === 'es';
   const loc = es ? 'es' : 'en';
   const shell = { ...(dark ? BG : BG_LIGHT), height: '100dvh', overflow: 'hidden', display: 'flex' };
@@ -85,13 +101,21 @@ export default function ProjectStatusView({ token }) {
   const map = data.platform?.stages ?? {};
   const cases = (data.cases ?? []).slice().sort((a, b) => stageOf(map, a.status).order - stageOf(map, b.status).order || String(a.title).localeCompare(String(b.title)));
   const s = summarize(cases, map);
+  const hs = hoursSummary(cases, map, null, c => c.project_name || data.project?.name || '');
+  const H = lang === 'es'
+    ? { title: 'Horas y avance', logged: 'Horas registradas', est: 'Horas estimadas', pct: 'Avance', project: 'Proyecto', cases: 'Casos', done: 'Terminados', active: 'En curso', hours: 'Horas',
+        note: 'Horas facturables registradas en las actividades del plan de cada caso (incluye versiones anteriores del plan). Las pruebas que ejecuta su equipo no llevan horas.' }
+    : { title: 'Hours and progress', logged: 'Hours logged', est: 'Hours estimated', pct: 'Progress', project: 'Project', cases: 'Cases', done: 'Finished', active: 'In progress', hours: 'Hours',
+        note: 'Billable hours logged on the plan activities of each case (including earlier versions of the plan). Tests run by your team carry no hours.' };
   const pct = n => (s.total ? Math.round((n / s.total) * 100) : 0);
   const max = Math.max(1, ...s.byStatus.map(b => b.count));
   const brand = data.platform?.name || 'Arena Solutions Platform';
   const fmtD = iso => { if (!iso) return null; try { return new Date(String(iso).length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString(loc, { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return iso; } };
   const daysLeft = data.expires_at ? Math.ceil((new Date(data.expires_at) - Date.now()) / 86400000) : null;
   const infoRows = [
-    [L.project, data.project?.name], [L.customer, data.project?.customer], [L.total, String(s.total)],
+    ...(isCust ? [[L.customer, data.project?.customer], [L.projects, (data.project?.projects ?? []).join(', ') || null]]
+      : [[L.project, data.project?.name], [L.customer, data.project?.customer]]),
+    [L.total, String(s.total)],
     [L.from, data.creator_name], [L.sentOn, fmtD(data.sent_at || data.created_at)],
     [L.validUntil, data.expires_at ? `${fmtD(data.expires_at)}${daysLeft !== null ? ` (${Math.max(daysLeft, 0)} d)` : ''}` : null],
   ].filter(([, v]) => v);
@@ -101,7 +125,7 @@ export default function ProjectStatusView({ token }) {
       className="flex items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 hover:bg-amber-500/15 transition">
       <Hourglass size={16} className="text-amber-300 flex-shrink-0" />
       <span className="min-w-0 flex-1">
-        {c && <span className="block text-xs text-slate-400 truncate">{c.title}</span>}
+        {c && <span className="block text-xs text-slate-400 truncate">{c.title}{c.project_name ? ` · ${c.project_name}` : ''}</span>}
         <span className="block text-sm font-semibold text-slate-100">{waitingText(w, es)}</span>
         <span className="block text-[11px] text-slate-400">{L.since} {fmtD(w.since)}{w.expires_at ? ` · ${L.until} ${fmtD(w.expires_at)}` : ''}</span>
       </span>
@@ -119,6 +143,38 @@ export default function ProjectStatusView({ token }) {
             <div key={l} className="rounded-xl border border-white/10 p-3" style={{ borderTop: `3px solid ${c}` }}><p className="text-2xl font-bold">{v}</p><p className="text-[11px] text-slate-400">{l}</p></div>
           ))}
         </div>
+        {(data.platform?.downloads ?? []).length > 0 && (
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300 mb-1.5">{lang === 'es' ? 'Reporte de horas en su formato' : 'Hours report in your format'}</p>
+            <div className="space-y-1">
+              {data.platform.downloads.map((d, i) => (
+                <a key={i} href={fileUrl(i)} className="flex items-center gap-2 text-sm text-emerald-200 hover:underline"><Download size={14} />{d.name}</a>
+              ))}
+            </div>
+          </div>
+        )}
+        {hs.withPlan > 0 && (
+          <div className={tile}>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">{H.title}</p>
+            <div className="grid grid-cols-3 gap-2 mb-2">
+              {[[H.logged, `${hs.hours} h`, '#10b981'], [H.est, `${hs.est} h`, '#60a5fa'], [H.pct, `${hs.pct}%`, '#4F6EF7']].map(([l, v, c]) => (
+                <div key={l} className="rounded-lg border border-white/10 p-2" style={{ borderTop: `3px solid ${c}` }}><p className="text-xl font-bold">{v}</p><p className="text-[11px] text-slate-400">{l}</p></div>
+              ))}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead><tr className="text-left text-slate-400"><th className="py-1 pr-2">{H.project}</th><th className="py-1 px-1 text-right">{H.cases}</th><th className="py-1 px-1 text-right">{H.done}</th><th className="py-1 px-1 text-right">{H.active}</th><th className="py-1 px-1 text-right">{H.hours}</th><th className="py-1 pl-2 w-28">{H.pct}</th></tr></thead>
+                <tbody>{hs.byProject.map(g => (
+                  <tr key={g.name} className="border-t border-white/10 text-slate-200">
+                    <td className="py-1.5 pr-2">{g.name}</td><td className="py-1.5 px-1 text-right">{g.cases}</td><td className="py-1.5 px-1 text-right">{g.done}</td><td className="py-1.5 px-1 text-right">{g.active}</td>
+                    <td className="py-1.5 px-1 text-right whitespace-nowrap">{g.hours} / {g.est} h</td>
+                    <td className="py-1.5 pl-2"><span className="flex items-center gap-1.5"><span className="flex-1 h-1.5 rounded-full bg-slate-800/60 overflow-hidden"><span className="block h-full rounded-full bg-[#4F6EF7]" style={{ width: `${g.pct}%` }} /></span><b>{g.pct}%</b></span></td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+            <p className="text-[10px] text-slate-500 mt-1.5">{H.note}</p>
+          </div>
+        )}
         <div className={tile}>
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">{L.byStatus}</p>
           <div className="space-y-2">
@@ -140,25 +196,53 @@ export default function ProjectStatusView({ token }) {
       </div>
     ) },
     { id: 'cases', label: `${L.cases} · ${s.total}`, Icon: ListChecks, content: (
+      // Per project (collapsible) its cases with their status; each case (collapsible) shows what waits for you and
+      // the progress per phase with the detail of its activities and hours.
       <div className="space-y-2">
-        {cases.map(c => {
-          const st = stageOf(map, c.status);
+        {hs.byProject.map(g => {
+          const list = cases.filter(c => (c.project_name || data.project?.name || '—') === g.name);
+          const pOpen = openProj[g.name] ?? hs.byProject.length === 1;
           return (
-            <div key={c.id} className={tile}>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-slate-100 flex-1 min-w-0 break-words">{c.title}</span>
-                {pill(st)}
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-1 mt-1.5 text-[11px]">
-                <span><span className="text-slate-500 block">{L.consultants}</span><span className="text-slate-300">{(c.consultants ?? []).join(', ') || L.noConsultant}</span></span>
-                <span><span className="text-slate-500 block">{L.priority}</span><span className="text-slate-300">{priorityLabel(c.priority, es)}</span></span>
-                <span><span className="text-slate-500 block">{L.due}</span><span className="text-slate-300">{fmtD(c.due_date) ?? '—'}</span></span>
-                <span><span className="text-slate-500 block">{L.updated}</span><span className="text-slate-300">{fmtD(c.updated_at) ?? '—'}</span></span>
-              </div>
-              {(c.waiting ?? []).length > 0 && (
-                <div className="mt-2 space-y-1.5">
-                  <p className="text-[10px] uppercase tracking-wide text-amber-300 font-semibold">{L.waitingFor}</p>
-                  {c.waiting.map(w => waitLink(w, null))}
+            <div key={g.name} className={tile}>
+              <button type="button" onClick={() => setOpenProj(o => ({ ...o, [g.name]: !pOpen }))} className="w-full text-left">
+                <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-100">
+                  <ChevronRight size={14} className={`flex-shrink-0 text-slate-400 transition-transform ${pOpen ? 'rotate-90' : ''}`} /><span className="flex-1 min-w-0 truncate">{g.name}</span>
+                  <span className="text-xs font-normal text-slate-300 whitespace-nowrap">{g.hours} / {g.est} h · <b>{g.pct}%</b></span>
+                </span>
+                <span className="flex items-center gap-2 mt-1 ml-5">
+                  <span className="flex-1 h-1.5 rounded-full bg-slate-800/60 overflow-hidden"><span className="block h-full rounded-full bg-[#4F6EF7]" style={{ width: `${g.pct}%` }} /></span>
+                  <span className="text-[11px] text-slate-400 whitespace-nowrap">{g.cases} {H.cases.toLowerCase()} · {g.done} {H.done.toLowerCase()} · {g.active} {H.active.toLowerCase()}</span>
+                </span>
+              </button>
+              {pOpen && (
+                <div className="mt-2 space-y-1">
+                  {list.map(c => {
+                    const st = stageOf(map, c.status);
+                    const cOpen = !!openCase[c.id];
+                    const nw = (c.waiting ?? []).length;
+                    return (
+                      <div key={c.id} className="rounded-lg border border-white/10 bg-slate-900/30">
+                        <button type="button" onClick={() => setOpenCase(o => ({ ...o, [c.id]: !cOpen }))} className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left">
+                          <ChevronRight size={13} className={`flex-shrink-0 text-slate-500 transition-transform ${cOpen ? 'rotate-90' : ''}`} />
+                          <span className="flex-1 min-w-0 text-sm text-slate-100 break-words">{c.title}</span>
+                          {nw > 0 && <span className="text-[10px] font-semibold rounded-full px-1.5 py-0.5 bg-amber-500/15 text-amber-300 inline-flex items-center gap-1"><Hourglass size={10} />{nw}</span>}
+                          {pill(st)}
+                        </button>
+                        {cOpen && (
+                          <div className="px-3 pb-3 pt-1 space-y-2">
+                            {nw > 0 && (
+                              <div className="space-y-1.5">
+                                <p className="text-[10px] uppercase tracking-wide text-amber-300 font-semibold">{L.waitingFor}</p>
+                                {c.waiting.map(w => waitLink(w, null))}
+                              </div>
+                            )}
+                            <CasePhaseBreakdown theme="public" es={es}
+                              load={() => supabase.rpc('status_case_activities_by_token', { p_token: token, p_case: c.id }).then(({ data: d, error: e }) => { if (e) throw e; return d ?? []; })} />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

@@ -41,6 +41,7 @@ import { ProjectServiceTab } from "../components/ProjectServiceTab.jsx";
 import { CustomerProposalsTab } from "../components/CustomerProposalsTab.jsx";
 import { ProjectProposalsTab } from "../components/ProjectProposalsTab.jsx";
 import { ProjectStatusTab } from "../components/ProjectStatusTab.jsx";
+import { ProjectTestExecution } from "../components/TestExecutionControl.jsx";
 
 const DELIVERABLE_ICON_MAP = {
   "Business Blueprint":       { Icon: BookOpen,      color: "text-blue-600 dark:text-blue-400",    bg: "bg-blue-50 dark:bg-blue-900/30",    border: "border-blue-100 dark:border-blue-800" },
@@ -3341,6 +3342,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
         )}
 
         {/* Lifecycle */}
+        {tab.id === "lifecycle" && canEdit && <div className="mb-4"><ProjectTestExecution project={project} lang={lang} /></div>}
         {tab.id === "lifecycle" && canEdit && (() => {
           if (!projLcResolved) return <div className="flex justify-center py-10"><Spinner /></div>;
           const noDefault = !project.case_lifecycle?.preset && !clientLcConfig?.preset && !sysLcDefault?.project?.preset;
