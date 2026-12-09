@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { Send as _LSend, ShieldAlert as _LShieldAlert, UserCheck as _LUserCheck, CheckSquare as _LCheckSquare, Square as _LSquare } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
+import { loadCustomerDirectory, saveCustomerContacts } from "../lib/customerDirectory.js";
 import { docLinkClick, wireDocFrame, withHtmlLinks, fixDocLinks } from "../lib/openDoc.js";
 import { useT } from "../i18n/index.jsx";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
@@ -666,6 +667,9 @@ Rules: NEVER write prices, rates, amounts or hours (the platform adds the hours)
       if (le) throw le;
       const tokenOf = email => (links ?? []).find(x => x.email === String(email).trim().toLowerCase())?.token;
       for (const r of withSettings.filter(x => x.send !== false)) await emailRecipient(r, tokenOf(r.email) ?? row.token, row);
+      // People typed by hand join the customer's contacts, so the next proposal suggests them.
+      const cid = p.customer_id ?? project.customer_id;
+      if (cid) saveCustomerContacts(cid, rec.map(r => ({ name: r.name, email: r.email }))).catch(() => {});
       logEvent("proposal.sent", { entityType: "project", entityId: project.id, entityName: p.title, metadata: { recipients: targets.map(r => r.email) } });
       setStep("view");
       refresh();
@@ -910,7 +914,7 @@ Rules: NEVER write prices, rates, amounts or hours (the platform adds the hours)
           <DeviceAppearance><ProposalPreviewPage id={p.id} data={inlinePreview} onClose={() => setInlinePreview(null)} /></DeviceAppearance>
         </div>
       )}
-      {isDraft && step === "send" && <RecipientsPanel p={p} setP={setP} L={L} attachments={attachmentsList()} onPreview={openCustomerPreview} />}
+      {isDraft && step === "send" && <RecipientsPanel p={p} setP={setP} L={L} attachments={attachmentsList()} onPreview={openCustomerPreview} customerId={p.customer_id ?? project.customer_id} customerName={customer?.name} />}
       {isDraft && step === "send" && <AttachmentsPanel attachments={attachmentsList()} L={L} />}
       {p.html && isDraft && step === "send" && <DocPanel p={p} L={L} />}
 
@@ -1040,9 +1044,22 @@ function Card({ title, hint, children, Icon = null, collapsible = false, default
 }
 
 // Recipients, collapsible: one row per person with what they get and whether they can decide.
-function RecipientsPanel({ p, setP, L, attachments, onPreview }) {
+function RecipientsPanel({ p, setP, L, attachments, onPreview, customerId, customerName }) {
   const rec = p.recipients ?? [];
   const setRec = list => setP(prev => ({ ...prev, recipients: list }));
+  // The customer's people (contacts and users with access), offered to pick with one click.
+  const [people, setPeople] = useState([]);
+  useEffect(() => {
+    if (!customerId) { setPeople([]); return; }
+    let off = false;
+    loadCustomerDirectory(customerId).then(d => { if (!off) setPeople((d.people ?? []).filter(x => x.email)); }).catch(() => {});
+    return () => { off = true; };
+  }, [customerId]);
+  const norm = e => String(e ?? "").trim().toLowerCase();
+  const picked = email => rec.some(r => norm(r.email) === norm(email));
+  const pickPerson = d => setRec(picked(d.email)
+    ? rec.filter(r => norm(r.email) !== norm(d.email))
+    : [...rec.filter(r => (r.name ?? "").trim() || (r.email ?? "").trim()), { name: d.full_name ?? "", email: d.email }]);
   const avail = { proposal: !!p.html, deck: !!p.deck?.slides?.length, summary: !!p.summary_html, attachments: attachments.length > 0 };
   const DOC_LABEL = { proposal: L("Proposal", "Propuesta"), deck: L("Presentation", "Presentación"), summary: L("Attachments summary", "Resumen de anexos"), attachments: L("Attachments", "Anexos") };
   const toggle = (i, key) => setRec(rec.map((x, j) => {
@@ -1058,6 +1075,24 @@ function RecipientsPanel({ p, setP, L, attachments, onPreview }) {
   return (
     <Card collapsible defaultOpen={n === 0} Icon={Users} title={`${L("Recipients", "Destinatarios")} · ${nSend === n ? n : `${nSend}/${n}`}`}
       hint={L("Tick who gets the email now, which documents each person gets and whether they can decide.", "Marca a quién se le envía el correo ahora, qué documentos recibe cada persona y si puede decidir.")}>
+      {people.length > 0 && (
+        <div className="mb-3">
+          <p className="text-xs font-semibold text-gray-500 mb-1.5">{customerName ? L(`People at ${customerName}`, `Personas de ${customerName}`) : L("Customer's people", "Personas del cliente")} · {L("click to add or remove", "clic para agregar o quitar")}</p>
+          <div className="flex flex-wrap gap-1.5">
+            {people.map(d => {
+              const on = picked(d.email);
+              return (
+                <button key={d.email} type="button" onClick={() => pickPerson(d)} title={d.email}
+                  className={`inline-flex items-center gap-1.5 text-xs rounded-lg border px-2 py-1 ${on ? "border-blue-300 bg-blue-50 text-blue-800" : "border-gray-200 text-gray-600 hover:border-blue-300"}`}>
+                  {on ? <Check size={12} /> : <Plus size={12} />}
+                  <span className="font-medium">{d.full_name || d.email}</span>
+                  {d.full_name && <span className="text-gray-400">{d.email}</span>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <ul className="space-y-2">
         {rec.map((r, i) => {
           const st = recipientSettings(r, avail);
