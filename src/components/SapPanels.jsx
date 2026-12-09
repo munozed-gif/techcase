@@ -6876,7 +6876,10 @@ Suggest ${implNum(_implPol, 'blueprint_min_objects', 1)}-${implNum(_implPol, 'bl
           aiCapable: false, dependsOn: [], order: newObjs.length + cleanup.length + i + 1, status: 'skipped', obsolete: true, prevStatus: 'external',
           error: null, transport: transportReq ?? '', generatedCode: null, appliedAt: null, aiSuggested: true }));
       // Packages and objects already skipped keep their place untouched.
-      const keptAsIs = objects.filter(o => !usedIds.has(o.id) && (isPackageObj(o) || o.status === 'skipped') && !o.obsolete);
+      // (an object skipped before that the new list brings again with the same name and type is replaced, not kept twice)
+      const _newKeys = new Set(newObjs.map(o => _wKey(o.name, o.type)));
+      const keptAsIs = objects.filter(o => !usedIds.has(o.id) && (isPackageObj(o) || o.status === 'skipped') && !o.obsolete
+        && (isPackageObj(o) || !_newKeys.has(_wKey(o.name, o.type)) || o.generatedCode || o.appliedAt));
       const kept = (prevAiObjs.length > 0 ? objects.filter(o => !o.aiSuggested) : []).filter(o => !usedIds.has(o.id) && !cleanup.some(c => c.id === o.id) && !keptAsIs.some(k => k.id === o.id));
       const next = [...newObjs, ...cleanup, ...specRemoved, ...keptAsIs, ...kept];
       setObjects(next);
