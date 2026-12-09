@@ -138,7 +138,7 @@ function scopeWords(project, es) {
 export const caseLabel = c => (c?.project_name ? `${c.title} · ${c.project_name}` : c?.title ?? "");
 
 /** Markdown of the formal status document (numbers from the platform). */
-export function statusMarkdown({ project, cases, map, waiting, lang = "es", note = "", hours = null }) {
+export function statusMarkdown({ project, cases, map, waiting, lang = "es", note = "", hours = null, detail = null }) {
   const es = lang === "es";
   const sw = scopeWords(project, es);
   const s = summarize(cases, map, waiting);
@@ -169,19 +169,34 @@ export function statusMarkdown({ project, cases, map, waiting, lang = "es", note
     for (const w of s.waitingItems) lines.push(`| ${caseLabel(w.case)} | ${waitingText(w, es)} | ${fmtDate(w.since, es)} |`);
     lines.push("");
   }
-  lines.push(`## ${es ? "Detalle de los casos" : "Case detail"}`,
-    `| ${es ? "Caso" : "Case"} | ${es ? "Estatus" : "Status"} | ${es ? "Horas" : "Hours"} | ${es ? "Avance" : "Progress"} | ${es ? "Consultor(es)" : "Consultant(s)"} | ${es ? "Fecha compromiso" : "Due date"} | ${es ? "Pendiente del cliente" : "Pending on customer"} |`,
-    "|---|---|---|---|---|---|---|");
-  for (const c of cases) {
-    const ws = waiting[c.id] ?? c.waiting ?? [];
-    const h = hoursOfCase(c, hours);
-    const hasH = h && (Number(h.est) > 0 || Number(h.hours) > 0);
-    lines.push(`| ${caseLabel(c)} | ${stageOf(map, c.status).label} | ${hasH ? `${r1h(h.hours)} / ${r1h(h.est)} h` : "—"} | ${hasH ? `${h.pct} %` : "—"} | ${(c.consultants ?? []).join(", ") || "—"} | ${c.due_date ? fmtDate(c.due_date, es) : "—"} | ${ws.length ? ws.map(w => waitingText(w, es)).join("; ") : "—"} |`);
+  // Per project: its cases (name and status); then, per case with a plan, the progress per phase with its activities
+  // and hours — like the case's Status tab.
+  const cell = x => String(x ?? "").replace(/\|/g, "/");
+  for (const g of hsum.byProject) {
+    const list = cases.filter(c => (pname(c) || "—") === g.name);
+    lines.push(`## ${es ? "Proyecto" : "Project"} ${cell(g.name)}`,
+      es ? `${g.cases} caso(s) · ${g.done} terminado(s) · ${g.active} en curso · ${g.toApprove} por aprobar · **${g.hours} h** de ${g.est} h · avance **${g.pct} %**.`
+         : `${g.cases} case(s) · ${g.done} finished · ${g.active} in progress · ${g.toApprove} to approve · **${g.hours} h** of ${g.est} h · progress **${g.pct}%**.`, "",
+      `| ${es ? "Caso" : "Case"} | ${es ? "Estatus" : "Status"} |`, "|---|---|");
+    for (const c of list) lines.push(`| ${cell(c.title)} | ${stageOf(map, c.status).label} |`);
+    lines.push("");
+    for (const c of list) {
+      const pr = detail?.[c.id];
+      if (!pr?.phases?.length) continue;
+      lines.push(`### ${cell(c.title)}`, es ? `Progreso general **${pr.overall} %** · **${pr.hours} h** registradas de **${pr.estHours} h** estimadas.` : `Overall progress **${pr.overall}%** · **${pr.hours} h** logged of **${pr.estHours} h** estimated.`, "",
+        `| # | ${es ? "Fase / actividad" : "Phase / activity"} | ${es ? "Avance" : "Progress"} | ${es ? "Horas" : "Hours"} |`, "|---|---|---|---|");
+      for (const ph of pr.phases) {
+        lines.push(`| | **${cell(ph.label)}** | **${ph.pct} %** | **${ph.customer ? (es ? "su equipo" : "your team") : `${ph.hours} / ${ph.estHours} h`}** |`);
+        if (ph.customer) continue;
+        for (const it of ph.items ?? []) lines.push(`| ${it.no ?? ""} | ${cell(it.title)}${it.previous ? ` (${es ? "plan anterior" : "previous plan"})` : ""} | ${it.pct ?? 0} % | ${it.hours ?? 0} / ${it.estHours ?? 0} h |`);
+      }
+      lines.push("");
+    }
   }
   return lines.join("\n");
 }
 
-export function statusDocumentHtml({ project, customer, cases, map, waiting, lang = "es", note = "", preparedBy, partnerName, hours = null }) {
+export function statusDocumentHtml({ project, customer, cases, map, waiting, lang = "es", note = "", preparedBy, partnerName, hours = null, detail = null }) {
   const es = lang === "es";
   const s = summarize(cases, map, waiting);
   const hsum = hoursSummary(cases, map, hours, c => c.project_name || project?.name || "");
@@ -199,14 +214,14 @@ export function statusDocumentHtml({ project, customer, cases, map, waiting, lan
       { label: es ? "Avance" : "Progress", value: `${hsum.pct} %` },
       { label: es ? "Fecha" : "Date", value: fmtDate(new Date().toISOString(), es) },
     ],
-    markdown: statusMarkdown({ project, cases, map, waiting, lang, note, hours }),
+    markdown: statusMarkdown({ project, cases, map, waiting, lang, note, hours, detail }),
     preparedBy: preparedBy ?? "", customerName: customer ?? "",
     kindLabel: es ? "Informe de estatus" : "Status report", acceptLabel: es ? "Recibido por" : "Received by",
   });
 }
 
 // ── Presentation with charts (self-contained HTML, 16:9 slides, arrows to move, P to print) ──
-export function statusDeckHtml({ project, customer, cases, map, waiting, lang = "es", note = "", preparedBy, partnerName, hours = null }) {
+export function statusDeckHtml({ project, customer, cases, map, waiting, lang = "es", note = "", preparedBy, partnerName, hours = null, detail = null }) {
   const es = lang === "es";
   const L = (en, sp) => (es ? sp : en);
   const s = summarize(cases, map, waiting);
@@ -248,13 +263,27 @@ export function statusDeckHtml({ project, customer, cases, map, waiting, lang = 
         <div class="wl">${chunk.map(w => `<div class="wi"><div class="wk">${esc(WAITING_KINDS[w.kind]?.short?.[es ? 1 : 0] ?? w.kind)}</div><div class="wt"><b>${esc(caseLabel(w.case))}</b><span>${esc(waitingText(w, es))}</span></div><div class="ws">${esc(L("since", "desde"))} ${esc(fmtDate(w.since, es))}</div></div>`).join("")}</div></div></section>`);
     }
   }
-  const per = 8;
-  for (let i = 0; i < cases.length; i += per) {
-    const chunk = cases.slice(i, i + per);
-    slides.push(`<section class="slide"><div class="inner"><div class="kicker">${esc(L("Case detail", "Detalle de los casos"))}${cases.length > per ? ` · ${Math.floor(i / per) + 1}/${Math.ceil(cases.length / per)}` : ""}</div>
-      <table><thead><tr><th>${esc(L("Case", "Caso"))}</th><th>${esc(L("Status", "Estatus"))}</th><th>${esc(L("Hours", "Horas"))}</th><th>${esc(L("Consultant(s)", "Consultor(es)"))}</th><th>${esc(L("Pending on you", "Pendiente de ustedes"))}</th></tr></thead>
-      <tbody>${chunk.map(c => { const st = stageOf(map, c.status); const ws = waiting[c.id] ?? c.waiting ?? [];
-        return `<tr><td>${esc(caseLabel(c))}</td><td><span class="pill" style="background:${esc(st.color)}22;color:${esc(st.color)};border-color:${esc(st.color)}55">${esc(st.label)}</span></td><td>${(() => { const h = hoursOfCase(c, hours); return h && (Number(h.est) > 0 || Number(h.hours) > 0) ? `${r1h(h.hours)} / ${r1h(h.est)} h · ${h.pct}%` : "—"; })()}</td><td>${esc((c.consultants ?? []).join(", ") || "—")}</td><td>${ws.length ? ws.map(w => esc(waitingText(w, es))).join("<br>") : "—"}</td></tr>`; }).join("")}</tbody></table></div></section>`);
+  // Per project: its cases (name and status); then one slide per case with a plan: its progress per phase and hours.
+  const per = 10;
+  for (const g of hsum.byProject) {
+    const list = cases.filter(c => (c.project_name || project?.name || "—") === g.name);
+    for (let i = 0; i < list.length; i += per) {
+      const chunk = list.slice(i, i + per);
+      slides.push(`<section class="slide"><div class="inner"><div class="kicker">${esc(L("Project", "Proyecto"))} · ${esc(g.name)}${list.length > per ? ` · ${Math.floor(i / per) + 1}/${Math.ceil(list.length / per)}` : ""}</div>
+        <h2>${esc(es ? `${g.cases} caso(s) · ${g.hours} h de ${g.est} h · ${g.pct} % de avance` : `${g.cases} case(s) · ${g.hours} h of ${g.est} h · ${g.pct}% progress`)}</h2>
+        <table><thead><tr><th>${esc(L("Case", "Caso"))}</th><th>${esc(L("Status", "Estatus"))}</th></tr></thead>
+        <tbody>${chunk.map(c => { const st = stageOf(map, c.status);
+          return `<tr><td>${esc(c.title)}</td><td><span class="pill" style="background:${esc(st.color)}22;color:${esc(st.color)};border-color:${esc(st.color)}55">${esc(st.label)}</span></td></tr>`; }).join("")}</tbody></table></div></section>`);
+    }
+    for (const c of list) {
+      const pr = detail?.[c.id];
+      if (!pr?.phases?.length) continue;
+      const st = stageOf(map, c.status);
+      slides.push(`<section class="slide"><div class="inner"><div class="kicker">${esc(g.name)} · ${esc(L("Case progress", "Avance del caso"))}</div>
+        <h2>${esc(c.title)} <span class="pill" style="font-size:1vw;vertical-align:middle;background:${esc(st.color)}22;color:${esc(st.color)};border-color:${esc(st.color)}55">${esc(st.label)}</span></h2>
+        <p class="lead">${esc(es ? `Progreso general ${pr.overall} % · ${pr.hours} h registradas de ${pr.estHours} h estimadas` : `Overall progress ${pr.overall}% · ${pr.hours} h logged of ${pr.estHours} h estimated`)}</p>
+        <div class="bars">${pr.phases.map(ph => `<div class="bar-row"><div class="bl">${esc(ph.label)}</div><div class="bt"><div class="bf" style="width:${ph.pct}%;background:${esc(ph.color)}"></div></div><div class="bv">${ph.pct}%<span> · ${ph.customer ? esc(L("your team", "su equipo")) : `${ph.hours}/${ph.estHours} h`}</span></div></div>`).join("")}</div></div></section>`);
+    }
   }
   slides.push(`<section class="slide cover"><div class="inner"><div class="mark">${novaMarkSvg(56, "e")}</div><h1>${esc(L("Thank you", "Gracias"))}</h1>
     <p class="lead">${esc(L("The status page with the live detail is in the link we sent you.", "La página de estatus con el detalle actualizado está en el enlace que les enviamos."))}</p></div></section>`);

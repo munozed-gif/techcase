@@ -3,11 +3,12 @@
 // (all, or by status), the formal document, the presentation with charts and the link for the customer
 // (/project-status/:token), e-mailed to the people chosen — the same send card as the questions and the reports.
 import { useEffect, useMemo, useState } from "react";
-import { BarChart2, CheckCircle2, ChevronRight, Timer, Clock, Copy, ExternalLink, FileText, FolderOpen, Hourglass, Link2, Loader2, Mail, Presentation, RefreshCw } from "lucide-react";
+import { BarChart2, CheckCircle2, ChevronRight, FileSpreadsheet, Timer, Clock, Copy, ExternalLink, FileText, FolderOpen, Hourglass, Link2, Loader2, Mail, Presentation, RefreshCw } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { openHtml } from "../lib/openDoc.js";
 import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
-import { CasePhaseBreakdown, loadCaseActivityRows } from "./CasePhaseBreakdown.jsx";
+import { CasePhaseBreakdown, loadCaseActivityRows, progressFromRows } from "./CasePhaseBreakdown.jsx";
+import { findCustomerFormats, loadMonthEntries, fillHoursTemplate, monthNameEs } from "../lib/customerHoursFormat.js";
 import { RecipientsLine } from "./CleanCoreCheckPanel.jsx";
 import { loadCustomerDirectory } from "../lib/customerDirectory.js";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
@@ -83,6 +84,57 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
   });
   const allSelected = caseList.length > 0 && caseList.every(c => selected.has(c.id));
   const docArgs = () => ({ project, customer, cases: sel, map, waiting, lang, note, preparedBy: auth.profile?.full_name ?? "", partnerName, hours });
+  // Document / presentation: per project the cases (name and status) and, per case with a plan, its progress per phase
+  // with the activities and hours (read when the document is built).
+  const [building, setBuilding] = useState(null);
+  async function openWithDetail(kind) {
+    setBuilding(kind);
+    try {
+      const withPlan = sel.filter(c => { const h = hoursOfCase(c, hours); return h && (Number(h.est) > 0 || Number(h.hours) > 0); });
+      const detail = {};
+      await Promise.all(withPlan.map(async c => { detail[c.id] = progressFromRows(await loadCaseActivityRows(c.id), es); }));
+      const args = { ...docArgs(), detail };
+      openHtml(kind === "deck" ? statusDeckHtml(args) : statusDocumentHtml(args));
+    } catch (e) { alert(e?.message ?? String(e)); }
+    setBuilding(null);
+  }
+
+  // Hours report in the customer's own format (a template attached to the project's documents), per consultant and month.
+  const formatProjectIds = isCust ? (projectIds ?? []) : [project.id];
+  const formats = useMemo(() => findCustomerFormats(settings.project_docs ?? {}, formatProjectIds), [settings.project_docs, formatProjectIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [formatUrl, setFormatUrl] = useState(null);
+  const chosenFormat = formats.find(f => f.url === formatUrl) ?? formats.find(f => f.suggested) ?? null;
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [fmtResult, setFmtResult] = useState(null);     // { files: [{ name, hours, rows }] } | { error } | { empty }
+  const [askFormat, setAskFormat] = useState(false);    // before sending the link: ask for the customer's format
+  async function generateCustomerFormat() {
+    if (!chosenFormat) return false;
+    setBuilding("format"); setFmtResult(null);
+    try {
+      const [y, m] = month.split("-").map(Number);
+      const entries = await loadMonthEntries(sel, y, m);
+      if (!entries.length) { setFmtResult({ empty: true }); setBuilding(null); return false; }
+      const res = await fetch(chosenFormat.url);
+      if (!res.ok) throw new Error(L("Could not read the customer's template.", "No se pudo leer la plantilla del cliente."));
+      const buf = await res.arrayBuffer();
+      const byConsultant = {};
+      for (const e of entries) (byConsultant[e.consultant || "—"] = byConsultant[e.consultant || "—"] ?? []).push(e);
+      const base = chosenFormat.name.replace(/\.xls[xm]$/i, "");
+      const files = [];
+      for (const [name, list] of Object.entries(byConsultant)) {
+        const out = await fillHoursTemplate(buf, { consultant: name, entries: list, month: m, year: y });
+        const fileName = `${base} - ${name} - ${monthNameEs(m)} ${y}.xlsx`;
+        const url = URL.createObjectURL(out.content);
+        const a = document.createElement("a"); a.href = url; a.download = fileName; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        files.push({ name: fileName, consultant: name, rows: list.length, hours: Math.round(list.reduce((s2, e) => s2 + e.hours, 0) * 10) / 10 });
+      }
+      setFmtResult({ files });
+      setBuilding(null);
+      return true;
+    } catch (e) { setFmtResult({ error: e?.message ?? String(e) }); setBuilding(null); return false; }
+  }
+  const openSend = () => setSend({ link: null, key: Date.now() });
 
   async function createLink() {
     if (!sel.length) throw new Error(L("Select at least one case.", "Seleccione al menos un caso."));
@@ -244,19 +296,72 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
           placeholder={L("Message for the customer (optional): shown at the top of the document, the presentation and the page.", "Mensaje para el cliente (opcional): se muestra al inicio del documento, la presentación y la página.")}
           className="w-full rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-gray-900 p-2 text-sm" />
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={!sel.length} onClick={() => openHtml(statusDocumentHtml(docArgs()))}
+          <button type="button" disabled={!sel.length} onClick={() => openWithDetail("doc")}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-gray-200 dark:border-white/15 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-50">
-            <FileText size={14} />{L("Formal document", "Documento formal")}
+            {building === "doc" ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}{L("Formal document", "Documento formal")}
           </button>
-          <button type="button" disabled={!sel.length} onClick={() => openHtml(statusDeckHtml(docArgs()))}
+          <button type="button" disabled={!sel.length} onClick={() => openWithDetail("deck")}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-gray-200 dark:border-white/15 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-50">
-            <Presentation size={14} />{L("Presentation with charts", "Presentación con gráficos")}
+            {building === "deck" ? <Loader2 size={14} className="animate-spin" /> : <Presentation size={14} />}{L("Presentation with charts", "Presentación con gráficos")}
           </button>
-          <button type="button" disabled={!sel.length} onClick={() => setSend({ link: null, key: Date.now() })}
+          <button type="button" disabled={!sel.length} onClick={() => (fmtResult?.files ? openSend() : setAskFormat(true))}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-white bg-[#4F6EF7] hover:bg-[#3d5bea] disabled:opacity-50">
             <Mail size={14} />{L("Send link to recipients", "Enviar enlace a destinatarios")}
           </button>
         </div>
+        {/* Customer's hours format: generated per consultant for the month (one .xlsx each) */}
+        <div className="rounded-xl border border-gray-200 dark:border-white/10 p-3 space-y-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <FileSpreadsheet size={15} className="text-emerald-600" />
+            <span className="text-xs font-semibold text-gray-700 dark:text-gray-200">{L("Hours report in the customer's format", "Reporte de horas en el formato del cliente")}</span>
+          </div>
+          {formats.length ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <select value={chosenFormat?.url ?? ""} onChange={e => setFormatUrl(e.target.value)} className="text-xs border border-gray-200 dark:border-white/15 rounded-lg px-2 py-1.5 bg-white dark:bg-gray-900 max-w-xs">
+                {formats.map(f => <option key={f.url} value={f.url}>{f.name}{f.label ? ` · ${f.label}` : ""}</option>)}
+              </select>
+              <input type="month" value={month} onChange={e => setMonth(e.target.value)} className="text-xs border border-gray-200 dark:border-white/15 rounded-lg px-2 py-1 bg-white dark:bg-gray-900" />
+              <button type="button" disabled={!sel.length || building === "format"} onClick={generateCustomerFormat}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50">
+                {building === "format" ? <Loader2 size={13} className="animate-spin" /> : <FileSpreadsheet size={13} />}{L("Generate", "Generar")}
+              </button>
+            </div>
+          ) : (
+            <p className="text-[11px] text-gray-500">{L("No customer hours format attached to the project. If the customer has one, attach it in the project's Documents (an .xlsx labelled \"Hours report format\") and it will be offered here.",
+              "El proyecto no tiene adjunto un formato de reporte de horas del cliente. Si el cliente tiene uno, adjúntalo en Documentos del proyecto (un .xlsx con la etiqueta «Formato de reporte de horas») y aparecerá aquí.")}</p>
+          )}
+          {fmtResult?.files && <p className="text-[11px] text-emerald-700 dark:text-emerald-300">{L("Downloaded", "Descargados")}: {fmtResult.files.map(f => `${f.consultant} (${f.hours} h, ${f.rows} ${L("rows", "registros")})`).join(" · ")}</p>}
+          {fmtResult?.empty && <p className="text-[11px] text-amber-700 dark:text-amber-300">{L("No billable hours in that month for the selected cases.", "No hay horas facturables en ese mes para los casos seleccionados.")}</p>}
+          {fmtResult?.error && <p className="text-[11px] text-red-600">{fmtResult.error}</p>}
+          <p className="text-[10px] text-gray-400">{L("One file per consultant with the billable hours of the month, in the customer's template (its sheets, styles and formulas kept). Attach it to the e-mail or send it to the customer.",
+            "Un archivo por consultor con las horas facturables del mes en la plantilla del cliente (se conservan sus hojas, estilos y fórmulas). Adjúntalo al correo o envíaselo al cliente.")}</p>
+        </div>
+
+        {/* Before sending the link: the customer's hours format */}
+        {askFormat && (
+          <div className="rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 p-3 space-y-2">
+            {formats.length ? (
+              <p className="text-sm text-amber-900 dark:text-amber-200">{L(`${customer || project.name} has its own hours report format (${chosenFormat?.name}). Generate the report of ${monthNameEs(Number(month.split("-")[1]))} ${month.split("-")[0]} in that format before sending the link?`,
+                `${customer || project.name} tiene su propio formato de reporte de horas (${chosenFormat?.name}). ¿Generar el reporte de ${monthNameEs(Number(month.split("-")[1]))} ${month.split("-")[0]} en ese formato antes de enviar el enlace?`)}</p>
+            ) : (
+              <p className="text-sm text-amber-900 dark:text-amber-200">{L("Does the customer use its own hours report format? If so, attach it in the project's Documents first so the report goes in that format.",
+                "¿El cliente usa un formato propio de reporte de horas? Si es así, adjúntalo primero en Documentos del proyecto para que el reporte vaya en ese formato.")}</p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {formats.length > 0 && (
+                <button type="button" disabled={building === "format"} onClick={async () => { const ok = await generateCustomerFormat(); if (ok) { setAskFormat(false); openSend(); } }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50">
+                  {building === "format" ? <Loader2 size={13} className="animate-spin" /> : <FileSpreadsheet size={13} />}{L("Generate and continue", "Generar y continuar")}
+                </button>
+              )}
+              <button type="button" onClick={() => { setAskFormat(false); openSend(); }} className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-gray-300 dark:border-white/20 text-gray-700 dark:text-gray-200">
+                {formats.length ? L("Continue without it", "Continuar sin generarlo") : L("No own format, continue", "No tiene formato propio, continuar")}
+              </button>
+              <button type="button" onClick={() => setAskFormat(false)} className="px-3 py-1.5 text-xs text-gray-500">{L("Cancel", "Cancelar")}</button>
+            </div>
+          </div>
+        )}
+
         {send && (
           <QuestionsSendCard key={send.key} target={{ area: null, link: send.link, count: sel.length }} caseData={{ id: null, title: project.name }}
             L={L} lang={lang} areas={[]} settings={settings} senderName={auth.profile?.full_name ?? ""}

@@ -4,40 +4,8 @@
 // their phase; tests the customer runs show their result instead of hours.
 import { useEffect, useState } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
-import { supabase } from "../lib/supabase.js";
-import { phaseProgress } from "../lib/caseStatus.js";
-import { DEFAULT_ACTIVITY_PHASES } from "../lib/businessConstants.js";
-
-const PHASE_ES = { design: "Diseño", development: "Desarrollo", technical_test: "Prueba Técnica", technical_adjustment: "Ajuste Técnico",
-  functional_test: "Prueba Funcional", functional_adjustment: "Ajuste Funcional", user_test: "Prueba de Usuario", user_adjustment: "Ajuste de Usuario" };
-
-/** Rows { id, no, title, phase, status, est_hours, progress, customer_run, test_outcome, billable, logged } → progress per phase. */
-export function progressFromRows(rows, es) {
-  const all = (rows ?? []).map(r => ({ id: r.id, task_no: r.no, title: r.title, phase: r.phase, status: r.status, est_hours: r.est_hours,
-    progress_pct: r.progress, customer_run: !!r.customer_run, test_outcome: r.test_outcome }));
-  const entries = (rows ?? []).flatMap(r => {
-    const b = Number(r.billable) || 0, nb = Math.max(0, (Number(r.logged) || 0) - b);
-    return [b ? { activity_id: r.id, hours: b, is_billable: true } : null, nb ? { activity_id: r.id, hours: nb, is_billable: false } : null].filter(Boolean);
-  });
-  const phases = [...DEFAULT_ACTIVITY_PHASES];
-  for (const a of all) if (a.phase && !phases.some(p => p.key === a.phase)) phases.push({ key: a.phase, label: a.phase, color: "#64748b" });
-  return phaseProgress({ activities: all.filter(a => a.status !== "superseded" && a.status !== "cancelled"), allActivities: all, timeEntries: entries,
-    phases, labelOf: p => (es ? PHASE_ES[p.key] : null) ?? p.label });
-}
-
-/** In the app: the rows of a case read with the user's access. */
-export async function loadCaseActivityRows(caseId) {
-  const [{ data: acts }, { data: tes }] = await Promise.all([
-    supabase.from("case_activities").select("id, task_no, title, phase, status, est_hours, progress_pct, customer_run, test_outcome").eq("case_id", caseId),
-    supabase.from("time_entries").select("activity_id, hours, is_billable").eq("case_id", caseId),
-  ]);
-  const sum = (id, billOnly) => (tes ?? []).filter(t => t.activity_id === id && (!billOnly || t.is_billable !== false)).reduce((s, t) => s + (Number(t.hours) || 0), 0);
-  return (acts ?? []).map(a => ({ id: a.id, no: a.task_no, title: a.title, phase: a.phase, status: a.status,
-    est_hours: a.customer_run ? null : a.est_hours, progress: a.progress_pct, customer_run: a.customer_run, test_outcome: a.test_outcome,
-    billable: sum(a.id, true), logged: sum(a.id, false) }))
-    .filter(r => !["superseded", "cancelled"].includes(r.status) || (!r.customer_run && r.billable > 0))
-    .sort((x, y) => (Number(x.no) || 0) - (Number(y.no) || 0));
-}
+import { progressFromRows, loadCaseActivityRows } from "../lib/caseStatus.js";
+export { progressFromRows, loadCaseActivityRows };
 
 const THEMES = {
   app: { text: "text-gray-600 dark:text-gray-300", muted: "text-gray-400", strong: "text-gray-700 dark:text-gray-200", track: "bg-gray-200 dark:bg-gray-700",

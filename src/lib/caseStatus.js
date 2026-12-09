@@ -1,6 +1,7 @@
 // Case → Status: the milestones that matter to the customer (outside the activity plan), the progress per phase of
 // the plan, and the hours report (estimated vs billable hours logged) sent to the customer like the other reports
 // (/case-hours/:token). Numbers come from the platform, never from the AI.
+import { DEFAULT_ACTIVITY_PHASES } from "./businessConstants.js";
 import { supabase } from "./supabase.js";
 import { buildEmailHtml } from "./utils.js";
 import { buildProposalHtml, specHoursFromNotes, preliminaryInfo } from "./proposals.js";
@@ -228,3 +229,36 @@ export function caseHoursEmail({ caseData, progress, milestones, lang = "es", no
   });
   return { title, html };
 }
+
+// ── Progress per phase of one case from its activity rows (project / customer status, in the app and on the links) ──
+const PHASE_ES = { design: "Diseño", development: "Desarrollo", technical_test: "Prueba Técnica", technical_adjustment: "Ajuste Técnico",
+  functional_test: "Prueba Funcional", functional_adjustment: "Ajuste Funcional", user_test: "Prueba de Usuario", user_adjustment: "Ajuste de Usuario" };
+
+/** Rows { id, no, title, phase, status, est_hours, progress, customer_run, test_outcome, billable, logged } → progress per phase. */
+export function progressFromRows(rows, es) {
+  const all = (rows ?? []).map(r => ({ id: r.id, task_no: r.no, title: r.title, phase: r.phase, status: r.status, est_hours: r.est_hours,
+    progress_pct: r.progress, customer_run: !!r.customer_run, test_outcome: r.test_outcome }));
+  const entries = (rows ?? []).flatMap(r => {
+    const b = Number(r.billable) || 0, nb = Math.max(0, (Number(r.logged) || 0) - b);
+    return [b ? { activity_id: r.id, hours: b, is_billable: true } : null, nb ? { activity_id: r.id, hours: nb, is_billable: false } : null].filter(Boolean);
+  });
+  const phases = [...DEFAULT_ACTIVITY_PHASES];
+  for (const a of all) if (a.phase && !phases.some(p => p.key === a.phase)) phases.push({ key: a.phase, label: a.phase, color: "#64748b" });
+  return phaseProgress({ activities: all.filter(a => a.status !== "superseded" && a.status !== "cancelled"), allActivities: all, timeEntries: entries,
+    phases, labelOf: p => (es ? PHASE_ES[p.key] : null) ?? p.label });
+}
+
+/** In the app: the rows of a case read with the user's access. */
+export async function loadCaseActivityRows(caseId) {
+  const [{ data: acts }, { data: tes }] = await Promise.all([
+    supabase.from("case_activities").select("id, task_no, title, phase, status, est_hours, progress_pct, customer_run, test_outcome").eq("case_id", caseId),
+    supabase.from("time_entries").select("activity_id, hours, is_billable").eq("case_id", caseId),
+  ]);
+  const sum = (id, billOnly) => (tes ?? []).filter(t => t.activity_id === id && (!billOnly || t.is_billable !== false)).reduce((s, t) => s + (Number(t.hours) || 0), 0);
+  return (acts ?? []).map(a => ({ id: a.id, no: a.task_no, title: a.title, phase: a.phase, status: a.status,
+    est_hours: a.customer_run ? null : a.est_hours, progress: a.progress_pct, customer_run: a.customer_run, test_outcome: a.test_outcome,
+    billable: sum(a.id, true), logged: sum(a.id, false) }))
+    .filter(r => !["superseded", "cancelled"].includes(r.status) || (!r.customer_run && r.billable > 0))
+    .sort((x, y) => (Number(x.no) || 0) - (Number(y.no) || 0));
+}
+
