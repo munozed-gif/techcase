@@ -48,7 +48,7 @@ const tile = "rounded-xl border border-white/15 bg-slate-700/40 p-3 shadow-sm";
 
 // The customer's hours report (an .xlsx of the link) shown as a page, with its download in the customer's format.
 const XP_CSS = `.xp{border-collapse:collapse;font:12px/1.35 Calibri,'Segoe UI',system-ui,sans-serif;color:#111827;table-layout:fixed}
-.xp td{border:1px solid #e5e7eb;padding:3px 6px;vertical-align:middle;white-space:pre-wrap;overflow-wrap:anywhere}
+.xp td{border:1px solid #e5e7eb;padding:3px 6px;vertical-align:middle;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal}
 .xp td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.xp td.b{font-weight:700}
 .xp td.th{background:#1f3a68;color:#fff;font-weight:700;border-color:#1f3a68}.xp tr:nth-child(even) td.td{background:#f3f6fb}
 .xp td.h{font-size:16px;font-weight:700;color:#1f3a68;text-align:center}`;
@@ -90,7 +90,7 @@ function HoursReport({ downloads, fileUrl, customer, es }) {
             <div className="flex gap-1">
               {state.sheets.map((s, i) => (
                 <button key={s.name} type="button" onClick={() => setTab(i)}
-                  className={`text-xs font-semibold rounded-full px-3 py-1 border ${i === tab ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200' : 'border-white/15 text-slate-300 hover:bg-white/5'}`}>{s.name}</button>
+                  className={`text-xs font-semibold rounded-full px-3 py-1 border ${i === tab ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-white/15 text-slate-300 hover:bg-white/5'}`}>{s.name}</button>
               ))}
             </div>
           )}

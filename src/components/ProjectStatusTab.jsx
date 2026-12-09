@@ -235,7 +235,7 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
     setBuilding("format"); setFmtResult(null);
     try {
       const [y, m] = month ? month.split("-").map(Number) : [null, null];
-      const entries = await loadMonthEntries(sel, y, m);
+      const entries = await loadMonthEntries(sel.map(c => ({ ...c, project_name: pname(c) })), y, m);
       if (!entries.length) { setFmtResult({ empty: true }); setBuilding(null); return false; }
       const res = await fetch(chosenFormat.url);
       if (!res.ok) throw new Error(L("Could not read the customer's template.", "No se pudo leer la plantilla del cliente."));

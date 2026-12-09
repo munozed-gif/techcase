@@ -224,7 +224,7 @@ export async function xlsxToHtmlSheets(buf) {
       for (let r = m.s.r; r <= Math.min(m.e.r, maxR); r++) for (let c = m.s.c; c <= Math.min(m.e.c, maxC); c++) if (r !== m.s.r || c !== m.s.c) covered.add(`${r}:${c}`);
     }
     const cols = ws["!cols"] ?? [];
-    const widths = []; for (let c = minC; c <= maxC; c++) { const w = cols[c]?.wpx ?? (cols[c]?.wch ? cols[c].wch * 7 + 5 : 72); widths.push(Math.max(24, Math.min(Math.round(w), 520))); }
+    const widths = []; for (let c = minC; c <= maxC; c++) { const w = cols[c]?.wpx ?? (cols[c]?.wch ? cols[c].wch * 7 + 5 : 72); widths.push(Math.max(28, Math.min(Math.round(w * 1.3), 560))); }
     const tbls = tableArea.get(name) ?? [];
     const inTable = (r, c) => tbls.find(t => r + 1 >= t.a.r && r + 1 <= t.b.r && c + 1 >= t.a.c && c + 1 <= t.b.c);
     let html = `<table class="xp"><colgroup>${widths.map(w => `<col style="width:${w}px">`).join("")}</colgroup><tbody>`;
