@@ -3,7 +3,7 @@
 // (all, or by status), the formal document, the presentation with charts and the link for the customer
 // (/project-status/:token), e-mailed to the people chosen — the same send card as the questions and the reports.
 import { useEffect, useMemo, useState } from "react";
-import { BarChart2, CheckCircle2, Clock, Copy, ExternalLink, FileText, FolderOpen, Hourglass, Link2, Loader2, Mail, Presentation, RefreshCw } from "lucide-react";
+import { BarChart2, CheckCircle2, Timer, Clock, Copy, ExternalLink, FileText, FolderOpen, Hourglass, Link2, Loader2, Mail, Presentation, RefreshCw } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { openHtml } from "../lib/openDoc.js";
 import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
@@ -11,7 +11,7 @@ import { RecipientsLine } from "./CleanCoreCheckPanel.jsx";
 import { loadCustomerDirectory } from "../lib/customerDirectory.js";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
 import {
-  loadWaiting, stageMap, stageOf, summarize, waitingText, waitingUrl, WAITING_KINDS, priorityLabel, TERMINAL_STATUSES,
+  loadWaiting, loadHours, hoursSummary, hoursOfCase, stageMap, stageOf, summarize, waitingText, waitingUrl, WAITING_KINDS, priorityLabel, TERMINAL_STATUSES,
   statusDocumentHtml, statusDeckHtml, statusEmail,
 } from "../lib/projectStatus.js";
 
@@ -31,6 +31,7 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
   const settings = ss.settings ?? {};
   const map = useMemo(() => stageMap(stages, labelOf), [stages, labelOf]);
   const [waiting, setWaiting] = useState({});
+  const [hours, setHours] = useState({});               // { caseId: { est, hours, pct } } — as in each case's Status tab
   const [loadingW, setLoadingW] = useState(true);
   const [selected, setSelected] = useState(() => new Set(cases.filter(c => !TERMINAL_STATUSES.includes(c.status)).map(c => c.id)));
   const [filter, setFilter] = useState(null);           // status shown in the list (null: all)
@@ -48,10 +49,17 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
   const all = summarize(caseList, map, waiting);
   const selSum = summarize(sel, map, waiting);
   const shown = filter ? caseList.filter(c => c.status === filter) : caseList;
+  const pname = c => c.project_name || project.name;
+  const hAll = hoursSummary(caseList, map, hours, pname);
+  const hSel = hoursSummary(sel, map, hours, pname);
 
   async function loadW() {
     setLoadingW(true);
-    try { setWaiting(await loadWaiting(isCust ? (projectIds ?? []) : project.id, cases)); } catch { /* shown empty */ }
+    const [w, h] = await Promise.all([
+      loadWaiting(isCust ? (projectIds ?? []) : project.id, cases).catch(() => ({})),
+      loadHours(cases.map(c => c.id)).catch(() => ({})),
+    ]);
+    setWaiting(w); setHours(h);
     setLoadingW(false);
   }
   const loadLinks = () => supabase.from(linkCfg.table).select("*").eq(linkCfg.key, project.id).order("created_at", { ascending: false }).limit(20)
@@ -71,7 +79,7 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
     const n = new Set(s); ids.forEach(id => (allIn ? n.delete(id) : n.add(id))); return n;
   });
   const allSelected = caseList.length > 0 && caseList.every(c => selected.has(c.id));
-  const docArgs = () => ({ project, customer, cases: sel, map, waiting, lang, note, preparedBy: auth.profile?.full_name ?? "", partnerName });
+  const docArgs = () => ({ project, customer, cases: sel, map, waiting, lang, note, preparedBy: auth.profile?.full_name ?? "", partnerName, hours });
 
   async function createLink() {
     if (!sel.length) throw new Error(L("Select at least one case.", "Seleccione al menos un caso."));
@@ -121,6 +129,37 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
         {tile(L("To approve", "Por aprobar"), all.toApprove, "#C9922A", Clock)}
         {tile(L("Waiting for the customer", "Esperando al cliente"), loadingW ? "…" : all.waitingCases, "#f59e0b", Hourglass)}
         {all.byStatus.map(b => tile(b.label, b.count, b.color, Clock, () => setFilter(f => (f === b.key ? null : b.key)), filter === b.key))}
+        {tile(L("Hours logged", "Horas registradas"), loadingW ? "…" : `${hAll.hours} h`, "#10b981", Timer)}
+        {tile(L("Hours estimated", "Horas estimadas"), loadingW ? "…" : `${hAll.est} h`, "#60a5fa", Timer)}
+        {tile(L("Progress (hours)", "Avance (horas)"), loadingW ? "…" : `${hAll.pct}%`, "#4F6EF7", BarChart2)}
+      </div>
+
+      {/* Combined summary: per project, the cases by stage with their hours and progress */}
+      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-white/10 rounded-xl overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead><tr className="text-left text-gray-500 border-b border-gray-100 dark:border-white/10">
+            <th className="px-3 py-2">{L("Project", "Proyecto")}</th><th className="px-2 py-2 text-right">{L("Cases", "Casos")}</th>
+            <th className="px-2 py-2 text-right">{L("Finished", "Terminados")}</th><th className="px-2 py-2 text-right">{L("In progress", "En curso")}</th>
+            <th className="px-2 py-2 text-right">{L("To approve", "Por aprobar")}</th><th className="px-2 py-2 text-right">{L("Hours", "Horas")}</th>
+            <th className="px-3 py-2 w-40">{L("Progress", "Avance")}</th></tr></thead>
+          <tbody>
+            {hAll.byProject.map(g => (
+              <tr key={g.name} className="border-b border-gray-50 dark:border-white/5 text-gray-700 dark:text-gray-200">
+                <td className="px-3 py-2 font-semibold">{g.name}</td><td className="px-2 py-2 text-right">{g.cases}</td>
+                <td className="px-2 py-2 text-right">{g.done}</td><td className="px-2 py-2 text-right">{g.active}</td><td className="px-2 py-2 text-right">{g.toApprove}</td>
+                <td className="px-2 py-2 text-right whitespace-nowrap">{loadingW ? "…" : `${g.hours} / ${g.est} h`}</td>
+                <td className="px-3 py-2"><div className="flex items-center gap-2"><div className="flex-1 h-1.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden"><div className="h-full bg-blue-500 rounded-full" style={{ width: `${g.pct}%` }} /></div><b className="w-9 text-right">{g.pct}%</b></div></td>
+              </tr>
+            ))}
+            {hAll.byProject.length > 1 && (
+              <tr className="font-bold text-gray-800 dark:text-white">
+                <td className="px-3 py-2">Total</td><td className="px-2 py-2 text-right">{all.total}</td><td className="px-2 py-2 text-right">{all.done}</td>
+                <td className="px-2 py-2 text-right">{all.active}</td><td className="px-2 py-2 text-right">{all.toApprove}</td>
+                <td className="px-2 py-2 text-right whitespace-nowrap">{hAll.hours} / {hAll.est} h</td><td className="px-3 py-2 text-right">{hAll.pct}%</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
       </div>
 
       {/* Cases: select all / by status, shortcut to the case, what the customer has pending */}
@@ -162,6 +201,13 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
                     {c.priority && <span className="text-[10px] text-gray-500">{priorityLabel(c.priority, es)}</span>}
                     {isCust && c.project_name && <span className="text-[10px] text-gray-500 rounded bg-gray-100 dark:bg-white/10 px-1.5 py-0.5">{c.project_name}</span>}
                   </div>
+                  {(() => { const h = hoursOfCase(c, hours); if (!h || !(Number(h.est) > 0 || Number(h.hours) > 0)) return null;
+                    return (
+                      <div className="flex items-center gap-2 mt-1 max-w-md">
+                        <div className="flex-1 h-1.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden"><div className="h-full bg-blue-500 rounded-full" style={{ width: `${h.pct}%` }} /></div>
+                        <span className="text-[11px] text-gray-500 whitespace-nowrap"><b className="text-gray-700 dark:text-gray-200">{h.pct}%</b> · {h.hours} / {h.est} h</span>
+                      </div>
+                    ); })()}
                   <p className="text-[11px] text-gray-500 mt-0.5">
                     {c.consultants.length ? c.consultants.join(", ") : L("No consultant", "Sin consultor")}
                     {c.due_date ? ` · ${L("due", "compromiso")} ${fmtD(c.due_date, es)}` : ""}
@@ -189,7 +235,7 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
         <div className="flex items-center gap-2">
           <BarChart2 size={16} className="text-blue-600" />
           <p className="text-sm font-semibold text-gray-800 dark:text-white">{L("Status for the customer", "Estatus para el cliente")}</p>
-          <span className="text-xs text-gray-500">· {selSum.total} {L("cases", "casos")} · {selSum.done} {L("finished", "terminados")} · {selSum.waitingItems.length} {L("pending on the customer", "pendientes del cliente")}</span>
+          <span className="text-xs text-gray-500">· {selSum.total} {L("cases", "casos")} · {selSum.done} {L("finished", "terminados")} · {hSel.hours} / {hSel.est} h · {selSum.waitingItems.length} {L("pending on the customer", "pendientes del cliente")}</span>
         </div>
         <textarea rows={2} value={note} onChange={e => setNote(e.target.value)}
           placeholder={L("Message for the customer (optional): shown at the top of the document, the presentation and the page.", "Mensaje para el cliente (opcional): se muestra al inicio del documento, la presentación y la página.")}
@@ -213,7 +259,7 @@ export function ProjectStatusTab({ project, projectIds = null, auth, cases, stag
             L={L} lang={lang} areas={[]} settings={settings} senderName={auth.profile?.full_name ?? ""}
             ensureLink={createLink} onClose={() => setSend(null)} onDone={loadLinks}
             variant={{ table: linkCfg.table, path: linkCfg.path, rpc: linkCfg.rpc, Icon: BarChart2, loadPeople,
-              buildEmail: () => statusEmail({ project, cases: sel, map, waiting, lang, note, senderName: auth.profile?.full_name, platformName: settings.platform_name }),
+              buildEmail: () => statusEmail({ project, cases: sel, map, waiting, lang, note, hours, senderName: auth.profile?.full_name, platformName: settings.platform_name }),
               title: isCust ? L("Send the customer status", "Enviar el estatus del cliente") : L("Send the project status", "Enviar el estatus del proyecto"),
               subtitle: L(`${sel.length} cases · ${selSum.waitingItems.length} pending on the customer`, `${sel.length} casos · ${selSum.waitingItems.length} pendientes del cliente`),
               note: L("The page shows the selected cases as they are at each visit (live), with the totals per status and the link to everything that waits for the customer. Valid for 60 days.",

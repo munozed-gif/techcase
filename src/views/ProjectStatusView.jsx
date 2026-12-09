@@ -10,7 +10,7 @@ import { NovaLogo } from "../components/Sidebar.jsx";
 import { Tm } from "../components/BrandMark.jsx";
 import { CardCarousel } from "../components/CardCarousel.jsx";
 import { BG, BG_LIGHT, LIGHT_CSS, SIDEBAR_BG, usePublicTheme } from "../components/PublicPageTheme.js";
-import { stageOf, summarize, waitingText, WAITING_KINDS, priorityLabel } from "../lib/projectStatus.js";
+import { stageOf, summarize, waitingText, WAITING_KINDS, priorityLabel, hoursSummary } from "../lib/projectStatus.js";
 
 const T = {
   en: {
@@ -93,6 +93,12 @@ export default function ProjectStatusView({ token, scope = 'project' }) {
   const map = data.platform?.stages ?? {};
   const cases = (data.cases ?? []).slice().sort((a, b) => stageOf(map, a.status).order - stageOf(map, b.status).order || String(a.title).localeCompare(String(b.title)));
   const s = summarize(cases, map);
+  const hs = hoursSummary(cases, map, null, c => c.project_name || data.project?.name || '');
+  const H = lang === 'es'
+    ? { title: 'Horas y avance', logged: 'Horas registradas', est: 'Horas estimadas', pct: 'Avance', project: 'Proyecto', cases: 'Casos', done: 'Terminados', active: 'En curso', hours: 'Horas',
+        note: 'Horas facturables registradas en las actividades del plan de cada caso (incluye versiones anteriores del plan). Las pruebas que ejecuta su equipo no llevan horas.' }
+    : { title: 'Hours and progress', logged: 'Hours logged', est: 'Hours estimated', pct: 'Progress', project: 'Project', cases: 'Cases', done: 'Finished', active: 'In progress', hours: 'Hours',
+        note: 'Billable hours logged on the plan activities of each case (including earlier versions of the plan). Tests run by your team carry no hours.' };
   const pct = n => (s.total ? Math.round((n / s.total) * 100) : 0);
   const max = Math.max(1, ...s.byStatus.map(b => b.count));
   const brand = data.platform?.name || 'Arena Solutions Platform';
@@ -129,6 +135,28 @@ export default function ProjectStatusView({ token, scope = 'project' }) {
             <div key={l} className="rounded-xl border border-white/10 p-3" style={{ borderTop: `3px solid ${c}` }}><p className="text-2xl font-bold">{v}</p><p className="text-[11px] text-slate-400">{l}</p></div>
           ))}
         </div>
+        {hs.withPlan > 0 && (
+          <div className={tile}>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">{H.title}</p>
+            <div className="grid grid-cols-3 gap-2 mb-2">
+              {[[H.logged, `${hs.hours} h`, '#10b981'], [H.est, `${hs.est} h`, '#60a5fa'], [H.pct, `${hs.pct}%`, '#4F6EF7']].map(([l, v, c]) => (
+                <div key={l} className="rounded-lg border border-white/10 p-2" style={{ borderTop: `3px solid ${c}` }}><p className="text-xl font-bold">{v}</p><p className="text-[11px] text-slate-400">{l}</p></div>
+              ))}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead><tr className="text-left text-slate-400"><th className="py-1 pr-2">{H.project}</th><th className="py-1 px-1 text-right">{H.cases}</th><th className="py-1 px-1 text-right">{H.done}</th><th className="py-1 px-1 text-right">{H.active}</th><th className="py-1 px-1 text-right">{H.hours}</th><th className="py-1 pl-2 w-28">{H.pct}</th></tr></thead>
+                <tbody>{hs.byProject.map(g => (
+                  <tr key={g.name} className="border-t border-white/10 text-slate-200">
+                    <td className="py-1.5 pr-2">{g.name}</td><td className="py-1.5 px-1 text-right">{g.cases}</td><td className="py-1.5 px-1 text-right">{g.done}</td><td className="py-1.5 px-1 text-right">{g.active}</td>
+                    <td className="py-1.5 px-1 text-right whitespace-nowrap">{g.hours} / {g.est} h</td>
+                    <td className="py-1.5 pl-2"><span className="flex items-center gap-1.5"><span className="flex-1 h-1.5 rounded-full bg-slate-800/60 overflow-hidden"><span className="block h-full rounded-full bg-[#4F6EF7]" style={{ width: `${g.pct}%` }} /></span><b>{g.pct}%</b></span></td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+            <p className="text-[10px] text-slate-500 mt-1.5">{H.note}</p>
+          </div>
+        )}
         <div className={tile}>
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">{L.byStatus}</p>
           <div className="space-y-2">
@@ -160,6 +188,12 @@ export default function ProjectStatusView({ token, scope = 'project' }) {
                   {c.project_name && <span className="block text-[11px] font-normal text-slate-400">{c.project_name}</span>}</span>
                 {pill(st)}
               </div>
+              {c.hours && (Number(c.hours.est) > 0 || Number(c.hours.hours) > 0) && (
+                <div className="flex items-center gap-2 mt-1.5">
+                  <span className="flex-1 h-1.5 rounded-full bg-slate-800/60 overflow-hidden"><span className="block h-full rounded-full bg-[#4F6EF7]" style={{ width: `${c.hours.pct}%` }} /></span>
+                  <span className="text-[11px] text-slate-300 whitespace-nowrap"><b>{c.hours.pct}%</b> · {c.hours.hours} / {c.hours.est} h</span>
+                </div>
+              )}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-1 mt-1.5 text-[11px]">
                 <span><span className="text-slate-500 block">{L.consultants}</span><span className="text-slate-300">{(c.consultants ?? []).join(', ') || L.noConsultant}</span></span>
                 <span><span className="text-slate-500 block">{L.priority}</span><span className="text-slate-300">{priorityLabel(c.priority, es)}</span></span>
