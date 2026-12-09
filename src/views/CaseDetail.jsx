@@ -86,6 +86,7 @@ import { TestExecutionControl } from "../components/TestExecutionControl.jsx";
 import { CaseStatusTab } from "../components/CaseStatusTab.jsx";
 import { CaseProposalPendingBanner } from "../components/ProposalCaseApproval.jsx";
 import { isAutorunCase, autorunTab } from "../lib/analysisAutorun.js";
+import { isHoursTemplateDoc } from "../lib/customerHoursFormat.js";
 
 // ── Stable doc-tab helpers (defined outside CaseDetail so refs never change) ──
 function DocSectionHeader({ Icon, iconClass, label, count, accent, children }) {
@@ -1953,7 +1954,8 @@ canvas{display:block;width:100%}
           .maybeSingle()
           .then(async ({ data }) => {
             const allDocs = data?.value ?? {};
-            const docs = allDocs[caseData.project_id] ?? [];
+            // The customer's hours-report template is for the status reports, not requirement context.
+            const docs = (allDocs[caseData.project_id] ?? []).filter(d => !isHoursTemplateDoc(d));
             if (!docs.length) return;
             const extracted = await Promise.all(docs.map(async doc => {
               try {

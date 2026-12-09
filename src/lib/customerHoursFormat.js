@@ -18,14 +18,21 @@ const DAYS_ES = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes"
 export const monthNameEs = m => MONTHS_ES[m - 1];
 
 /** The .xlsx documents of the projects that look like the customer's hours format (suggested first). */
+/** A project document that is the customer's hours-report template (an Excel named / labelled as such): used by
+ *  the status reports, never as analysis or spec context. */
+export function isHoursTemplateDoc(d) {
+  if (!/\.xls[xm]$/i.test(d?.name ?? "")) return false;
+  const text = `${d.name} ${d.label ?? ""} ${d.type ?? ""}`;
+  return (/(formato|format|plantilla|template)/i.test(text) && /(hora|hour|tiempo|time)/i.test(text))
+    || /(reporte de horas|hours report|timesheet|time sheet)/i.test(text);
+}
+
 export function findCustomerFormats(projectDocs, projectIds) {
   const out = [];
   for (const pid of projectIds ?? []) {
     for (const d of projectDocs?.[pid] ?? []) {
       if (!/\.xls[xm]$/i.test(d.name ?? "") || !d.url) continue;
-      const text = `${d.name} ${d.label ?? ""} ${d.type ?? ""}`;
-      const suggested = /(formato|format|plantilla|template)/i.test(text) && /(hora|hour|tiempo|time)/i.test(text)
-        || /(reporte de horas|hours report|timesheet|time sheet)/i.test(text);
+      const suggested = isHoursTemplateDoc(d);
       out.push({ ...d, project_id: pid, suggested });
     }
   }

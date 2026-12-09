@@ -66,6 +66,7 @@ import {
 } from "../lib/businessConstants.js";
 import { sapLiveCheck, sapFetchSource, detectSapObjectType, sapCapabilitiesNote, sapMcpRulesText } from "../components/SapPanels.jsx";
 import AsBuiltSpecPanel from "./AsBuiltSpecPanel.jsx";
+import { isHoursTemplateDoc } from "../lib/customerHoursFormat.js";
 
 function ProjectFieldEditor({ caseData, auth }) {
   const { t } = useT();
@@ -4747,7 +4748,8 @@ Important: Use realistic Z object names, actual SAP table names (BKPF, BSEG, KNA
           .maybeSingle()
           .then(async ({ data }) => {
             const allDocs = data?.value ?? {};
-            const docs = allDocs[caseData.project_id] ?? [];
+            // The customer's hours-report template is for the status reports, not requirement context.
+            const docs = (allDocs[caseData.project_id] ?? []).filter(d => !isHoursTemplateDoc(d));
             if (!docs.length) return;
             const extracted = await Promise.all(docs.map(async doc => {
               try {
