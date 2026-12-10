@@ -3,7 +3,7 @@ import {
   ArrowRightLeft, BarChart2, Bell, ClipboardCheck, ClipboardList, Clock, Database, FlaskConical,
   FolderOpen, GitCompare, Handshake,
   Inbox, Layers, LayoutDashboard, LayoutGrid, LayoutTemplate, Mail, Milestone, Receipt, Search,
-  ShieldCheck, SlidersHorizontal, Target, Timer, TrendingUp, User, UserCheck, UsersRound,
+  ShieldCheck, SlidersHorizontal, Target, Timer, Recycle, TrendingUp, User, UserCheck, UsersRound,
 } from "lucide-react";
 import { useT } from "../i18n/index.jsx";
 import { usePlatformBranding, useVisibilitySettings, useSystemSettings, usePlanConfig, usePermissions } from "../hooks/useSystemSettings.jsx";
@@ -87,6 +87,7 @@ function Sidebar({ role, activeView, onNav, onSignOut, profile, unreadCount, aut
       { id: "invoices",        Icon: Receipt,           labelKey: "nav.invoices" },
       { id: "time",            Icon: Clock,             labelKey: "nav.time" },
       { id: "real-time",       Icon: Timer,             labelKey: "nav.real_time" },
+      { id: "reuse",           Icon: Recycle,           labelKey: "nav.reuse" },
       { id: "db-connections",  Icon: Database,          labelKey: "nav.db_connections" },
       { id: "team-members",    Icon: Handshake,         labelKey: "nav.team_members" },
       { id: "reports",         Icon: BarChart2,         labelKey: "nav.reports" },
