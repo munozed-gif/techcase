@@ -1,4 +1,4 @@
-// What each SAP environment of a project (or customer) is used for: env.uses = ['verify', 'test_data', 'implementation'].
+// What each SAP environment of a project (or customer) is used for: env.uses = ['verify', 'test_data', 'implementation', 'publish'].
 // One environment per use: the analysis and checks read objects and configuration where the configuration is
 // maintained (e.g. DEV client 100), the test data is read where the data is (e.g. client 120), and the
 // implementation writes where development is done. A use without an environment falls back to the case's
@@ -13,6 +13,9 @@ export const ENV_USES = [
   { key: 'implementation', en: 'Implementation (writes objects)', es: 'Implementación (escribe los objetos)',
     hint_en: 'Writes and activates the developed objects (SAP tab of the case), unless the case chooses another environment.',
     hint_es: 'Escribe y activa los objetos desarrollados (pestaña SAP del caso), salvo que el caso elija otro ambiente.' },
+  { key: 'publish', en: 'Publishing OData services', es: 'Publicación de servicios OData',
+    hint_en: 'Publishes the service bindings (OData V2 / V4) here when the implementation client does not allow it (SAP: "Publishing … in Customizing Client not allowed"). Use a client of the same SAP system (same host) where publishing is allowed, e.g. the test client.',
+    hint_es: 'Publica aquí los service bindings (OData V2 / V4) cuando el mandante de implementación no lo permite (SAP: «Publishing … in Customizing Client not allowed»). Use un mandante del mismo sistema SAP (mismo host) donde se pueda publicar, p. ej. el de pruebas.' },
 ];
 export const useLabel = (key, lang) => { const u = ENV_USES.find(x => x.key === key); return u ? (lang === 'es' ? u.es : u.en) : key; };
 
@@ -45,4 +48,21 @@ export function pickEnv(envs, use, { caseEnvId = null, projectEnvId = null } = {
   const byId = id => (id ? list.find(e => e.id === id) ?? null : null);
   if (use === 'verify' && byId(caseEnvId)) return byId(caseEnvId);
   return envForUse(list, use) ?? byId(caseEnvId) ?? byId(projectEnvId) ?? list[0] ?? null;
+}
+
+/** Same SAP system: same host (the client may differ). */
+export function sameSapSystem(a, b) {
+  const h = e => String(e?.host ?? '').trim().toLowerCase().replace(/\/+$/, '');
+  return !!h(a) && h(a) === h(b);
+}
+
+/**
+ * Environment where the service bindings are published: the one with the use 'publish' when it is another client
+ * of the implementation environment's SAP system (publishing writes the Gateway service registration, which is
+ * client-specific; a customizing client refuses it). Null: publish in the implementation environment.
+ */
+export function publishEnvFor(envs, implEnv) {
+  const p = envForUse(envs, 'publish');
+  if (!p || !implEnv || p.id === implEnv.id || !sameSapSystem(p, implEnv)) return null;
+  return p;
 }

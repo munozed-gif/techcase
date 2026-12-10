@@ -33,7 +33,7 @@ import { Input, Modal, Select, Textarea } from "../components/ui.jsx";
 import { fmtDate, fmt } from "../lib/uiUtils.jsx";
 import { PackageCheckCard } from "./PackageCheckCard.jsx";
 import { EnvUsesCard, EnvUseChecks } from "./SapEnvUses.jsx";
-import { envForUse } from "../lib/sapEnvUses.js";
+import { envForUse, publishEnvFor } from "../lib/sapEnvUses.js";
 import { getLifecycleStages, withProposalStage } from "../lib/businessConstants.js";
 import { useLifecycleTemplates } from "../hooks/useLifecycleHooks.js";
 import { loadCustomerDirectory, saveCustomerContacts } from "../lib/customerDirectory.js";
@@ -9184,6 +9184,14 @@ Output ONLY the ABAP source code, no explanations.`;
   // ── RAP: activate the stack written inactive, then create, activate and publish the service bindings ──
   const rapPending = objects.filter(o => RAP_TYPES.has(o.type) && o.status !== 'skipped'
     && ((o.status === 'inactive' && o.sapSteps?.activationDeferred) || (o.type === 'service_binding' && o.status !== 'done' && o.aiCapable !== false)));
+  // SAP environments of the case's project (or customer): the publishing environment is looked up among them.
+  function caseSapEnvs() {
+    const all = ssCtx.settings['sap_integration'] ?? {};
+    const k = caseData.customer_id ?? caseData.client_id;
+    const e = (caseData.project_id && all[`proj_${caseData.project_id}`]?.environments?.length ? all[`proj_${caseData.project_id}`] : null)
+      ?? (k ? all[k] : null) ?? {};
+    return e.environments ?? (e.host ? [e] : []);
+  }
   async function activateRapGroup() {
     if (!sapConfig?.host || !autoImplEnabled || !canDevelop) return;
     if (isProtectedSapEnv(sapConfig)) { addLog(`✗ ${sapConfig?.name ?? 'This environment'} is a QA/Production system — the platform does not write to it.`, 'error'); return; }
@@ -9244,16 +9252,33 @@ Output ONLY the ABAP source code, no explanations.`;
         }
         const usedTransport = w.transport || live.transport || transportReq || null;
         recordCaseTransport(caseId, usedTransport, live.name, live.type);
-        const a = await sapActivateGroup(cfg, { caseId: caseData.id, timeoutS,
-          objects: [{ name: String(live.name).toUpperCase(), objtype: 'SRVB/SVB', url: sapObjectUrl('service_binding', live.name) }],
-          publish: props.publish ? [{ name: String(live.name).toUpperCase(), odataVersion: props.odataVersion }] : [] });
-        const pub = (a.published ?? [])[0];
+        const _bindRef = [{ name: String(live.name).toUpperCase(), objtype: 'SRVB/SVB', url: sapObjectUrl('service_binding', live.name) }];
+        const _pubReq = props.publish ? [{ name: String(live.name).toUpperCase(), odataVersion: props.odataVersion }] : [];
+        // Publishing registers the service in SAP Gateway, which is client-specific: a customizing client refuses it.
+        // With an environment for "Publishing OData services" (another client of the same system), the binding is
+        // activated here and published there.
+        const _pubEnv = props.publish ? publishEnvFor(environments?.length ? environments : caseSapEnvs(), sapConfig) : null;
+        const a = await sapActivateGroup(cfg, { caseId: caseData.id, timeoutS, objects: _bindRef, publish: _pubEnv ? [] : _pubReq });
+        let pub = (a.published ?? [])[0];
+        if (_pubEnv && a.ok) {
+          if (isProtectedSapEnv(_pubEnv)) {
+            pub = { ok: false, text: L(`${_pubEnv.name} is a QA/Production system — the platform does not publish there.`, `${_pubEnv.name} es un sistema de QA/Producción — la plataforma no publica ahí.`) };
+          } else {
+            addLog(L(`${live.name}: publishing in ${_pubEnv.name} (client ${_pubEnv.client})…`, `${live.name}: publicando en ${_pubEnv.name} (mandante ${_pubEnv.client})…`), 'applying');
+            const p2 = await sapActivateGroup({ ...enrichEnv(_pubEnv), password: undefined, proxyUrl: cfg.proxyUrl },
+              { caseId: caseData.id, timeoutS, objects: _bindRef, publish: _pubReq });
+            pub = (p2.published ?? [])[0] ?? { ok: false, text: p2.error || (p2.messages ?? []).map(m => m.text).filter(Boolean).slice(0, 3).join(' · ') || L('not published', 'no publicado') };
+          }
+        } else if (a.ok && pub && !pub.ok && /customizing client/i.test(pub.text ?? '')) {
+          addLog(L(`${live.name}: this client does not allow publishing. Assign "Publishing OData services" to a client of the same system where it is allowed (e.g. the test client) in the project's SAP environments, then activate the group again.`,
+            `${live.name}: este mandante no permite publicar. Asigna «Publicación de servicios OData» a un mandante del mismo sistema donde se pueda (p. ej. el de pruebas) en los ambientes SAP del proyecto y vuelve a activar el grupo.`), 'info');
+        }
         const ok = a.ok && (!props.publish || pub?.ok);
         updateObj(live.id, { status: ok ? 'done' : 'inactive', stage: null, appliedAt: new Date().toISOString(), appliedTransport: usedTransport,
-          appliedPackage: w.package || live.package || packageReq || null, sapSteps: { created: w.steps?.created ?? null, activated: !!a.ok, published: pub ? !!pub.ok : null },
+          appliedPackage: w.package || live.package || packageReq || null, sapSteps: { created: w.steps?.created ?? null, activated: !!a.ok, published: pub ? !!pub.ok : null, ...(_pubEnv ? { publishedIn: `${_pubEnv.name} (${_pubEnv.client})` } : {}) },
           error: ok ? null : (a.error || (a.messages ?? []).map(m => m.text).filter(Boolean).slice(0, 3).join(' · ') || pub?.text || L('not activated / published', 'no activado / publicado')) });
         addLog(ok
-          ? L(`${live.name}: ✓ service binding created, activated${props.publish ? ' and published' : ''}.`, `${live.name}: ✓ service binding creado, activado${props.publish ? ' y publicado' : ''}.`)
+          ? L(`${live.name}: ✓ service binding created, activated${props.publish ? ` and published${_pubEnv ? ` in ${_pubEnv.name}` : ''}` : ''}.`, `${live.name}: ✓ service binding creado, activado${props.publish ? ` y publicado${_pubEnv ? ` en ${_pubEnv.name}` : ''}` : ''}.`)
           : L(`${live.name}: ⚠ created but ${a.ok ? `not published — ${pub?.text ?? ''}` : `not activated — ${a.error ?? ''}`}`, `${live.name}: ⚠ creado pero ${a.ok ? `no publicado — ${pub?.text ?? ''}` : `no activado — ${a.error ?? ''}`}`), ok ? 'done' : 'warn');
       }
     } finally {
