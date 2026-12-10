@@ -8,8 +8,8 @@ const H = 3600;
 // Object type of an activity, from its title or the object name (ABAP naming).
 const TYPE_RULES = [
   [/\bBO RAP\b|\bZR_/i, 'rap_bo'],
-  [/\bWeb API\b|\bservice binding\b|_O4\b|_O2\b|\bZAPI_/i, 'service'],
   [/\bFiori\b|\bZUI_/i, 'fiori'],
+  [/\bWeb API\b|\bservice binding\b|_O4\b|_O2\b|\bZAPI_/i, 'service'],
   [/\bvista CDS\b|\bCDS\b|\bZI_|\bZC_/i, 'cds'],
   [/\bclase de mensajes\b|\bmessage class\b/i, 'message_class'],
   [/\bclase\b|\bclass\b|\bZCL_/i, 'class'],
@@ -24,6 +24,8 @@ const TYPE_RULES = [
 ];
 function objectType(text, phase) {
   const s = String(text ?? '');
+  if (phase === 'design') return 'design';
+  if (/test/.test(String(phase ?? ''))) return 'test';
   for (const [re, k] of TYPE_RULES) if (re.test(s)) return k;
   if (phase === 'design') return 'design';
   if (/test/.test(String(phase ?? ''))) return 'test';

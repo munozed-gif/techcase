@@ -116,8 +116,8 @@ export function RealTimeView({ auth }) {
   }
 
   if (!auth?.isAdmin) return null;
-  const th = "text-right px-3 py-2 text-[11px] font-semibold text-gray-500 uppercase whitespace-nowrap";
-  const td = "text-right px-3 py-2 tabular-nums whitespace-nowrap";
+  const th = "text-right px-2 py-2 text-[11px] font-semibold text-gray-500 uppercase whitespace-nowrap";
+  const td = "text-right px-2 py-2 tabular-nums whitespace-nowrap";
   const ratio = (real, est) => est > 0 && real > 0 ? real / est : null;
 
   return (
@@ -157,12 +157,12 @@ export function RealTimeView({ auth }) {
                       <td className={td}>{h(T.machine_h)}</td><td className={td}>{h(T.consultant_h)}</td><td className={td + " font-semibold text-blue-700"}>{h(T.real_h)}</td>
                       <td className={td}>{pct(ratio(T.real_h, T.std))}</td><td className={td}>{pct(ratio(T.real_h, T.arena))}</td><td className={td + " text-gray-400"}>{h(T.wait_h)}</td><td className={td + " text-gray-400"}>{T.events}</td>
                     </tr>,
-                    isOpen && <tr key={r.c.id + "-d"}><td colSpan={11} className="bg-gray-50/60 px-3 py-3">
+                    isOpen && <tr key={r.c.id + "-d"}><td colSpan={11} className="px-3 py-3">
                       <div className="flex justify-end mb-2">
                         <button className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-blue-600 text-white disabled:opacity-50" disabled={saving === r.c.id} onClick={() => saveCase(r)}>
                           <Save size={12} />{savedAt[r.c.id] ? `${L.saved} ${savedAt[r.c.id].toLocaleTimeString()}` : L.save}</button>
                       </div>
-                      <table className="w-full text-xs bg-white rounded-xl overflow-hidden">
+                      <table className="w-full text-xs rounded-xl overflow-hidden border border-gray-100">
                         <thead><tr className="border-b border-gray-100">
                           <th className="text-left px-3 py-2 text-[11px] font-semibold text-gray-500 uppercase">{L.activity}</th>
                           <th className="text-left px-3 py-2 text-[11px] font-semibold text-gray-500 uppercase">{L.type}</th>
