@@ -62,3 +62,21 @@ create trigger trg_effort_from_job after update of finished_at on public.analysi
 insert into public.system_settings(key, value)
 select 'effort_tracking', '{"enabled":true,"slice_s":30,"idle_s":120,"daily_flag_h":10}'::jsonb
 where not exists (select 1 from public.system_settings where key = 'effort_tracking');
+
+-- Real time saved per activity (admin "Save to activities" in the Real time view). Admin only.
+create table if not exists public.activity_real_time (
+  activity_id uuid primary key references public.case_activities(id) on delete cascade,
+  case_id uuid not null references public.cases(id) on delete cascade,
+  real_h numeric not null default 0,
+  machine_h numeric not null default 0,
+  consultant_h numeric not null default 0,
+  spread_h numeric not null default 0,
+  object_type text,
+  computed_at timestamptz not null default now(),
+  computed_by uuid default auth.uid()
+);
+create index if not exists activity_real_time_case_idx on public.activity_real_time(case_id);
+alter table public.activity_real_time enable row level security;
+drop policy if exists activity_real_time_admin on public.activity_real_time;
+create policy activity_real_time_admin on public.activity_real_time for all to authenticated
+  using (get_my_role() = 'admin') with check (get_my_role() = 'admin');

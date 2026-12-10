@@ -323,6 +323,7 @@ import { PRIORITY_DOT, KanbanCard, KanbanView } from "./src/views/KanbanView.jsx
 // V9: TIME ENTRIES VIEW
 // ============================================================
 import { TimeEntriesView } from "./src/views/TimeEntriesView.jsx";
+import { RealTimeView } from "./src/views/RealTimeView.jsx";
 
 
 // ============================================================
@@ -1129,6 +1130,7 @@ export default function App() {
       case "invoices":       return <InvoicesView auth={auth} />;
       case "kanban":         return <KanbanView auth={auth} />;
       case "time":           return <TimeEntriesView auth={auth} />;
+      case "real-time":      return auth.isAdmin ? <RealTimeView auth={auth} /> : <Dashboard auth={auth} />;
       case "dispatch-queue": return (auth.role === 'dispatch' || auth.isAdmin || auth.isManager) ? <DispatchView auth={auth} /> : <Dashboard auth={auth} />;
       case "leader-cases":   return <AreaLeaderView auth={auth} onNavigate={({ view, caseId }) => { setPendingCaseId(caseId ?? null); setActiveView(view); }} />;
       case "spec-review":    return <SpecReviewView auth={auth} onNavigate={({ view, caseId }) => { setPendingCaseId(caseId ?? null); setActiveView(view); }} />;
