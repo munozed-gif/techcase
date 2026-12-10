@@ -49,6 +49,9 @@ function matchActivity(ev, acts) {
   if (!o) return null;
   const direct = acts.find(a => String(a.title ?? '').toUpperCase().includes(o));
   if (direct) return direct.id;
+  // Titles naming a family with a wildcard (ZE26TMDE_* / ZE26TMDO_*).
+  const wild = acts.find(a => (String(a.title ?? '').toUpperCase().match(/\bZ[A-Z0-9_]+\*/g) ?? []).some(w => o.startsWith(w.slice(0, -1))));
+  if (wild) return wild.id;
   // Related objects (ZC_X / ZI_X / ZR_X, *_O4 bindings) go to the activity naming the same stem.
   const stem = o.replace(/^Z[A-Z]{1,2}_/, '').replace(/_O[24]$/, '');
   if (stem.length >= 6) for (const a of acts) if (String(a.title ?? '').toUpperCase().includes(stem)) return a.id;
@@ -81,7 +84,7 @@ function machinePartition(events, keyOf, rank) {
 function buildCaseReport(events, acts, entries, { spread = true } = {}) {
   const byAct = new Map(acts.map(a => [a.id, { id: a.id, task_no: a.task_no, title: a.title, phase: bucketPhase(a.phase), type: objectType(a.title, bucketPhase(a.phase)),
     std: Number(a.est_hours_manual ?? 0) || 0, arena: Number(a.est_hours ?? 0) || 0, logged: 0,
-    machine_s: 0, consultant_s: 0, wait_s: 0, spread_s: 0, events: 0, status: a.status, progress: a.progress_pct }]));
+    machine_s: 0, consultant_s: 0, wait_s: 0, spread_s: 0, events: 0, status: a.status, progress: a.progress_pct, impl_mode: a.impl_mode ?? null }]));
   const unassigned = { design: 0, development: 0, test: 0, other: 0 };
   const unassignedCons = { design: 0, development: 0, test: 0, other: 0 };
 
@@ -133,6 +136,7 @@ function buildCaseReport(events, acts, entries, { spread = true } = {}) {
       std: sum(r => r.std), arena: sum(r => r.arena), logged: sum(r => r.logged) + (entries ?? []).filter(e => !byAct.has(e.activity_id)).reduce((s, e) => s + (Number(e.hours) || 0), 0),
       machine_h: machineTotal / H, consultant_h: consultantTotal / H, wait_h: waitTotal / H,
       real_h: (machineTotal + consultantTotal) / H, events: events.length,
+      reconstructed: events.filter(e => e.reconstructed).length,
     },
   };
 }
@@ -161,4 +165,28 @@ function longDays(events, limitH) {
     .filter(x => x.hours > limitH).sort((a, b) => b.day.localeCompare(a.day));
 }
 
-export { buildCaseReport, typeSummary, longDays, objectType, matchActivity, machinePartition };
+// Proposed Arena automation factors (estimation_factors.automation), from completed activities:
+// measured real hours ÷ standard hours, per implementation mode. A proposal needs consultant time
+// measured on at least `minActs` completed activities of the mode: machine time alone leaves out the
+// consultant's review and test work, and would give a factor far too low.
+function factorProposals(reports, current, { minActs = 3 } = {}) {
+  const m = new Map();
+  reports.forEach(rep => rep.rows.forEach(r => {
+    const done = r.status === 'completed' || Number(r.progress) >= 100;
+    if (!done || !(r.std > 0) || !r.impl_mode) return;
+    const x = m.get(r.impl_mode) ?? { mode: r.impl_mode, n: 0, withCons: 0, std: 0, stdCons: 0, real: 0, realCons: 0, machine: 0 };
+    x.n++; x.std += r.std; x.real += r.real_h; x.machine += (r.machine_s + r.spread_s) / H;
+    if (r.consultant_s > 0) { x.withCons++; x.stdCons += r.std; x.realCons += r.real_h; }
+    m.set(r.impl_mode, x);
+  }));
+  const step = v => Math.round(v * 20) / 20;
+  return [...m.values()].map(x => {
+    const cur = Number(current?.[x.mode]) || null;
+    const measured = x.std ? x.real / x.std : null;
+    const ok = x.withCons >= minActs && x.stdCons > 0;
+    const proposed = ok ? Math.min(1.5, Math.max(0.05, step(x.realCons / x.stdCons))) : null;
+    return { ...x, current: cur, measured, machine_ratio: x.std ? x.machine / x.std : null, proposed, ok };
+  }).sort((a, b) => a.mode.localeCompare(b.mode));
+}
+
+export { factorProposals, buildCaseReport, typeSummary, longDays, objectType, matchActivity, machinePartition };

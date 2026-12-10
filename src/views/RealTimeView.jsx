@@ -1,11 +1,12 @@
 // Real time (admin only): standard vs Arena vs logged vs measured real time (machine + consultant), per case,
 // activity and object type. Data: effort_events (recorded by the platform, the session runner and jobs).
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, Cpu, Save, Timer, User } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Cpu, History, Save, Timer, User } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { useT } from "../i18n/index.jsx";
 import { Spinner } from "../components/ProfileComponents.jsx";
-import { buildCaseReport, typeSummary, longDays } from "../lib/effortReport.js";
+import { buildCaseReport, typeSummary, longDays, factorProposals } from "../lib/effortReport.js";
+import { estimationFactors, IMPL_MODE_LABEL } from "../lib/estimation.js";
 
 const TXT = {
   es: {
@@ -15,7 +16,10 @@ const TXT = {
     vsStd: "Real / Est.", vsArena: "Real / Arena", events: "Eventos", activity: "Actividad", type: "Tipo de objeto", n: "Act.",
     byType: "Por tipo de objeto (factor real ÷ estimado)", noData: "Aún no hay tiempo medido en este periodo. Se registra al usar la plataforma o correr procesos automáticos.",
     leftover: "Sin actividad", longDays: "Días del consultor sobre el umbral (revisar)", hours: "horas", user: "Usuario", day: "Día",
-    save: "Guardar en actividades", saved: "Guardado", progress: "Avance", phaseShare: "+ fase", measuredSince: "Medición desde",
+    save: "Guardar en actividades", saved: "Guardado", progress: "Avance", phaseShare: "+ fase", measuredSince: "Medición desde", recon: "incluye {n} eventos reconstruidos (duración estimada en parte)",
+    factors: "Factores de automatización Arena (propuesta)", factorsSub: "Real medido ÷ estándar en actividades completadas, por modo de implementación. Un cambio solo se aplica a estimaciones nuevas y solo cuando un administrador lo aprueba.",
+    mode: "Modo", current: "Factor actual", done: "Act. completadas", withCons: "Con tiempo de consultor", machineRatio: "Máquina ÷ estándar", measured: "Real ÷ estándar", proposed: "Propuesto",
+    approve: "Aprobar", approved: "Aprobado", needCons: "Faltan datos: se necesita tiempo de consultor medido en al menos 3 actividades completadas", confirmApprove: "¿Aplicar el factor {f} al modo {m} (antes {c})? Afecta a las estimaciones Arena nuevas.", history: "Cambios aprobados",
   },
   en: {
     title: "Real time", sub: "Measured machine time (AI, SAP, jobs) and active consultant time, against standard, Arena and logged hours. Admins only.",
@@ -24,7 +28,10 @@ const TXT = {
     vsStd: "Real / Std", vsArena: "Real / Arena", events: "Events", activity: "Activity", type: "Object type", n: "Act.",
     byType: "By object type (factor real ÷ estimate)", noData: "No measured time in this period yet. It is recorded when the platform is used or automatic runs execute.",
     leftover: "No activity", longDays: "Consultant days above the threshold (review)", hours: "hours", user: "User", day: "Day",
-    save: "Save to activities", saved: "Saved", progress: "Progress", phaseShare: "+ phase", measuredSince: "Measured since",
+    save: "Save to activities", saved: "Saved", progress: "Progress", phaseShare: "+ phase", measuredSince: "Measured since", recon: "includes {n} reconstructed events (duration partly estimated)",
+    factors: "Arena automation factors (proposal)", factorsSub: "Measured real ÷ standard on completed activities, per implementation mode. A change only applies to new estimates and only when an admin approves it.",
+    mode: "Mode", current: "Current factor", done: "Completed act.", withCons: "With consultant time", machineRatio: "Machine ÷ standard", measured: "Real ÷ standard", proposed: "Proposed",
+    approve: "Approve", approved: "Approved", needCons: "Not enough data: consultant time must be measured on at least 3 completed activities", confirmApprove: "Apply factor {f} to mode {m} (was {c})? It affects new Arena estimates.", history: "Approved changes",
   },
 };
 const TYPE_LABEL = {
@@ -56,7 +63,7 @@ export function RealTimeView({ auth }) {
   const [spread, setSpread] = useState(true);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState(null);
-  const [data, setData] = useState({ events: [], cases: [], acts: [], entries: [], users: [], cfg: {} });
+  const [data, setData] = useState({ events: [], cases: [], acts: [], entries: [], users: [], cfg: {}, estRaw: {}, changes: [] });
   const [open, setOpen] = useState(null);
   const [saving, setSaving] = useState(null);
   const [savedAt, setSavedAt] = useState({});
@@ -73,14 +80,16 @@ export function RealTimeView({ auth }) {
           .gte("started_at", dateFrom + "T00:00:00Z").lte("started_at", toEnd).order("started_at"));
         const caseIds = [...new Set(events.map(e => e.case_id).filter(Boolean))];
         const userIds = [...new Set(events.map(e => e.user_id).filter(Boolean))];
-        const [cs, acts, entries, users, cfg] = await Promise.all([
+        const [cs, acts, entries, users, cfg, factorRows] = await Promise.all([
           caseIds.length ? supabase.from("cases").select("id, case_ref, title, project_id").in("id", caseIds).then(r => r.data ?? []) : [],
-          caseIds.length ? fetchAll(() => supabase.from("case_activities").select("id, case_id, task_no, title, phase, est_hours, est_hours_manual, status, progress_pct").in("case_id", caseIds).is("superseded_at", null)) : [],
+          caseIds.length ? fetchAll(() => supabase.from("case_activities").select("id, case_id, task_no, title, phase, est_hours, est_hours_manual, status, progress_pct, impl_mode").in("case_id", caseIds).is("superseded_at", null)) : [],
           caseIds.length ? fetchAll(() => supabase.from("time_entries").select("case_id, activity_id, hours").in("case_id", caseIds)) : [],
           userIds.length ? supabase.from("users").select("id, full_name, email").in("id", userIds).then(r => r.data ?? []) : [],
           supabase.from("system_settings").select("value").eq("key", "effort_tracking").maybeSingle().then(r => r.data?.value ?? {}),
+          supabase.from("system_settings").select("key, value").in("key", ["estimation_factors", "estimation_factor_changes"]).then(r => r.data ?? []),
         ]);
-        if (!cancel) setData({ events, cases: cs, acts, entries, users, cfg });
+        const est = Object.fromEntries(factorRows.map(r => [r.key, r.value]));
+        if (!cancel) setData({ events, cases: cs, acts, entries, users, cfg, estRaw: est.estimation_factors ?? {}, changes: Array.isArray(est.estimation_factor_changes) ? est.estimation_factor_changes : [] });
       } catch (e) { if (!cancel) setErr(e?.message ?? String(e)); }
       if (!cancel) setLoading(false);
     })();
@@ -95,6 +104,8 @@ export function RealTimeView({ auth }) {
   }).sort((a, b) => b.rep.totals.real_h - a.rep.totals.real_h), [data, spread]);
 
   const types = useMemo(() => typeSummary(reports.map(r => r.rep)), [reports]);
+  const curFactors = useMemo(() => estimationFactors({ estimation_factors: data.estRaw }).automation, [data.estRaw]);
+  const proposals = useMemo(() => factorProposals(reports.map(r => r.rep), curFactors), [reports, curFactors]);
   const flagged = useMemo(() => longDays(data.events, Number(data.cfg?.daily_flag_h) || 10), [data]);
   const userName = id => { const u = data.users.find(x => x.id === id); return u?.full_name || u?.email || id?.slice(0, 8); };
 
@@ -111,6 +122,26 @@ export function RealTimeView({ auth }) {
         if (error) throw error;
       }
       setSavedAt(s => ({ ...s, [r.c.id]: new Date() }));
+    } catch (e) { setErr(e?.message ?? String(e)); }
+    setSaving(null);
+  }
+
+  async function approveFactor(p) {
+    const msg = L.confirmApprove.replace("{f}", p.proposed).replace("{m}", IMPL_MODE_LABEL[lang]?.[p.mode] ?? p.mode).replace("{c}", p.current ?? "—");
+    if (!window.confirm(msg)) return;
+    setSaving("f:" + p.mode);
+    try {
+      const next = { ...(data.estRaw ?? {}), automation: { ...(data.estRaw?.automation ?? {}), [p.mode]: p.proposed } };
+      const change = { mode: p.mode, from: p.current, to: p.proposed, at: new Date().toISOString(), by: auth.user?.id ?? null,
+        evidence: { completed: p.n, with_consultant: p.withCons, std_h: +p.stdCons.toFixed(2), real_h: +p.realCons.toFixed(2), period: [dateFrom, dateTo] } };
+      const changes = [...(data.changes ?? []), change].slice(-100);
+      for (const [key, value] of [["estimation_factors", next], ["estimation_factor_changes", changes]]) {
+        const { data: ex } = await supabase.from("system_settings").select("id").eq("key", key).maybeSingle();
+        const { error } = ex ? await supabase.from("system_settings").update({ value, updated_at: new Date().toISOString() }).eq("key", key)
+          : await supabase.from("system_settings").insert({ key, value });
+        if (error) throw error;
+      }
+      setData(d => ({ ...d, estRaw: next, changes }));
     } catch (e) { setErr(e?.message ?? String(e)); }
     setSaving(null);
   }
@@ -152,7 +183,8 @@ export function RealTimeView({ auth }) {
                   return [
                     <tr key={r.c.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => setOpen(isOpen ? null : r.c.id)}>
                       <td className="px-3 py-2"><span className="inline-flex items-center gap-1">{isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}<b>{r.c.case_ref}</b> <span className="text-gray-600">{r.c.title}</span></span>
-                        {r.first && <span className="block text-[11px] text-gray-400 ml-5">{L.measuredSince} {new Date(r.first).toLocaleDateString()}</span>}</td>
+                        {r.first && <span className="block text-[11px] text-gray-400 ml-5">{L.measuredSince} {new Date(r.first).toLocaleDateString()}</span>}
+                        {T.reconstructed > 0 && <span className="block text-[11px] text-amber-600 ml-5">{L.recon.replace("{n}", T.reconstructed)}</span>}</td>
                       <td className={td}>{h(T.std)}</td><td className={td}>{h(T.arena)}</td><td className={td}>{h(T.logged)}</td>
                       <td className={td}>{h(T.machine_h)}</td><td className={td}>{h(T.consultant_h)}</td><td className={td + " font-semibold text-blue-700"}>{h(T.real_h)}</td>
                       <td className={td}>{pct(ratio(T.real_h, T.std))}</td><td className={td}>{pct(ratio(T.real_h, T.arena))}</td><td className={td + " text-gray-400"}>{h(T.wait_h)}</td><td className={td + " text-gray-400"}>{T.events}</td>
@@ -202,6 +234,32 @@ export function RealTimeView({ auth }) {
                     <td className={td + " font-semibold text-blue-700"}>{h(x.real_h)}</td><td className={td}>{pct(x.factor_std)}</td><td className={td}>{pct(x.factor_arena)}</td></tr>))}
               </tbody>
             </table>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-x-auto">
+            <div className="px-4 pt-3 text-sm font-semibold text-gray-700">{L.factors}</div>
+            <p className="px-4 text-xs text-gray-500 mt-1">{L.factorsSub}</p>
+            <table className="w-full text-sm mt-2">
+              <thead><tr className="bg-gray-50 border-b border-gray-100">
+                <th className="text-left px-3 py-2 text-[11px] font-semibold text-gray-500 uppercase">{L.mode}</th><th className={th}>{L.current}</th><th className={th}>{L.done}</th><th className={th}>{L.withCons}</th>
+                <th className={th}>{L.machineRatio}</th><th className={th}>{L.measured}</th><th className={th}>{L.proposed}</th><th className={th} />
+              </tr></thead>
+              <tbody className="divide-y divide-gray-50">
+                {proposals.map(p => (
+                  <tr key={p.mode}>
+                    <td className="px-3 py-2">{IMPL_MODE_LABEL[lang]?.[p.mode] ?? p.mode}</td><td className={td}>{p.current ?? "—"}</td><td className={td}>{p.n}</td><td className={td}>{p.withCons}</td>
+                    <td className={td}>{p.machine_ratio != null ? p.machine_ratio.toFixed(2) : "—"}</td><td className={td}>{p.measured != null ? p.measured.toFixed(2) : "—"}</td>
+                    <td className={td + " font-semibold text-blue-700"}>{p.proposed ?? "—"}</td>
+                    <td className="px-3 py-2 text-right">{p.ok
+                      ? (p.proposed === p.current ? <span className="text-xs text-green-600 inline-flex items-center gap-1"><Check size={12} />{L.approved}</span>
+                        : <button className="text-xs px-3 py-1 rounded-lg bg-blue-600 text-white disabled:opacity-50" disabled={saving === "f:" + p.mode} onClick={() => approveFactor(p)}>{L.approve}</button>)
+                      : <span className="text-[11px] text-amber-600">{L.needCons}</span>}</td>
+                  </tr>))}
+              </tbody>
+            </table>
+            {data.changes?.length > 0 && (
+              <div className="px-4 py-3 text-xs text-gray-500"><div className="font-semibold flex items-center gap-1"><History size={12} />{L.history}</div>
+                <ul className="mt-1 space-y-0.5">{[...data.changes].reverse().slice(0, 10).map((c, i) => <li key={i}>{new Date(c.at).toLocaleString()} · {IMPL_MODE_LABEL[lang]?.[c.mode] ?? c.mode}: {c.from ?? "—"} → {c.to} · {userName(c.by)}</li>)}</ul></div>)}
           </div>
 
           {flagged.length > 0 && (
