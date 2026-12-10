@@ -5871,10 +5871,14 @@ function modificationVals(pol, { caseData, transport, user } = {}) {
   return { ...base, fill };
 }
 // Sources whose comments are // (DDL of tables and structures, CDS, behavior and service definitions), not " / *.
-const DDL_COMMENT_TYPES = new Set(['table', 'structure', 'cds_view', 'metadata_ext', 'behavior_def', 'service_def']);
-const srcCommentStyle = obj => (DDL_COMMENT_TYPES.has(obj?.type) ? 'ddl' : 'abap');
+const DDL_COMMENT_TYPES = new Set(['cds_view', 'metadata_ext', 'behavior_def', 'service_def']);
+// The DDL of tables and structures (ADT table editor) accepts no comments at all, neither // nor /* */
+// ("Unexpected token"): their changes cannot be marked; the platform keeps the previous version instead.
+const NO_COMMENT_TYPES = new Set(['table', 'structure']);
+const srcCommentStyle = obj => (NO_COMMENT_TYPES.has(obj?.type) ? 'none' : DDL_COMMENT_TYPES.has(obj?.type) ? 'ddl' : 'abap');
 function modificationRulesText(pol, vals, style = 'abap') {
   if (pol.modification_rules === 'off') return '';
+  if (style === 'none') return `\n\nRULES FOR CHANGING THIS EXISTING TABLE / STRUCTURE: its DDL accepts NO comments (neither // nor /* */ — SAP rejects them), so write NO change marks and do not leave old fields commented out. Change only the fields the description asks for, keep every other line exactly as it is (same names, types, order and annotations), and output the complete DDL. The platform keeps the previous version before writing.`;
   const ddl = style === 'ddl';
   // The marks are configured as ABAP comments (" …): in a DDL source they are written with //.
   const m = t => { const x = vals.fill(t).replace(/\{reason\}/g, '<short reason>'); return ddl ? x.replace(/^\s*(?:"|\*)\s?/, '// ') : x; };
@@ -6748,7 +6752,8 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
     // Remember what is written now and the version it replaces, in case this write does not activate.
     updateObj(obj.id, { draftBase: { hash: codeHash(_norm(newCode)), base: _ownDraft ? _draft.base : src, at: new Date().toISOString() } });
     if (_ownDraft) addLog(L(`${obj.name}: the version in SAP is the platform's own unactivated draft — changes are checked against the version before it.`, `${obj.name}: la versión en SAP es un borrador propio de la plataforma sin activar — los cambios se comparan con la versión anterior a él.`), 'applying');
-    const _mc = modificationCheck(_mcBase, newCode, pol, modificationVals(pol, { caseData, transport: obj.transport || transportReq || '', user: auth?.profile?.full_name ?? '' }));
+    // Tables / structures: their DDL takes no comments, so changes cannot be marked (the previous version is kept above).
+    const _mc = srcCommentStyle(obj) === 'none' ? { problems: [] } : modificationCheck(_mcBase, newCode, pol, modificationVals(pol, { caseData, transport: obj.transport || transportReq || '', user: auth?.profile?.full_name ?? '' }));
     if (_mc.problems.length && codeHash(_mcBase) !== codeHash(newCode)) {
       const _txt = modificationProblemText(_mc.problems);
       if (pol.modification_check === 'block') {
@@ -8037,7 +8042,7 @@ Answer ONLY with JSON:
     const diff = isNew ? null : lineDiff(o.reviewSource, o.generatedCode);
     const added = diff ? diff.filter(d => d.t === '+').length : 0;
     const _mpol = implPolicy(settings);
-    const modReview = isNew ? { problems: [] } : modificationCheck(o.reviewSource, o.generatedCode, _mpol, modificationVals(_mpol, { caseData, transport: o.transport || transportReq || '', user: auth?.profile?.full_name ?? '' }));
+    const modReview = isNew || srcCommentStyle(o) === 'none' ? { problems: [] } : modificationCheck(o.reviewSource, o.generatedCode, _mpol, modificationVals(_mpol, { caseData, transport: o.transport || transportReq || '', user: auth?.profile?.full_name ?? '' }));
     const removed = diff ? diff.filter(d => d.t === '-').length : 0;
     // Unchanged runs longer than 6 lines are folded (3 lines of context on each side).
     const rows = [];
