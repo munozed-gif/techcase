@@ -23,7 +23,7 @@ const TXT = {
     apActive: "Aprobado el {d}: {h} h estándar ({s} seguras + {c} condicionadas)", apOutdated: "La spec cambió después de la aprobación: las propuestas no la aplican hasta que se vuelva a aprobar.",
     revoke: "Revocar", confirmAp: "¿Aprobar {h} h estándar de reutilización para las propuestas de {c}?", confirmRev: "¿Revocar la reutilización aprobada de {c}? Las propuestas dejarán de aplicarla.",
     conflict: "{o} ya tiene aprobado el ahorro condicionado contando que se implementa después de este caso. Revoca esa aprobación o aprueba aquí solo el ahorro seguro.", nothing: "No hay ahorro que aprobar.",
-    noSpec: "Este caso no tiene una spec con tabla de objetos.", hours: "h", total: "Total", params: "Parámetros: patrón −{p} %, modificar = {m} % del estándar, relación con ≥ {s} objetos en común.",
+    noSpec: "Este caso no tiene una spec con tabla de objetos.", noRelated: "No se encontraron casos relacionados.", hours: "h", total: "Total", params: "Parámetros: patrón −{p} %, modificar = {m} % del estándar, relación con ≥ {s} objetos en común.",
   },
   en: {
     title: "Reuse between cases", sub: "Read-only analysis: which objects of a case's spec another related case already built or plans, and how many standard hours that would save. It changes no proposals, factors or hours.",
@@ -39,11 +39,11 @@ const TXT = {
     apActive: "Approved on {d}: {h} standard h ({s} sure + {c} conditional)", apOutdated: "The spec changed after the approval: proposals do not apply it until it is approved again.",
     revoke: "Revoke", confirmAp: "Approve {h} standard hours of reuse for the proposals of {c}?", confirmRev: "Revoke the approved reuse of {c}? Proposals will stop applying it.",
     conflict: "{o} already has the conditional saving approved, counting on being implemented after this case. Revoke that approval or approve only the sure saving here.", nothing: "There is no saving to approve.",
-    noSpec: "This case has no spec with an objects table.", hours: "h", total: "Total", params: "Parameters: pattern −{p} %, modify = {m} % of standard, related with ≥ {s} shared objects.",
+    noSpec: "This case has no spec with an objects table.", noRelated: "No related cases found.", hours: "h", total: "Total", params: "Parameters: pattern −{p} %, modify = {m} % of standard, related with ≥ {s} shared objects.",
   },
 };
 const LEVELS = ["built", "pattern", "planned", "in_spec", "none"];
-const LEVEL_COLOR = { built: "#15803d", pattern: "#0e7490", planned: "#b45309", in_spec: "#6b7280", none: "#9ca3af" };
+const LEVEL_CLS = { built: "text-green-700", pattern: "text-cyan-700", planned: "text-amber-700", in_spec: "text-gray-500", none: "text-gray-400" };
 const h = v => (v == null || !isFinite(v)) ? "—" : (Math.round(v * 10) / 10).toString();
 const pct = v => (v == null || !isFinite(v)) ? "—" : `${Math.round(v * 100)}%`;
 const INFO_MODES = new Set(["spec_a", "spec_b", "a", "b"]); // informational specs: never used to estimate
@@ -135,105 +135,110 @@ export function ReuseView() {
     setBusy(false);
   }
 
-  if (loading) return <div style={{ padding: 40, textAlign: "center" }}><Spinner /></div>;
-  const th = { textAlign: "left", padding: "6px 8px", fontSize: 12, color: "#6b7280", borderBottom: "1px solid #e5e7eb", whiteSpace: "nowrap" };
-  const td = { padding: "6px 8px", fontSize: 13, borderBottom: "1px solid #f3f4f6", verticalAlign: "top" };
-  const num = { ...td, textAlign: "right", whiteSpace: "nowrap" };
-  const card = { background: "#fff", border: "1px solid #e5e7eb", borderRadius: 10, padding: 16, marginBottom: 16 };
+  if (loading) return <div className="flex justify-center py-10"><Spinner /></div>;
+  const card = "bg-white rounded-2xl border border-gray-100 shadow-sm p-4";
+  const th = "text-left px-3 py-2 text-[11px] font-semibold text-gray-500 uppercase whitespace-nowrap";
+  const thr = th.replace("text-left", "text-right");
+  const td = "px-3 py-1.5 align-top";
+  const num = "px-3 py-1.5 text-right whitespace-nowrap tabular-nums";
   const toggle = lv => setOpenLv(s => { const n = new Set(s); n.has(lv) ? n.delete(lv) : n.add(lv); return n; });
+  const disabled = busy || !!conflictWith || !(payload?.std_saving > 0);
 
   return (
-    <div style={{ padding: 24, maxWidth: 1300, margin: "0 auto" }}>
-      <h2 style={{ display: "flex", alignItems: "center", gap: 8, margin: 0 }}><Recycle size={22} /> {L.title}</h2>
-      <p style={{ color: "#6b7280", fontSize: 13, marginTop: 4 }}>{L.sub}</p>
-      {err && <div style={{ color: "#b91c1c", marginBottom: 12 }}>{err}</div>}
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-xl font-bold text-gray-900 flex items-center gap-2"><Recycle size={20} /> {L.title}</h1>
+        <p className="text-sm text-gray-500 mt-1">{L.sub}</p>
+      </div>
+      {err && <div className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl p-3">{err}</div>}
 
-      <div style={{ ...card, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-        <label style={{ fontSize: 13, fontWeight: 600 }}>{L.case}</label>
+      <div className={card + " flex flex-wrap items-center gap-3"}>
+        <label className="text-sm font-semibold text-gray-700">{L.case}</label>
         <select data-testid="reuse-case" value={sel} onChange={e => { setSel(e.target.value); localStorage.setItem("reuse_case", e.target.value); }}
-          style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid #d1d5db", minWidth: 380 }}>
+          className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white text-gray-900 w-full sm:w-auto sm:min-w-[380px] max-w-full">
           {cases.filter(c => c.specObjects.length).map(c => <option key={c.id} value={c.id}>{c.title} ({c.specObjects.length})</option>)}
         </select>
-        <span style={{ fontSize: 12, color: "#6b7280" }}>{L.params.replace("{p}", cfg.pattern_saving_pct).replace("{m}", modifyPct).replace("{s}", cfg.min_shared_for_relation)}</span>
+        <span className="text-xs text-gray-500">{L.params.replace("{p}", cfg.pattern_saving_pct).replace("{m}", modifyPct).replace("{s}", cfg.min_shared_for_relation)}</span>
       </div>
 
-      {target && <div style={card}>
-        <h3 style={{ marginTop: 0, fontSize: 15 }}>{L.related}</h3>
-        <table style={{ width: "100%", borderCollapse: "collapse" }}>
-          <thead><tr><th style={th}>{L.case}</th><th style={th}>{L.reasons}</th><th style={{ ...th, textAlign: "right" }}>{L.shared}</th><th style={{ ...th, textAlign: "right" }}>{L.built}</th></tr></thead>
-          <tbody>{rel.filter(c => c.related || c.shared.length).map(c => (
-            <tr key={c.id} style={{ opacity: c.related ? 1 : 0.55 }}>
-              <td style={td}>{c.title}</td>
-              <td style={td}>{c.related ? c.reasons.map(r => L["r_" + r] ?? r).join(", ") : L.notRelated}</td>
-              <td style={num} title={c.shared.join(", ")}>{c.shared.length}</td>
-              <td style={num}>{c.built.size}</td>
-            </tr>))}</tbody>
-        </table>
+      {target && <div className={card + " overflow-x-auto"}>
+        <div className="text-sm font-semibold text-gray-700 mb-2">{L.related}</div>
+        {rel.some(c => c.related || c.shared.length) ? (
+          <table className="w-full text-sm">
+            <thead><tr className="bg-gray-50 border-b border-gray-100"><th className={th}>{L.case}</th><th className={th}>{L.reasons}</th><th className={thr}>{L.shared}</th><th className={thr}>{L.built}</th></tr></thead>
+            <tbody className="divide-y divide-gray-50">{rel.filter(c => c.related || c.shared.length).map(c => (
+              <tr key={c.id} className={c.related ? "text-gray-900" : "text-gray-400"}>
+                <td className={td}>{c.title}</td>
+                <td className={td + " text-gray-600"}>{c.related ? c.reasons.map(r => L["r_" + r] ?? r).join(", ") : L.notRelated}</td>
+                <td className={num} title={c.shared.join(", ")}>{c.shared.length}</td>
+                <td className={num}>{c.built.size}</td>
+              </tr>))}</tbody>
+          </table>) : <p className="text-sm text-gray-500">{L.noRelated}</p>}
       </div>}
 
-      {target && !an && <div style={card}>{L.noSpec}</div>}
+      {target && !an && <div className={card + " text-sm text-gray-500"}>{L.noSpec}</div>}
       {an && <>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12, marginBottom: 16 }}>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
           {[[L.fullDev, h(an.totals.fullDev) + " " + L.hours], [L.specDev, h(an.totals.specDev) + " " + L.hours], [L.reuseDev, h(an.totals.reuseDev) + " " + L.hours],
-            [L.sure, h(an.totals.sureSaving) + " " + L.hours, LEVEL_COLOR.built], [L.cond, h(an.totals.conditionalSaving) + " " + L.hours, LEVEL_COLOR.planned],
+            [L.sure, h(an.totals.sureSaving) + " " + L.hours, LEVEL_CLS.built], [L.cond, h(an.totals.conditionalSaving) + " " + L.hours, LEVEL_CLS.planned],
             [L.pctSpec, pct(an.totals.pctVsSpec)], [L.pctFull, pct(an.totals.pctVsFull)]].map(([k, v, c]) => (
-            <div key={k} style={{ ...card, marginBottom: 0, padding: 12 }}>
-              <div style={{ fontSize: 12, color: "#6b7280" }}>{k}</div>
-              <div style={{ fontSize: 20, fontWeight: 700, color: c ?? "#111827" }}>{v}</div>
+            <div key={k} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-3">
+              <div className="text-xs text-gray-500">{k}</div>
+              <div className={"text-xl font-bold " + (c ?? "text-gray-900")}>{v}</div>
             </div>))}
         </div>
-        <p style={{ fontSize: 12, color: "#92400e", marginTop: -4 }}>{L.condNote} {L.inSpec}: {h(an.totals.inSpecSaving)} {L.hours}.</p>
+        <p className="text-xs text-amber-700">{L.condNote} {L.inSpec}: {h(an.totals.inSpecSaving)} {L.hours}.</p>
 
-        <div style={{ ...card, borderColor: active ? "#86efac" : "#e5e7eb" }} data-testid="reuse-approval">
-          <h3 style={{ marginTop: 0, fontSize: 15 }}>{L.apTitle}</h3>
-          <p style={{ fontSize: 12, color: "#6b7280", marginTop: -4 }}>{L.apSub}</p>
-          {active && <div style={{ fontSize: 13, marginBottom: 10, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-            <span style={{ color: "#15803d", display: "inline-flex", alignItems: "center", gap: 4 }}><Check size={14} />
+        <div className={card + (active ? " !border-emerald-300" : "")} data-testid="reuse-approval">
+          <div className="text-sm font-semibold text-gray-700">{L.apTitle}</div>
+          <p className="text-xs text-gray-500 mt-1 mb-3">{L.apSub}</p>
+          {active && <div className="text-sm mb-3 flex flex-wrap items-center gap-3">
+            <span className="text-emerald-700 inline-flex items-center gap-1"><Check size={14} />
               {L.apActive.replace("{d}", new Date(active.approved_at).toLocaleDateString(lang)).replace("{h}", h(Number(active.std_saving))).replace("{s}", h(Number(active.sure_saving))).replace("{c}", h(active.include_conditional ? Number(active.conditional_saving) : 0))}</span>
-            {active.spec_hash !== specHash(target.specContent) && <span style={{ color: "#b45309" }}>{L.apOutdated}</span>}
-            <button onClick={revoke} disabled={busy} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid #fca5a5", color: "#b91c1c", background: "#fff", cursor: "pointer" }}>{L.revoke}</button>
+            {active.spec_hash !== specHash(target.specContent) && <span className="text-amber-700">{L.apOutdated}</span>}
+            <button onClick={revoke} disabled={busy} className="text-xs px-3 py-1 rounded-lg border border-red-200 text-red-600 disabled:opacity-50">{L.revoke}</button>
           </div>}
-          {an.totals.conditionalSaving > 0 && <label style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center", marginBottom: 8 }}>
+          {an.totals.conditionalSaving > 0 && <label className="text-sm text-gray-700 flex items-center gap-2 mb-2">
             <input type="checkbox" checked={withCond} onChange={e => setWithCond(e.target.checked)} /> {L.apCond.replace("{refs}", condRefs)}
           </label>}
-          {conflictWith && <div style={{ fontSize: 12, color: "#b91c1c", marginBottom: 8 }}>{L.conflict.replace("{o}", refOf(conflictWith.case_id))}</div>}
-          <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-            <span style={{ fontSize: 13 }}>{L.apHours}: <b>{h(payload?.std_saving)} {L.hours}</b> ({pct(an.totals.specDev ? payload?.std_saving / an.totals.specDev : 0)} {L.pctSpec.replace("% ", "")})</span>
-            <button data-testid="reuse-approve" onClick={approve} disabled={busy || !!conflictWith || !(payload?.std_saving > 0)}
-              style={{ fontSize: 13, padding: "6px 14px", borderRadius: 6, border: "none", background: (busy || conflictWith || !(payload?.std_saving > 0)) ? "#9ca3af" : "#2563eb", color: "#fff", cursor: "pointer" }}>
+          {conflictWith && <div className="text-xs text-red-600 mb-2">{L.conflict.replace("{o}", refOf(conflictWith.case_id))}</div>}
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-sm text-gray-700">{L.apHours}: <b className="text-gray-900">{h(payload?.std_saving)} {L.hours}</b> ({pct(an.totals.specDev ? payload?.std_saving / an.totals.specDev : 0)} {L.pctSpec.replace("% ", "")})</span>
+            <button data-testid="reuse-approve" onClick={approve} disabled={disabled}
+              className="text-sm px-4 py-1.5 rounded-lg bg-blue-600 text-white disabled:opacity-40 disabled:cursor-not-allowed">
               {active ? L.reapprove : L.approve}</button>
-            {!(payload?.std_saving > 0) && <span style={{ fontSize: 12, color: "#6b7280" }}>{L.nothing}</span>}
+            {!(payload?.std_saving > 0) && <span className="text-xs text-gray-500">{L.nothing}</span>}
           </div>
         </div>
 
-        <div style={card}>
-          <table style={{ width: "100%", borderCollapse: "collapse" }} data-testid="reuse-objects">
-            <thead><tr><th style={th}>{L.object}</th><th style={th}>{L.kind}</th><th style={th}>{L.action}</th><th style={{ ...th, textAlign: "right" }}>{L.std}</th><th style={{ ...th, textAlign: "right" }}>{L.reuse}</th><th style={{ ...th, textAlign: "right" }}>{L.saving}</th><th style={th}>{L.evidence}</th></tr></thead>
-            <tbody>{LEVELS.filter(lv => an.byLevel[lv]).map(lv => {
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-x-auto">
+          <table className="w-full text-sm" data-testid="reuse-objects">
+            <thead><tr className="bg-gray-50 border-b border-gray-100"><th className={th}>{L.object}</th><th className={th}>{L.kind}</th><th className={th}>{L.action}</th><th className={thr}>{L.std}</th><th className={thr}>{L.reuse}</th><th className={thr}>{L.saving}</th><th className={th}>{L.evidence}</th></tr></thead>
+            <tbody className="divide-y divide-gray-50">{LEVELS.filter(lv => an.byLevel[lv]).map(lv => {
               const g = an.byLevel[lv], isOpen = openLv.has(lv);
               return [
-                <tr key={lv} onClick={() => toggle(lv)} style={{ cursor: "pointer", background: "#f9fafb" }}>
-                  <td style={{ ...td, fontWeight: 600, color: LEVEL_COLOR[lv] }} colSpan={3}>
-                    {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />} {L["L_" + lv]} <span style={{ color: "#6b7280", fontWeight: 400 }}>({g.n} {L.n})</span>
+                <tr key={lv} onClick={() => toggle(lv)} className="bg-gray-100 cursor-pointer hover:bg-gray-100 font-medium">
+                  <td className={td + " " + LEVEL_CLS[lv]} colSpan={3}>
+                    <span className="inline-flex items-center gap-1">{isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />} {L["L_" + lv]} <span className="text-gray-500 font-normal">({g.n} {L.n})</span></span>
                   </td>
-                  <td style={{ ...num, fontWeight: 600 }}>{h(g.specStd)}</td>
-                  <td style={{ ...num, fontWeight: 600 }}>{h(g.specStd - g.saving)}</td>
-                  <td style={{ ...num, fontWeight: 600, color: g.saving ? LEVEL_COLOR[lv] : undefined }}>{h(g.saving)}</td>
-                  <td style={td} />
+                  <td className={num + " text-gray-900"}>{h(g.specStd)}</td>
+                  <td className={num + " text-gray-900"}>{h(g.specStd - g.saving)}</td>
+                  <td className={num + " " + (g.saving ? LEVEL_CLS[lv] : "text-gray-900")}>{h(g.saving)}</td>
+                  <td className={td} />
                 </tr>,
                 ...(isOpen ? an.rows.filter(r => r.level === lv).map((r, i) => (
-                  <tr key={lv + i}>
-                    <td style={{ ...td, paddingLeft: 28, fontFamily: "monospace", fontSize: 12 }} title={r.description}>{r.name}</td>
-                    <td style={td}>{r.kind}{r.complexity ? ` · ${r.complexity}` : ""}</td>
-                    <td style={td}>{r.action}</td>
-                    <td style={num}>{h(r.specStd)}</td>
-                    <td style={num}>{h(r.reuseStd)}</td>
-                    <td style={num}>{r.saving ? h(r.saving) : "—"}</td>
-                    <td style={{ ...td, fontSize: 12, color: "#4b5563" }}>{r.evidence.join(", ")}</td>
+                  <tr key={lv + i} className="text-gray-900">
+                    <td className={td + " pl-9 font-mono text-xs"} title={r.description}>{r.name}</td>
+                    <td className={td + " text-gray-600 whitespace-nowrap"}>{r.kind}{r.complexity ? ` · ${r.complexity}` : ""}</td>
+                    <td className={td + " text-gray-600"}>{r.action}</td>
+                    <td className={num}>{h(r.specStd)}</td>
+                    <td className={num}>{h(r.reuseStd)}</td>
+                    <td className={num + (r.saving ? " " + LEVEL_CLS[lv] : " text-gray-400")}>{r.saving ? h(r.saving) : "—"}</td>
+                    <td className={td + " text-xs text-gray-600"}>{r.evidence.join(", ")}</td>
                   </tr>)) : []),
               ];
             })}
-              <tr><td style={{ ...td, fontWeight: 700 }} colSpan={3}>{L.total}</td><td style={{ ...num, fontWeight: 700 }}>{h(an.totals.specDev)}</td><td style={{ ...num, fontWeight: 700 }}>{h(an.totals.reuseDev)}</td><td style={{ ...num, fontWeight: 700 }}>{h(an.totals.newSaving)}</td><td style={td} /></tr>
+              <tr className="border-t border-gray-200 font-bold text-gray-900"><td className={td} colSpan={3}>{L.total}</td><td className={num}>{h(an.totals.specDev)}</td><td className={num}>{h(an.totals.reuseDev)}</td><td className={num}>{h(an.totals.newSaving)}</td><td className={td} /></tr>
             </tbody>
           </table>
         </div>

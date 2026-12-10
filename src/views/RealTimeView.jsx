@@ -216,7 +216,7 @@ export function RealTimeView({ auth }) {
   const ratio = (real, est) => est > 0 && real > 0 ? real / est : null;
   const PAD = ["pl-3", "pl-8", "pl-14"];
   const groupRow = (g, k, label, isOpen, level) => (
-    <tr key={k} className={(level ? "bg-gray-50/30" : "bg-gray-50/50") + " cursor-pointer hover:bg-gray-100/60 font-medium"} onClick={() => toggleType(k)}>
+    <tr key={k} className={(level ? "bg-gray-50" : "bg-gray-100") + " cursor-pointer hover:bg-gray-100 font-medium"} onClick={() => toggleType(k)}>
       <td className={"pr-3 py-1.5 " + PAD[level]}><span className="inline-flex items-center gap-1">{isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}{label} <span className="text-gray-400 font-normal">({g.rows.length})</span></span></td>
       <td className="px-3 py-1.5 text-gray-400 font-normal">{L.subtotal}</td>
       <td className={td}>{g.std > 0 ? `${Math.round(g.progress)}%` : "—"}</td>
