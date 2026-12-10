@@ -5773,7 +5773,12 @@ function objLanguageVersion(obj, pol) {
   if (obj?.abapLanguageVersion === 'standard' || obj?.abapLanguageVersion === 'cloud') return obj.abapLanguageVersion;
   if ((pol?.exception_language_version ?? 'auto') === 'off' || obj?.type !== 'class') return null;
   const parent = String(obj.parentClass || (String(obj.generatedCode ?? '').match(/INHERITING\s+FROM\s+([\/\w]+)/i) ?? [])[1] || '').toUpperCase();
-  return parent && !/^(Z|Y)/.test(parent) ? 'standard' : null;
+  if (parent && !/^(Z|Y)/.test(parent)) return 'standard';
+  // A classic BAdI implementation (IF_EX_* interfaces are not released) or a class the spec puts on
+  // level B / Standard ABAP cannot be ABAP for Cloud Development.
+  if (/INTERFACES\s+IF_EX_\w+/i.test(String(obj.generatedCode ?? ''))) return 'standard';
+  if (/\bnivel\s+B\b|\blevel\s+B\b|standard\s+abap|abap\s+est[aá]ndar|EVAL_SCHEDCOND_PPF|EXEC_METHODCALL_PPF/i.test(String(obj.description ?? ''))) return 'standard';
+  return null;
 }
 
 // Blueprint objects that use this one (their description or code names it): what they call must stay public.
