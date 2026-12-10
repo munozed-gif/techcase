@@ -5870,9 +5870,14 @@ function modificationVals(pol, { caseData, transport, user } = {}) {
   base.tag = fill(pol.modification_tag || '{case_ref}').trim() || base.case_ref || 'ARENA';
   return { ...base, fill };
 }
-function modificationRulesText(pol, vals) {
+// Sources whose comments are // (DDL of tables and structures, CDS, behavior and service definitions), not " / *.
+const DDL_COMMENT_TYPES = new Set(['table', 'structure', 'cds_view', 'metadata_ext', 'behavior_def', 'service_def']);
+const srcCommentStyle = obj => (DDL_COMMENT_TYPES.has(obj?.type) ? 'ddl' : 'abap');
+function modificationRulesText(pol, vals, style = 'abap') {
   if (pol.modification_rules === 'off') return '';
-  const m = t => vals.fill(t).replace(/\{reason\}/g, '<short reason>');
+  const ddl = style === 'ddl';
+  // The marks are configured as ABAP comments (" …): in a DDL source they are written with //.
+  const m = t => { const x = vals.fill(t).replace(/\{reason\}/g, '<short reason>'); return ddl ? x.replace(/^\s*(?:"|\*)\s?/, '// ') : x; };
   const commentOld = pol.modification_old_code !== 'delete';
   return `\n\nRULES FOR CHANGING THIS EXISTING CODE (mandatory — the platform checks them before writing):
 1. Every block of code you ADD (statements, methods, declarations) goes between these two comment lines, on their own lines and with the indentation of the code:
@@ -5880,7 +5885,7 @@ function modificationRulesText(pol, vals) {
    ...added code...
    ${m(pol.modification_mark_end)}
    The reason says in a few words what the block does for this change.
-${commentOld ? `2. Code you REPLACE or that is no longer needed is NOT deleted: comment it out where it was — every line starts with * in column 1 (or " before the code) — right after this comment line:
+${commentOld ? `2. Code you REPLACE or that is no longer needed is NOT deleted: comment it out where it was — ${ddl ? 'every line starts with // (DDL comment; never * or ")' : 'every line starts with * in column 1 (or " before the code)'} — right after this comment line:
    ${m(pol.modification_mark_commented)}
    and put the new code that replaces it after it, between the BEGIN / END marks of rule 1. Never delete existing statements.
 3. Code that already complies stays exactly as it is (same lines, names and order). Comments written earlier, including old code already commented out, stay as they are.
@@ -5893,8 +5898,9 @@ function modificationCheck(prevSrc, newSrc, pol, vals) {
   if (pol.modification_check === 'off' || prevSrc == null || newSrc == null) return { problems: [] };
   // The final "," or "." of a chained statement changes when the chain ends earlier or later (e.g. a TYPES chain
   // whose last type was commented out): that line was not removed.
-  const norm = l => String(l ?? '').replace(/^\s*\*+/, '').replace(/^\s*"+/, '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/\s*[.,]$/, '');
-  const isComment = l => /^\*/.test(l) || /^\s*"/.test(l);
+  // Comments: * in column 1 or " (ABAP); // (DDL of tables, CDS, behavior and service definitions).
+  const norm = l => String(l ?? '').replace(/^\s*\*+/, '').replace(/^\s*"+/, '').replace(/^\s*\/\/+/, '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/\s*[.,;]$/, '');
+  const isComment = l => /^\*/.test(l) || /^\s*"/.test(l) || /^\s*\/\//.test(l);
   const prevLines = String(prevSrc).replace(/\r\n/g, '\n').split('\n');
   const newLines = String(newSrc).replace(/\r\n/g, '\n').split('\n');
   const inNew = new Set(newLines.map(norm).filter(Boolean));
@@ -8796,7 +8802,8 @@ Output ONLY the ABAP source code, no explanations.`;
         // A regenerated object that was already written to SAP is revised from its version IN SAP (the truth, which
         // the change rules and the check before writing compare with), not from the platform's last proposal.
         const _reviseFromSap = !obj.previousCode || !!obj.appliedAt || !!obj.existingInSap;
-        if (implPol.revise_existing !== 'off' && !ddicPrompt && _reviseFromSap && sapConfig?.host) {
+        // Tables and structures that already exist (e.g. "[Modificar existente]") are revised too: their DDL, with // marks.
+        if (implPol.revise_existing !== 'off' && (!ddicPrompt || obj.existingInSap) && _reviseFromSap && sapConfig?.host) {
           const _via = freshMcpUrl ? `${freshMcpUrl}/sap-proxy` : null;
           // "Rebuild from a previous version": the chosen version (SAP history or pasted) is the base, not the current one.
           const _base = obj.rebuildBase?.source ? String(obj.rebuildBase.source) : null;
@@ -8875,7 +8882,7 @@ Output ONLY the ABAP source code, no explanations.`;
               ? `\n\nBASE VERSION OF ${obj.name} TO REBUILD FROM (${obj.rebuildBase.label ?? 'chosen version'}) — this is the version that existed before the platform changed the object; the version now in SAP was written without the rules for changing existing code. Rebuild the object FROM THIS BASE so it meets the description: keep this base code; following the rules below, comment out what must be replaced and add what is missing between the BEGIN / END marks. Output the complete source.\n${_cur}`
               : `\n\nCURRENT VERSION IN SAP OF ${obj.name} — this object already exists (developed earlier for this case). Revise it so it meets the description: keep its structure, names, signatures and everything that already complies; change only what is missing or wrong; do not remove methods other objects may use. Output the complete revised source.\n${_cur}`;
             if (_base) addLog(`${obj.name}: rebuilding from the base version ${obj.rebuildBase.label ?? ''} (${_cur.length} characters), not from the current one in SAP.`, 'generating');
-            existingBlock += modificationRulesText(implPol, modificationVals(implPol, { caseData, transport: obj.transport || runTransport || transportReq || '', user: auth?.profile?.full_name ?? '' }));
+            existingBlock += modificationRulesText(implPol, modificationVals(implPol, { caseData, transport: obj.transport || runTransport || transportReq || '', user: auth?.profile?.full_name ?? '' }), srcCommentStyle(obj));
             if (isEnhancementSource(obj)) existingBlock += `\nENHANCEMENT IMPLEMENTATION SOURCE: it may only contain the ENHANCEMENT n . … ENDENHANCEMENT. block(s) read above — keep their opening and closing lines exactly as they are; put the object header and every comment INSIDE the block; nothing before the first ENHANCEMENT or after the last ENDENHANCEMENT (SAP rejects it: "Source code outside of enhancements cannot be saved"). The code runs INSIDE a standard method: every TYPES, DATA, FIELD-SYMBOLS and inline DATA( ) it declares must have a unique prefix with the case reference (e.g. lt_tm015_…, <ls_tm015_row>, lo_tm015_…) so it never collides with the method's own declarations ("<LV_KEY> was already declared").`;
             if (obj.type === 'class') existingBlock += `\nCLASS IMPLEMENTATION: SAP cannot store comments outside METHOD … ENDMETHOD in the implementation part. Put every comment and change mark INSIDE a method (never between methods, before the first one or after the last one). A method that is removed: comment out its declaration in the DEFINITION and put its old implementation, commented out, inside the method that replaces it (or delete it — its old version stays in the SAP version history).`;
             existingBlock += interfaceBlock;
