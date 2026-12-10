@@ -34,3 +34,8 @@ where key = 'effort_tracking' and not (value ? 'action_minutes');
 update public.system_settings set value = value || jsonb_build_object('exclude_refs',
   (select jsonb_agg('time_entries:'||id) from public.time_entries where case_id='e3f44c8d-87e3-48b7-9aa5-a488dcad5241' and created_at = '2026-12-10 13:08:39.142802+00'))
 where key='effort_tracking';
+-- Also the 13 TM-001 time entries loaded in bulk on 2026-12-08.
+update public.system_settings set value = jsonb_set(value, '{exclude_refs}', coalesce(value->'exclude_refs','[]'::jsonb) ||
+  (select jsonb_agg('time_entries:'||id) from public.time_entries where case_id='e3f44c8d-87e3-48b7-9aa5-a488dcad5241'
+     and created_at in ('2026-12-08 15:15:15.172227+00','2026-12-08 16:53:06.196272+00')))
+where key='effort_tracking';
