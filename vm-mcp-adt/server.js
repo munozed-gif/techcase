@@ -1446,7 +1446,7 @@ app.post('/transport-release', async (req, res) => {
       try { parsed = JSON.parse(text); } catch { /* not JSON */ }
       const reports = Array.isArray(parsed?.result) ? parsed.result : [];
       const msgs = reports.flatMap(r => (r.messages ?? []).map(m => ({
-        type: m['chkrun:type'] ?? m.type ?? '', text: (m['chkrun:shortText'] ?? m.shortText ?? m.text ?? '').trim(),
+        type: m['chkrun:type'] ?? m.type ?? '', text: String(m['chkrun:shortText'] ?? m.shortText ?? m.text ?? '').trim(),
       }))).filter(m => m.text);
       const sts = reports.map(r => String(r['chkrun:status'] ?? r.status ?? '')).filter(Boolean);
       const bad = msgs.some(m => /^[EAX]$/i.test(m.type)) || sts.some(st => /abort|error|fail/i.test(st));
@@ -2466,7 +2466,8 @@ async function activateOrThrow(callTool, objectName, objectUrl) {
   const errs = msgs.filter(m => /^[EAX]$/i.test(m?.type ?? m?.severity ?? '') || /error/i.test(m?.type ?? ''));
   const inactive = Array.isArray(parsed?.inactive) ? parsed.inactive : [];
   if (parsed && (parsed.success === false || errs.length || inactive.length)) {
-    const detail = (errs.length ? errs : msgs).map(m => (m.shortText ?? m.text ?? m.message ?? '').trim()).filter(Boolean);
+    const msgText = v => (v == null ? '' : typeof v === 'string' ? v : Array.isArray(v) ? v.map(msgText).join(' ') : typeof v === 'object' ? msgText(v.text ?? v['#text'] ?? v.value ?? v.shortText ?? JSON.stringify(v)) : String(v));
+    const detail = (errs.length ? errs : msgs).map(m => msgText(m.shortText ?? m.text ?? m.message).trim()).filter(Boolean);
     const unique = [...new Set(detail)].slice(0, 4).join(' · ');
     throw new Error(`SAP did not activate ${objectName}${unique ? `: ${unique}` : ''}`);
   }
