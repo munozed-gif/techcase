@@ -8764,7 +8764,11 @@ ok = every check passed; missing = not found; mismatch = found but table / type 
       try {
         // Re-running an object that was written but not activated/confirmed:
         // re-apply the same code instead of generating new code.
-        const _reuseCode = (obj.status === 'inactive' || obj.status === 'unverified') && obj.generatedCode ? obj.generatedCode : null;
+        // Code that SAP refused to activate is never written again as is: it is generated anew with SAP's messages.
+        const _sapRejected = obj.status === 'inactive' && !obj.sapSteps?.activationDeferred && obj.appliedActivateError && obj.generatedCode
+          ? { code: String(obj.generatedCode), why: String(obj.appliedActivateError) } : null;
+        const _reuseCode = (obj.status === 'inactive' || obj.status === 'unverified') && obj.generatedCode && !_sapRejected ? obj.generatedCode : null;
+        if (_sapRejected) addLog(L(`${obj.name}: SAP did not activate the previous version (${_sapRejected.why.slice(0, 160)}) — generating it again with SAP's messages.`, `${obj.name}: SAP no activó la versión anterior (${_sapRejected.why.slice(0, 160)}) — se genera de nuevo con los mensajes de SAP.`), 'generating');
         // RAP: written inactive on purpose (activated with the group) or to be written again — never written
         // here without the consultant's review.
         if (RAP_TYPES.has(obj.type) && _reuseCode) {
@@ -8950,6 +8954,7 @@ Output ONLY the ABAP source code, no explanations.`;
         const prompt = basePrompt + existingBlock + parentBlock + _consumers + _preserve + abapCloudRule + cdsRule + stagePromptExtras(settings, 'implement')
           + (prevProposal ? `\n\nYOUR PREVIOUS PROPOSAL (start from it: keep everything the notes do not ask to change — every earlier fix must stay):\n${prevProposal}` : '')
           + (reviewNotes ? `\n\nREVIEWER NOTES — apply ALL of them (earlier rounds still apply; the LAST round prevails where they differ). They PREVAIL over your previous proposal and over the rule to preserve the verified logic: when a note asks to change a statement, change it even if the previous proposal or the current version in SAP does it differently, and update the comments that describe it:\n${reviewNotes}` : '')
+          + (_sapRejected ? `\n\nSAP DID NOT ACTIVATE YOUR PREVIOUS VERSION — fix exactly these activation messages and keep everything else:\n${_sapRejected.why}\n\nPREVIOUS VERSION (written in SAP, inactive):\n${_sapRejected.code}` : '')
           + (runFeedback ? `\n\nFEEDBACK FROM PREVIOUS RUNS — apply it to this object where relevant:\n${runFeedback}` : '')
           + (obj.previousCode && !existingBlock ? `\n\nPREVIOUS VERSION OF ${obj.name} (revise it per the feedback; keep what still applies):\n${String(obj.previousCode).slice(0, implNum(implPol, 'previous_code_chars', 0))}` : '');
         if (runFeedback) addLog(`${obj.name}: applying run feedback${obj.previousCode ? ' to the previous version' : ''}.`, 'generating');
@@ -9008,7 +9013,7 @@ Output ONLY the ABAP source code, no explanations.`;
         code = stripCodeFences(typeof resp === 'string' ? resp : (resp.content?.[0]?.text ?? ''));
         // Incomplete source (still cut, or a class / program without its end): never shown for review or written.
         const _cut = _stop === 'max_tokens' || /^```/.test(code)
-          || (!ddicPrompt && /^\s*CLASS\s+\S+\s+DEFINITION/im.test(code) && !/ENDCLASS\s*\.\s*$/i.test(code.replace(/("[^\n]*|^\*[^\n]*)$/gm, '').trim()))
+          || (!ddicPrompt && /^\s*CLASS\s+\S+\s+DEFINITION/im.test(code) && !/^\s*(REPORT|PROGRAM|FUNCTION-POOL)\b/im.test(code) && !/ENDCLASS\s*\.\s*$/i.test(code.replace(/("[^\n]*|^\*[^\n]*)$/gm, '').trim()))
           || (rapPrompt && rapSourceCut(obj.type, code));
         if (_cut) {
           updateObj(obj.id, { status: 'error', incomplete: true, reviewSource: existingSource, generatedCode: code, error: L(`The generated code is incomplete (cut at ${callArgs.max_tokens} tokens) — not shown for writing. Raise "Code max tokens" (Settings → SAP MCP ADT Policy → Implementation) and generate again.`, `El código generado está incompleto (cortado en ${callArgs.max_tokens} tokens) — no se presenta para escribir. Sube "Code max tokens" (Configuración → SAP MCP ADT Policy → Implementación) y genera de nuevo.`) });
