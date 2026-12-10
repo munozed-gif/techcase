@@ -6738,7 +6738,10 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
     const keep = Math.min(20, Math.floor(implNum(pol, 'keep_prev_versions', 0)));
     if ((!keep && pol.modification_check === 'off') || !newCode || !obj?.name) return true;
     const r = await sapFetchSourceDetail(cfg, ...objSrcRead(obj));
-    if (r.notFound) return true;                      // new object: nothing to keep
+    if (r.notFound) {                                 // new object: nothing to keep; what is written is the platform's own draft
+      updateObj(obj.id, { draftBase: { hash: codeHash(String(newCode).replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').trim()), base: '', at: new Date().toISOString() } });
+      return true;
+    }
     if (r.error || r.source == null) {
       if (pol.prev_version_on_fail === 'warn') { addLog(`${obj.name}: ! its current version in SAP could not be read (${r.error ?? 'no source'}) — written without keeping a copy.`, 'warn'); return true; }
       updateObj(obj.id, { status: 'error', error: `Its current version in SAP could not be read (${r.error ?? 'no source'}), so no copy could be kept and it was not written. Check the SAP connection and try again (or set "When the previous version cannot be read" to Warn).` });
@@ -6746,19 +6749,26 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
       return false;
     }
     const src = String(r.source);
-    if (!src.trim()) return true;
+    const _normNew = t => String(t ?? '').replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').trim();
+    // New object: remember that what is written now is the platform's own draft (no previous version), so a
+    // rewrite after a failed activation is not treated as a change to existing code.
+    if (!src.trim()) { updateObj(obj.id, { draftBase: { hash: codeHash(_normNew(newCode)), base: '', at: new Date().toISOString() } }); return true; }
     // Changes to existing code: replaced code kept as a comment, added code marked (modification_check)
     // A version the platform wrote itself that never activated (an own draft) is not "existing code" to keep:
     // compare with the version that was in SAP before that draft.
     const _norm = t => String(t ?? '').replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').trim();
     const _draft = liveRef.current[obj.id]?.draftBase ?? obj.draftBase;
-    const _ownDraft = _draft && _draft.hash === codeHash(_norm(src));
-    const _mcBase = (liveRef.current[obj.id]?.rebuildBase ?? obj.rebuildBase)?.source ?? (_ownDraft ? _draft.base : src);
+    // Also an own draft: an object this platform created that never reached "done" (written before the
+    // draft was recorded) and that was not in SAP before.
+    const _lo = liveObj(obj);
+    const _ownNew = !_draft && _lo.appliedCreated === true && !_lo.existingInSap && _lo.status !== 'done';
+    const _ownDraft = (_draft && _draft.hash === codeHash(_norm(src))) || _ownNew;
+    const _mcBase = (liveRef.current[obj.id]?.rebuildBase ?? obj.rebuildBase)?.source ?? (_ownNew ? '' : _ownDraft ? _draft.base : src);
     // Remember what is written now and the version it replaces, in case this write does not activate.
-    updateObj(obj.id, { draftBase: { hash: codeHash(_norm(newCode)), base: _ownDraft ? _draft.base : src, at: new Date().toISOString() } });
+    updateObj(obj.id, { draftBase: { hash: codeHash(_norm(newCode)), base: _ownNew ? '' : _ownDraft ? _draft.base : src, at: new Date().toISOString() } });
     if (_ownDraft) addLog(L(`${obj.name}: the version in SAP is the platform's own unactivated draft — changes are checked against the version before it.`, `${obj.name}: la versión en SAP es un borrador propio de la plataforma sin activar — los cambios se comparan con la versión anterior a él.`), 'applying');
     // Tables / structures: their DDL takes no comments, so changes cannot be marked (the previous version is kept above).
-    const _mc = srcCommentStyle(obj) === 'none' ? { problems: [] } : modificationCheck(_mcBase, newCode, pol, modificationVals(pol, { caseData, transport: obj.transport || transportReq || '', user: auth?.profile?.full_name ?? '' }));
+    const _mc = srcCommentStyle(obj) === 'none' || (_ownDraft && !String(_mcBase ?? '').trim()) ? { problems: [] } : modificationCheck(_mcBase, newCode, pol, modificationVals(pol, { caseData, transport: obj.transport || transportReq || '', user: auth?.profile?.full_name ?? '' }));
     if (_mc.problems.length && codeHash(_mcBase) !== codeHash(newCode)) {
       const _txt = modificationProblemText(_mc.problems);
       if (pol.modification_check === 'block') {
@@ -8831,7 +8841,11 @@ Output ONLY the ABAP source code, no explanations.`;
             if (stopOnError) { addLog('Stopped on error.', 'error'); break; }
             continue;
           }
-          if (_cur && _cur.trim()) {
+          // The platform's own object, created by an earlier run and never finished (e.g. SAP refused to
+          // activate it): not a previous consultant's version — it is generated anew, not revised.
+          const _ownCreated = !_base && obj.appliedCreated === true && !obj.existingInSap && obj.status !== 'done';
+          if (_ownCreated && _cur && _cur.trim()) addLog(L(`${obj.name}: the version in SAP is this platform's own unfinished draft — generated anew, not revised as existing code.`, `${obj.name}: la versión en SAP es un borrador propio sin terminar — se genera de nuevo, no se revisa como código existente.`), 'generating');
+          if (_cur && _cur.trim() && !_ownCreated) {
             const _max = implNum(implPol, 'existing_object_chars', 1000);
             if (_cur.length > _max) {
               updateObj(obj.id, { status: 'error', existingInSap: true, error: `Already in SAP with ${_cur.length} characters, more than the ${_max} that can be revised automatically (Settings → SAP MCP ADT Policy → Implementation). Change it by hand or raise the limit.` });
