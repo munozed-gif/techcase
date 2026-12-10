@@ -153,6 +153,37 @@ function CostConfigCard({ ssCtx }) {
   );
 }
 
+// Default expected seniority of new cases (system_settings.case_defaults). The form pre-fills it and the database
+// applies it to any case created without one (templates, imports, the runner); it can be changed on each case.
+function CaseDefaultsCard({ ssCtx }) {
+  const cur = ssCtx.settings?.case_defaults?.expected_seniority ?? '';
+  const [v, setV] = useState(cur);
+  const [busy, setBusy] = useState(false);
+  const [ok, setOk] = useState(false);
+  useEffect(() => { setV(cur); }, [cur]);
+  async function save() {
+    setBusy(true);
+    try { await ssCtx.setSetting('case_defaults', { ...(ssCtx.settings?.case_defaults ?? {}), expected_seniority: v || null }); setOk(true); }
+    catch (e) { alert(e.message); }
+    setBusy(false);
+  }
+  return (
+    <div className="bg-white rounded-2xl border border-gray-200 p-5">
+      <h3 className="font-semibold text-gray-900 mb-1">New cases</h3>
+      <p className="text-xs text-gray-400 mb-4">Expected seniority given to every new case (platform form, templates, imports and automatic creation) when it does not set one. It can be changed on each case; the assigned consultant's own seniority still takes precedence for the Arena estimate.</p>
+      <div className="flex items-center gap-3">
+        <p className="flex-1 text-sm text-gray-700">Default expected seniority</p>
+        <select value={v} onChange={e => { setOk(false); setV(e.target.value); }} className="w-36 border border-gray-200 rounded-lg px-2 py-1 text-sm bg-white">
+          <option value="">None</option>
+          <option value="junior">Junior</option><option value="mid">Mid</option><option value="senior">Senior</option><option value="expert">Expert</option>
+        </select>
+        <button onClick={save} disabled={busy || v === cur} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg disabled:opacity-50">{busy ? 'Saving…' : 'Save'}</button>
+        {ok && <span className="text-xs text-green-600 flex items-center gap-1"><Check size={12} /> Saved</span>}
+      </div>
+    </div>
+  );
+}
+
 // Arena estimation factors (lib/estimation.js): Arena hours = standard hours × automation × seniority.
 function EstimationFactorsCard({ ssCtx }) {
   const saved = estimationFactors(ssCtx.settings);
@@ -2285,7 +2316,7 @@ function SettingsGenerationTab({ ssCtx }) {
     { id: "infra",    label: "Infrastructure check", Icon: Activity, content: (<div className="space-y-6">
       <div className=""><InfraCheckSettingsCard ssCtx={ssCtx} /></div>
     </div>) },
-    { id: "estimation", label: "Estimation", Icon: BarChart2, content: <EstimationFactorsCard ssCtx={ssCtx} /> },
+    { id: "estimation", label: "Estimation", Icon: BarChart2, content: (<div className="space-y-6"><CaseDefaultsCard ssCtx={ssCtx} /><EstimationFactorsCard ssCtx={ssCtx} /></div>) },
     { id: "costs",    label: "Costs", Icon: DollarSign, content: <CostConfigCard ssCtx={ssCtx} /> },
     { id: "plans",    label: "Service plans", Icon: Briefcase, content: (<div className="space-y-6">
       <ServicePlansEditor value={ssCtx.settings["service_plans_default"] ?? null} fallback={null}
