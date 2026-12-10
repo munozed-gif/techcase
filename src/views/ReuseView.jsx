@@ -51,12 +51,13 @@ export function ReuseView() {
   useEffect(() => {
     (async () => {
       try {
-        const [{ data: sp, error: e1 }, { data: st }, { data: tk }] = await Promise.all([
+        const [{ data: sp, error: e1 }, { data: st }, { data: tk, error: e3 }] = await Promise.all([
           supabase.from("case_specifications").select("case_id, mode, content, created_at").order("created_at"),
           supabase.from("system_settings").select("key, value").in("key", ["spec_hours", "estimation_factors", "reuse_analysis"]),
-          supabase.from("sap_action_tickets").select("case_id, object_name").not("object_name", "is", null).limit(10000),
+          supabase.rpc("case_built_objects"),
         ]);
         if (e1) throw e1;
+        if (e3) throw e3;
         const spec = {};
         (sp ?? []).forEach(s => { if (!INFO_MODES.has(String(s.mode ?? "").toLowerCase()) && s.content) spec[s.case_id] = s.content; });
         const built = {};
