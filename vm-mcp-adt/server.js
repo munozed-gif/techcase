@@ -2443,10 +2443,16 @@ async function rapActivateGroup({ host, username, password, client, language, ob
           });
           const body = String(resp?.body ?? '');
           const sev = (body.match(/<SEVERITY>([^<]*)<\/SEVERITY>/) ?? [])[1] ?? '';
-          const txt = (body.match(/<SHORT_TEXT>([^<]*)<\/SHORT_TEXT>/) ?? [])[1] ?? '';
-          out.published.push({ name, ok: !/ERROR|^E$/i.test(sev), severity: sev, text: txt.slice(0, 200) });
+          // Keep every short and long text of SAP's answer: the short text alone ("Local Publish of … failed")
+          // does not say why the publication failed.
+          const dec = t => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&').trim();
+          const texts = [...body.matchAll(/<(SHORT_TEXT|LONG_TEXT|MSGTEXT|TEXT)>([^<]*)<\/\1>/g)].map(m => dec(m[2])).filter(Boolean);
+          const txt = [...new Set(texts)].join(' · ') || (sev ? '' : body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+          out.published.push({ name, ok: !/ERROR|^E$/i.test(sev), severity: sev, text: txt.slice(0, 1000) });
         } catch (e) {
-          out.published.push({ name, ok: false, text: String(e?.message ?? e).slice(0, 200) });
+          // ADT exceptions carry the detail (long text, T100 message) in their properties, not in the message.
+          const props = e?.properties && typeof e.properties === 'object' ? Object.entries(e.properties).map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`).join('; ') : '';
+          out.published.push({ name, ok: false, text: [String(e?.message ?? e), e?.type ? `(${e.type})` : '', props].filter(Boolean).join(' ').slice(0, 1000) });
         }
       }
     }
