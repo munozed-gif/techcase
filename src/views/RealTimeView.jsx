@@ -16,7 +16,7 @@ const TXT = {
     vsStd: "Real / Est.", vsArena: "Real / Arena", events: "Eventos", activity: "Actividad", type: "Tipo de objeto", n: "Act.",
     byType: "Por tipo de objeto (factor real ÷ estimado)", noData: "Aún no hay tiempo medido en este periodo. Se registra al usar la plataforma o correr procesos automáticos.",
     leftover: "Sin actividad", longDays: "Días del consultor sobre el umbral (revisar)", hours: "horas", user: "Usuario", day: "Día",
-    save: "Guardar en actividades", saved: "Guardado", progress: "Avance", phaseShare: "+ fase", measuredSince: "Medición desde", recon: "incluye {n} eventos reconstruidos (duración estimada en parte)",
+    save: "Guardar en actividades", subtotal: "Subtotal", expandAll: "Expandir todo", collapseAll: "Contraer todo", saved: "Guardado", progress: "Avance", phaseShare: "+ fase", measuredSince: "Medición desde", recon: "incluye {n} eventos reconstruidos (duración estimada en parte)",
     includeEst: "Incluir tiempo estimado del consultor por acciones", consEst: "Cons. est.", actionsT: "Tiempo estimado del consultor por acciones en la plataforma",
     actionsSub: "Minutos por acción (configurables). No se cuenta una acción si la persona ya tiene tiempo activo medido en ese momento, ni las de cuentas de automatización.",
     action: "Acción", count: "Veces", counted: "Contadas", minutes: "Min. c/u", estH: "Horas est.", saveMin: "Guardar minutos",
@@ -31,7 +31,7 @@ const TXT = {
     vsStd: "Real / Std", vsArena: "Real / Arena", events: "Events", activity: "Activity", type: "Object type", n: "Act.",
     byType: "By object type (factor real ÷ estimate)", noData: "No measured time in this period yet. It is recorded when the platform is used or automatic runs execute.",
     leftover: "No activity", longDays: "Consultant days above the threshold (review)", hours: "hours", user: "User", day: "Day",
-    save: "Save to activities", saved: "Saved", progress: "Progress", phaseShare: "+ phase", measuredSince: "Measured since", recon: "includes {n} reconstructed events (duration partly estimated)",
+    save: "Save to activities", subtotal: "Subtotal", expandAll: "Expand all", collapseAll: "Collapse all", saved: "Saved", progress: "Progress", phaseShare: "+ phase", measuredSince: "Measured since", recon: "includes {n} reconstructed events (duration partly estimated)",
     includeEst: "Include estimated consultant time from actions", consEst: "Cons. est.", actionsT: "Estimated consultant time from platform actions",
     actionsSub: "Minutes per action (configurable). An action is not counted when the person already has measured active time at that moment, nor for automation accounts.",
     action: "Action", count: "Count", counted: "Counted", minutes: "Min. each", estH: "Est. hours", saveMin: "Save minutes",
@@ -73,6 +73,8 @@ export function RealTimeView({ auth }) {
   const [err, setErr] = useState(null);
   const [data, setData] = useState({ events: [], actions: [], cases: [], acts: [], entries: [], users: [], cfg: {}, estRaw: {}, changes: [] });
   const [open, setOpen] = useState(null);
+  const [openTypes, setOpenTypes] = useState(() => new Set());
+  const toggleType = k => setOpenTypes(prev => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const [saving, setSaving] = useState(null);
   const [savedAt, setSavedAt] = useState({});
 
@@ -176,6 +178,22 @@ export function RealTimeView({ auth }) {
     setSaving(null);
   }
 
+  // Groups of activities by object type (in task order), with subtotals; progress weighted by standard hours.
+  function groupRows(rows) {
+    const m = new Map();
+    rows.forEach(a => {
+      const g = m.get(a.type) ?? { type: a.type, rows: [], std: 0, arena: 0, logged: 0, machine_s: 0, consultant_s: 0, spread_s: 0, real_h: 0, prog: 0 };
+      g.rows.push(a); g.std += a.std; g.arena += a.arena; g.logged += a.logged; g.machine_s += a.machine_s;
+      g.consultant_s += a.consultant_s; g.spread_s += a.spread_s; g.real_h += a.real_h;
+      g.prog += a.std * (a.status === "completed" ? 100 : Number(a.progress) || 0);
+      m.set(a.type, g);
+    });
+    return [...m.values()].map(g => ({ ...g, progress: g.std ? g.prog / g.std : 0 }));
+  }
+  function setTypesOpen(r, on) {
+    setOpenTypes(prev => { const n = new Set(prev); groupRows(r.rep.rows).forEach(g => { const k = r.c.id + "|" + g.type; on ? n.add(k) : n.delete(k); }); return n; });
+  }
+
   if (!auth?.isAdmin) return null;
   const th = "text-right px-2 py-2 text-[11px] font-semibold text-gray-500 uppercase whitespace-nowrap";
   const td = "text-right px-2 py-2 tabular-nums whitespace-nowrap";
@@ -221,7 +239,9 @@ export function RealTimeView({ auth }) {
                       <td className={td}>{pct(ratio(T.real_h, T.std))}</td><td className={td}>{pct(ratio(T.real_h, T.arena))}</td><td className={td + " text-gray-400"}>{h(T.wait_h)}</td><td className={td + " text-gray-400"}>{T.events}</td>
                     </tr>,
                     isOpen && <tr key={r.c.id + "-d"}><td colSpan={12} className="px-3 py-3">
-                      <div className="flex justify-end mb-2">
+                      <div className="flex justify-end gap-2 mb-2">
+                        <button className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600" onClick={() => setTypesOpen(r, true)}>{L.expandAll}</button>
+                        <button className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600" onClick={() => setTypesOpen(r, false)}>{L.collapseAll}</button>
                         <button className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-blue-600 text-white disabled:opacity-50" disabled={saving === r.c.id} onClick={() => saveCase(r)}>
                           <Save size={12} />{savedAt[r.c.id] ? `${L.saved} ${savedAt[r.c.id].toLocaleTimeString()}` : L.save}</button>
                       </div>
@@ -233,14 +253,27 @@ export function RealTimeView({ auth }) {
                           <th className={th}>{L.machine}</th><th className={th}>{L.consultant}</th>{spread && <th className={th}>{L.phaseShare}</th>}<th className={th}>{L.real}</th><th className={th}>{L.vsStd}</th><th className={th}>{L.vsArena}</th>
                         </tr></thead>
                         <tbody className="divide-y divide-gray-50">
-                          {r.rep.rows.map(a => (
-                            <tr key={a.id} className={a.real_h > 0 ? "" : "text-gray-400"}>
-                              <td className="px-3 py-1.5">{a.task_no}. {a.title}</td><td className="px-3 py-1.5">{TL[a.type] ?? a.type}</td>
-                              <td className={td}>{a.status === "completed" ? "100%" : a.progress != null ? `${a.progress}%` : "—"}</td>
-                              <td className={td}>{h(a.std)}</td><td className={td}>{h(a.arena)}</td><td className={td}>{h(a.logged)}</td>
-                              <td className={td}>{h(a.machine_s / 3600)}</td><td className={td}>{h(a.consultant_s / 3600)}</td>{spread && <td className={td}>{h(a.spread_s / 3600)}</td>}
-                              <td className={td + " font-semibold text-blue-700"}>{h(a.real_h)}</td><td className={td}>{pct(ratio(a.real_h, a.std))}</td><td className={td}>{pct(ratio(a.real_h, a.arena))}</td>
-                            </tr>))}
+                          {groupRows(r.rep.rows).map(g => {
+                            const k = r.c.id + "|" + g.type; const gOpen = openTypes.has(k);
+                            return [
+                              <tr key={k} className="bg-gray-50/50 cursor-pointer hover:bg-gray-100/60 font-medium" onClick={() => toggleType(k)}>
+                                <td className="px-3 py-1.5"><span className="inline-flex items-center gap-1">{gOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}{TL[g.type] ?? g.type} <span className="text-gray-400 font-normal">({g.rows.length})</span></span></td>
+                                <td className="px-3 py-1.5 text-gray-400 font-normal">{L.subtotal}</td>
+                                <td className={td}>{g.std > 0 ? `${Math.round(g.progress)}%` : "—"}</td>
+                                <td className={td}>{h(g.std)}</td><td className={td}>{h(g.arena)}</td><td className={td}>{h(g.logged)}</td>
+                                <td className={td}>{h(g.machine_s / 3600)}</td><td className={td}>{h(g.consultant_s / 3600)}</td>{spread && <td className={td}>{h(g.spread_s / 3600)}</td>}
+                                <td className={td + " font-semibold text-blue-700"}>{h(g.real_h)}</td><td className={td}>{pct(ratio(g.real_h, g.std))}</td><td className={td}>{pct(ratio(g.real_h, g.arena))}</td>
+                              </tr>,
+                              ...(gOpen ? g.rows.map(a => (
+                                <tr key={a.id} className={a.real_h > 0 ? "" : "text-gray-400"}>
+                                  <td className="px-3 py-1.5 pl-8">{a.task_no}. {a.title}</td><td className="px-3 py-1.5">{TL[a.type] ?? a.type}</td>
+                                  <td className={td}>{a.status === "completed" ? "100%" : a.progress != null ? `${a.progress}%` : "—"}</td>
+                                  <td className={td}>{h(a.std)}</td><td className={td}>{h(a.arena)}</td><td className={td}>{h(a.logged)}</td>
+                                  <td className={td}>{h(a.machine_s / 3600)}</td><td className={td}>{h(a.consultant_s / 3600)}</td>{spread && <td className={td}>{h(a.spread_s / 3600)}</td>}
+                                  <td className={td + " font-semibold text-blue-700"}>{h(a.real_h)}</td><td className={td}>{pct(ratio(a.real_h, a.std))}</td><td className={td}>{pct(ratio(a.real_h, a.arena))}</td>
+                                </tr>)) : []),
+                            ];
+                          })}
                           {Object.entries(r.rep.leftover_h).filter(([, v]) => v > 0).map(([ph, v]) => (
                             <tr key={ph} className="text-gray-500 italic"><td className="px-3 py-1.5" colSpan={spread ? 9 : 8}>{L.leftover} ({ph})</td><td className={td}>{h(v)}</td><td colSpan={2} /></tr>))}
                         </tbody>
@@ -260,9 +293,20 @@ export function RealTimeView({ auth }) {
                 <th className={th}>{L.std}</th><th className={th}>{L.arena}</th><th className={th}>{L.real}</th><th className={th}>{L.vsStd}</th><th className={th}>{L.vsArena}</th>
               </tr></thead>
               <tbody className="divide-y divide-gray-50">
-                {types.map(x => (
-                  <tr key={x.type}><td className="px-3 py-2">{TL[x.type] ?? x.type}</td><td className={td}>{x.n}</td><td className={td}>{h(x.std)}</td><td className={td}>{h(x.arena)}</td>
-                    <td className={td + " font-semibold text-blue-700"}>{h(x.real_h)}</td><td className={td}>{pct(x.factor_std)}</td><td className={td}>{pct(x.factor_arena)}</td></tr>))}
+                {types.map(x => {
+                  const k = "T|" + x.type; const tOpen = openTypes.has(k);
+                  const items = reports.flatMap(r => r.rep.rows.filter(a => a.type === x.type && a.real_h > 0).map(a => ({ ...a, ref: r.c.case_ref })));
+                  return [
+                    <tr key={x.type} className="cursor-pointer hover:bg-gray-50" onClick={() => toggleType(k)}>
+                      <td className="px-3 py-2"><span className="inline-flex items-center gap-1">{tOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}{TL[x.type] ?? x.type}</span></td><td className={td}>{x.n}</td><td className={td}>{h(x.std)}</td><td className={td}>{h(x.arena)}</td>
+                      <td className={td + " font-semibold text-blue-700"}>{h(x.real_h)}</td><td className={td}>{pct(x.factor_std)}</td><td className={td}>{pct(x.factor_arena)}</td></tr>,
+                    ...(tOpen ? items.map(a => (
+                      <tr key={k + a.id} className="text-xs text-gray-600">
+                        <td className="px-3 py-1.5 pl-9">{a.ref} · {a.task_no}. {a.title}</td><td className={td} />
+                        <td className={td}>{h(a.std)}</td><td className={td}>{h(a.arena)}</td><td className={td + " text-blue-700"}>{h(a.real_h)}</td>
+                        <td className={td}>{pct(ratio(a.real_h, a.std))}</td><td className={td}>{pct(ratio(a.real_h, a.arena))}</td></tr>)) : []),
+                  ];
+                })}
               </tbody>
             </table>
           </div>
