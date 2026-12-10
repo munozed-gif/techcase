@@ -87,12 +87,14 @@ function actionPhase(a) { for (const [re, p] of ACTION_PHASE) if (re.test(a)) re
 
 // Estimated minutes of each action; an action is skipped when the same person already has measured
 // active time around it (it is part of that time) or is an excluded (automation) account.
-function estimateActions(actions, { minutes = {}, exclude = [], measured = [], sliceS = 30 } = {}) {
+// excludeRefs: source rows ('table:id') left out on purpose (e.g. hours loaded in bulk, not entered on screen).
+function estimateActions(actions, { minutes = {}, exclude = [], excludeRefs = [], measured = [], sliceS = 30 } = {}) {
+  const skip = new Set(excludeRefs);
   const byUser = new Map();
   measured.forEach(e => { if (e.category !== 'consultant' || !e.user_id) return; (byUser.get(e.user_id) ?? byUser.set(e.user_id, []).get(e.user_id)).push([+new Date(e.started_at) - sliceS * 1000, +new Date(e.ended_at) + sliceS * 1000]); });
   return (actions ?? []).flatMap(a => {
     const min = Number(minutes[a.action]) || 0;
-    if (!min || (a.user_id && exclude.includes(a.user_id))) return [];
+    if (!min || (a.user_id && exclude.includes(a.user_id)) || (a.ref && skip.has(a.ref))) return [];
     const t = +new Date(a.at);
     if (a.user_id && (byUser.get(a.user_id) ?? []).some(([s, e]) => t >= s && t <= e)) return [];
     return [{ ...a, seconds: min * 60, phase: actionPhase(a.action) }];

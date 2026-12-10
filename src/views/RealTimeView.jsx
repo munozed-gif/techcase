@@ -107,7 +107,7 @@ export function RealTimeView({ auth }) {
   }, [auth?.isAdmin, dateFrom, dateTo]);
 
   const minutes = useMemo(() => ({ ...(data.cfg?.action_minutes ?? {}), ...minutesEdit }), [data.cfg, minutesEdit]);
-  const estimated = useMemo(() => estimateActions(data.actions, { minutes, exclude: data.cfg?.exclude_users ?? [], measured: data.events, sliceS: Number(data.cfg?.slice_s) || 30 }), [data, minutes]);
+  const estimated = useMemo(() => estimateActions(data.actions, { minutes, exclude: data.cfg?.exclude_users ?? [], excludeRefs: data.cfg?.exclude_refs ?? [], measured: data.events, sliceS: Number(data.cfg?.slice_s) || 30 }), [data, minutes]);
   const reports = useMemo(() => data.cases.map(c => {
     const ev = data.events.filter(e => e.case_id === c.id);
     const rep = buildCaseReport(ev, data.acts.filter(a => a.case_id === c.id), data.entries.filter(e => e.case_id === c.id),
