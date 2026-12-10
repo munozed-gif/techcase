@@ -13,7 +13,7 @@ import { LIFECYCLE_PRESETS, DEFAULT_ACTIVITY_PHASES, SAP_AREAS, INDUSTRY_AREAS, 
 import { SLA_PRESETS } from "../components/CreateCaseWizard.jsx";
 
 function LifecycleSettingsView({ auth }) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const { templates, loadingTmpl, fetchTemplates } = useLifecycleTemplates();
   const [selected, setSelected] = useState(null);
   const [editStages, setEditStages] = useState([]);
@@ -146,6 +146,7 @@ function LifecycleSettingsView({ auth }) {
 
   const ALL_TABS = [
     { id: "detail",       label: t("lc.tab_detail") },
+    { id: "status",       label: lang === "es" ? "Estatus" : "Status" },
     { id: "activities",   label: t("lc.tab_activities") },
     { id: "milestones",   label: t("lc.tab_milestones") },
     { id: "comments",     label: t("lc.tab_comments") },
@@ -153,10 +154,12 @@ function LifecycleSettingsView({ auth }) {
     { id: "documents",    label: t("lc.tab_docs") },
     { id: "time",         label: t("lc.tab_time") },
     { id: "applications", label: t("lc.tab_applicants") },
+    { id: "hh_proposals", label: t("case.tab_hh_proposals") },
     { id: "lifecycle",    label: t("lc.tab_lifecycle") },
     { id: "spec",         label: t("lc.tab_spec") },
-    { id: "implementation", label: "SAP Implementation" },
-    { id: "transport",      label: "Transports" },
+    { id: "implementation", label: t("sap.impl_tab_title") },
+    { id: "transport",      label: t("sap.tab_transport") },
+    { id: "audit_log",      label: t("case.tab_audit_log") },
   ];
 
   const ACTION_RULES = [
