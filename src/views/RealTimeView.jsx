@@ -16,7 +16,7 @@ const TXT = {
     vsStd: "Real / Est.", vsArena: "Real / Arena", events: "Eventos", activity: "Actividad", type: "Tipo de objeto", n: "Act.",
     byType: "Por tipo de objeto (factor real ÷ estimado)", noData: "Aún no hay tiempo medido en este periodo. Se registra al usar la plataforma o correr procesos automáticos.",
     leftover: "Sin actividad", longDays: "Días del consultor sobre el umbral (revisar)", hours: "horas", user: "Usuario", day: "Día",
-    save: "Guardar en actividades", subtotal: "Subtotal", expandAll: "Expandir todo", collapseAll: "Contraer todo", saved: "Guardado", progress: "Avance", phaseShare: "+ fase", measuredSince: "Medición desde", recon: "incluye {n} eventos reconstruidos (duración estimada en parte)",
+    save: "Guardar en actividades", subtotal: "Subtotal", expandAll: "Expandir todo", collapseAll: "Contraer todo", phase: "Fase", groupBy: "Agrupar por", byTypeOpt: "Tipo de objeto", byPhaseOpt: "Fase", byPhaseTypeOpt: "Fase y tipo de objeto", saved: "Guardado", progress: "Avance", phaseShare: "+ fase", measuredSince: "Medición desde", recon: "incluye {n} eventos reconstruidos (duración estimada en parte)",
     includeEst: "Incluir tiempo estimado del consultor por acciones", consEst: "Cons. est.", actionsT: "Tiempo estimado del consultor por acciones en la plataforma",
     actionsSub: "Minutos por acción (configurables). No se cuenta una acción si la persona ya tiene tiempo activo medido en ese momento, ni las de cuentas de automatización.",
     action: "Acción", count: "Veces", counted: "Contadas", minutes: "Min. c/u", estH: "Horas est.", saveMin: "Guardar minutos",
@@ -31,7 +31,7 @@ const TXT = {
     vsStd: "Real / Std", vsArena: "Real / Arena", events: "Events", activity: "Activity", type: "Object type", n: "Act.",
     byType: "By object type (factor real ÷ estimate)", noData: "No measured time in this period yet. It is recorded when the platform is used or automatic runs execute.",
     leftover: "No activity", longDays: "Consultant days above the threshold (review)", hours: "hours", user: "User", day: "Day",
-    save: "Save to activities", subtotal: "Subtotal", expandAll: "Expand all", collapseAll: "Collapse all", saved: "Saved", progress: "Progress", phaseShare: "+ phase", measuredSince: "Measured since", recon: "includes {n} reconstructed events (duration partly estimated)",
+    save: "Save to activities", subtotal: "Subtotal", expandAll: "Expand all", collapseAll: "Collapse all", phase: "Phase", groupBy: "Group by", byTypeOpt: "Object type", byPhaseOpt: "Phase", byPhaseTypeOpt: "Phase and object type", saved: "Saved", progress: "Progress", phaseShare: "+ phase", measuredSince: "Measured since", recon: "includes {n} reconstructed events (duration partly estimated)",
     includeEst: "Include estimated consultant time from actions", consEst: "Cons. est.", actionsT: "Estimated consultant time from platform actions",
     actionsSub: "Minutes per action (configurable). An action is not counted when the person already has measured active time at that moment, nor for automation accounts.",
     action: "Action", count: "Count", counted: "Counted", minutes: "Min. each", estH: "Est. hours", saveMin: "Save minutes",
@@ -39,6 +39,10 @@ const TXT = {
     mode: "Mode", current: "Current factor", done: "Completed act.", withCons: "With consultant time", machineRatio: "Machine ÷ standard", measured: "Real ÷ standard", proposed: "Proposed",
     approve: "Approve", approved: "Approved", needCons: "Not enough data: consultant time must be measured on at least 3 completed activities", confirmApprove: "Apply factor {f} to mode {m} (was {c})? It affects new Arena estimates.", history: "Approved changes",
   },
+};
+const PHASE_LABEL = {
+  es: { design: "Diseño", development: "Desarrollo", test: "Pruebas", other: "Otras" },
+  en: { design: "Design", development: "Development", test: "Test", other: "Other" },
 };
 const TYPE_LABEL = {
   es: { rap_bo: "BO RAP", service: "Servicio OData / API", fiori: "App Fiori", cds: "Vista CDS", message_class: "Clase de mensajes", class: "Clase ABAP", table: "Tabla", ddic: "Dominio / elemento", program: "Programa / reporte", transaction: "Transacción", app_log: "Objeto de log", authorization: "Autorización", job: "Job", configuration: "Configuración", design: "Diseño", test: "Pruebas", other: "Otro" },
@@ -64,6 +68,7 @@ export function RealTimeView({ auth }) {
   const { lang } = useT();
   const L = TXT[lang] ?? TXT.es;
   const TL = TYPE_LABEL[lang] ?? TYPE_LABEL.es;
+  const PL = PHASE_LABEL[lang] ?? PHASE_LABEL.es;
   const [dateFrom, setDateFrom] = useState(() => iso(new Date(Date.now() - 90 * 864e5)));
   const [dateTo, setDateTo] = useState(() => iso(new Date()));
   const [spread, setSpread] = useState(true);
@@ -74,6 +79,7 @@ export function RealTimeView({ auth }) {
   const [data, setData] = useState({ events: [], actions: [], cases: [], acts: [], entries: [], users: [], cfg: {}, estRaw: {}, changes: [] });
   const [open, setOpen] = useState(null);
   const [openTypes, setOpenTypes] = useState(() => new Set());
+  const [groupBy, setGroupBy] = useState("type");   // type | phase | phase_type
   const toggleType = k => setOpenTypes(prev => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const [saving, setSaving] = useState(null);
   const [savedAt, setSavedAt] = useState({});
@@ -179,25 +185,53 @@ export function RealTimeView({ auth }) {
   }
 
   // Groups of activities by object type (in task order), with subtotals; progress weighted by standard hours.
-  function groupRows(rows) {
+  function groupRows(rows, keyOf = a => a.type) {
     const m = new Map();
     rows.forEach(a => {
-      const g = m.get(a.type) ?? { type: a.type, rows: [], std: 0, arena: 0, logged: 0, machine_s: 0, consultant_s: 0, spread_s: 0, real_h: 0, prog: 0 };
+      const key = keyOf(a);
+      const g = m.get(key) ?? { key, rows: [], std: 0, arena: 0, logged: 0, machine_s: 0, consultant_s: 0, spread_s: 0, real_h: 0, prog: 0 };
       g.rows.push(a); g.std += a.std; g.arena += a.arena; g.logged += a.logged; g.machine_s += a.machine_s;
       g.consultant_s += a.consultant_s; g.spread_s += a.spread_s; g.real_h += a.real_h;
       g.prog += a.std * (a.status === "completed" ? 100 : Number(a.progress) || 0);
-      m.set(a.type, g);
+      m.set(key, g);
     });
     return [...m.values()].map(g => ({ ...g, progress: g.std ? g.prog / g.std : 0 }));
   }
+  const PHASE_ORDER = { design: 0, development: 1, test: 2, other: 3 };
+  // Top-level groups of a case for the chosen grouping (phase groups in phase order).
+  function topGroups(rows) {
+    if (groupBy === "type") return groupRows(rows, a => a.type);
+    return groupRows(rows, a => a.phase).sort((x, y) => (PHASE_ORDER[x.key] ?? 9) - (PHASE_ORDER[y.key] ?? 9));
+  }
+  function groupKeys(r) {
+    return topGroups(r.rep.rows).flatMap(g => [r.c.id + "|" + g.key, ...(groupBy === "phase_type" ? groupRows(g.rows, a => a.type).map(t => r.c.id + "|" + g.key + "|" + t.key) : [])]);
+  }
   function setTypesOpen(r, on) {
-    setOpenTypes(prev => { const n = new Set(prev); groupRows(r.rep.rows).forEach(g => { const k = r.c.id + "|" + g.type; on ? n.add(k) : n.delete(k); }); return n; });
+    setOpenTypes(prev => { const n = new Set(prev); groupKeys(r).forEach(k => on ? n.add(k) : n.delete(k)); return n; });
   }
 
   if (!auth?.isAdmin) return null;
   const th = "text-right px-2 py-2 text-[11px] font-semibold text-gray-500 uppercase whitespace-nowrap";
   const td = "text-right px-2 py-2 tabular-nums whitespace-nowrap";
   const ratio = (real, est) => est > 0 && real > 0 ? real / est : null;
+  const PAD = ["pl-3", "pl-8", "pl-14"];
+  const groupRow = (g, k, label, isOpen, level) => (
+    <tr key={k} className={(level ? "bg-gray-50/30" : "bg-gray-50/50") + " cursor-pointer hover:bg-gray-100/60 font-medium"} onClick={() => toggleType(k)}>
+      <td className={"pr-3 py-1.5 " + PAD[level]}><span className="inline-flex items-center gap-1">{isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}{label} <span className="text-gray-400 font-normal">({g.rows.length})</span></span></td>
+      <td className="px-3 py-1.5 text-gray-400 font-normal">{L.subtotal}</td>
+      <td className={td}>{g.std > 0 ? `${Math.round(g.progress)}%` : "—"}</td>
+      <td className={td}>{h(g.std)}</td><td className={td}>{h(g.arena)}</td><td className={td}>{h(g.logged)}</td>
+      <td className={td}>{h(g.machine_s / 3600)}</td><td className={td}>{h(g.consultant_s / 3600)}</td>{spread && <td className={td}>{h(g.spread_s / 3600)}</td>}
+      <td className={td + " font-semibold text-blue-700"}>{h(g.real_h)}</td><td className={td}>{pct(ratio(g.real_h, g.std))}</td><td className={td}>{pct(ratio(g.real_h, g.arena))}</td>
+    </tr>);
+  const actRow = (a, level) => (
+    <tr key={a.id} className={a.real_h > 0 ? "" : "text-gray-400"}>
+      <td className={"pr-3 py-1.5 " + PAD[level]}>{a.task_no}. {a.title}</td><td className="px-3 py-1.5">{groupBy === "type" ? (PL[a.phase] ?? a.phase) : (TL[a.type] ?? a.type)}</td>
+      <td className={td}>{a.status === "completed" ? "100%" : a.progress != null ? `${a.progress}%` : "—"}</td>
+      <td className={td}>{h(a.std)}</td><td className={td}>{h(a.arena)}</td><td className={td}>{h(a.logged)}</td>
+      <td className={td}>{h(a.machine_s / 3600)}</td><td className={td}>{h(a.consultant_s / 3600)}</td>{spread && <td className={td}>{h(a.spread_s / 3600)}</td>}
+      <td className={td + " font-semibold text-blue-700"}>{h(a.real_h)}</td><td className={td}>{pct(ratio(a.real_h, a.std))}</td><td className={td}>{pct(ratio(a.real_h, a.arena))}</td>
+    </tr>);
 
   return (
     <div className="space-y-5">
@@ -210,6 +244,8 @@ export function RealTimeView({ auth }) {
         <label className="text-xs text-gray-500">{L.from}<input type="date" className="block mt-1 border rounded-lg px-2 py-1 text-sm" value={dateFrom} onChange={e => setDateFrom(e.target.value)} /></label>
         <label className="text-xs text-gray-500">{L.to}<input type="date" className="block mt-1 border rounded-lg px-2 py-1 text-sm" value={dateTo} onChange={e => setDateTo(e.target.value)} /></label>
         <label className="flex items-center gap-2 text-sm text-gray-600 ml-2"><input type="checkbox" checked={spread} onChange={e => setSpread(e.target.checked)} />{L.spread}</label>
+        <label className="text-xs text-gray-500">{L.groupBy}<select className="block mt-1 border rounded-lg px-2 py-1 text-sm" value={groupBy} onChange={e => setGroupBy(e.target.value)}>
+          <option value="type">{L.byTypeOpt}</option><option value="phase">{L.byPhaseOpt}</option><option value="phase_type">{L.byPhaseTypeOpt}</option></select></label>
         <label className="flex items-center gap-2 text-sm text-gray-600 ml-2"><input type="checkbox" checked={includeEst} onChange={e => setIncludeEst(e.target.checked)} />{L.includeEst}</label>
       </div>
 
@@ -248,34 +284,24 @@ export function RealTimeView({ auth }) {
                       <table className="w-full text-xs rounded-xl overflow-hidden border border-gray-100">
                         <thead><tr className="border-b border-gray-100">
                           <th className="text-left px-3 py-2 text-[11px] font-semibold text-gray-500 uppercase">{L.activity}</th>
-                          <th className="text-left px-3 py-2 text-[11px] font-semibold text-gray-500 uppercase">{L.type}</th>
+                          <th className="text-left px-3 py-2 text-[11px] font-semibold text-gray-500 uppercase">{groupBy === "type" ? L.phase : L.type}</th>
                           <th className={th}>{L.progress}</th><th className={th}>{L.std}</th><th className={th}>{L.arena}</th><th className={th}>{L.logged}</th>
                           <th className={th}>{L.machine}</th><th className={th}>{L.consultant}</th>{spread && <th className={th}>{L.phaseShare}</th>}<th className={th}>{L.real}</th><th className={th}>{L.vsStd}</th><th className={th}>{L.vsArena}</th>
                         </tr></thead>
                         <tbody className="divide-y divide-gray-50">
-                          {groupRows(r.rep.rows).map(g => {
-                            const k = r.c.id + "|" + g.type; const gOpen = openTypes.has(k);
-                            return [
-                              <tr key={k} className="bg-gray-50/50 cursor-pointer hover:bg-gray-100/60 font-medium" onClick={() => toggleType(k)}>
-                                <td className="px-3 py-1.5"><span className="inline-flex items-center gap-1">{gOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}{TL[g.type] ?? g.type} <span className="text-gray-400 font-normal">({g.rows.length})</span></span></td>
-                                <td className="px-3 py-1.5 text-gray-400 font-normal">{L.subtotal}</td>
-                                <td className={td}>{g.std > 0 ? `${Math.round(g.progress)}%` : "—"}</td>
-                                <td className={td}>{h(g.std)}</td><td className={td}>{h(g.arena)}</td><td className={td}>{h(g.logged)}</td>
-                                <td className={td}>{h(g.machine_s / 3600)}</td><td className={td}>{h(g.consultant_s / 3600)}</td>{spread && <td className={td}>{h(g.spread_s / 3600)}</td>}
-                                <td className={td + " font-semibold text-blue-700"}>{h(g.real_h)}</td><td className={td}>{pct(ratio(g.real_h, g.std))}</td><td className={td}>{pct(ratio(g.real_h, g.arena))}</td>
-                              </tr>,
-                              ...(gOpen ? g.rows.map(a => (
-                                <tr key={a.id} className={a.real_h > 0 ? "" : "text-gray-400"}>
-                                  <td className="px-3 py-1.5 pl-8">{a.task_no}. {a.title}</td><td className="px-3 py-1.5">{TL[a.type] ?? a.type}</td>
-                                  <td className={td}>{a.status === "completed" ? "100%" : a.progress != null ? `${a.progress}%` : "—"}</td>
-                                  <td className={td}>{h(a.std)}</td><td className={td}>{h(a.arena)}</td><td className={td}>{h(a.logged)}</td>
-                                  <td className={td}>{h(a.machine_s / 3600)}</td><td className={td}>{h(a.consultant_s / 3600)}</td>{spread && <td className={td}>{h(a.spread_s / 3600)}</td>}
-                                  <td className={td + " font-semibold text-blue-700"}>{h(a.real_h)}</td><td className={td}>{pct(ratio(a.real_h, a.std))}</td><td className={td}>{pct(ratio(a.real_h, a.arena))}</td>
-                                </tr>)) : []),
-                            ];
+                          {topGroups(r.rep.rows).flatMap(g => {
+                            const k = r.c.id + "|" + g.key; const gOpen = openTypes.has(k);
+                            const label = groupBy === "type" ? (TL[g.key] ?? g.key) : (PL[g.key] ?? g.key);
+                            const inner = !gOpen ? [] : groupBy === "phase_type"
+                              ? groupRows(g.rows, a => a.type).flatMap(t => {
+                                  const tk = k + "|" + t.key; const tOpen = openTypes.has(tk);
+                                  return [groupRow(t, tk, TL[t.key] ?? t.key, tOpen, 1), ...(tOpen ? t.rows.map(a => actRow(a, 2)) : [])];
+                                })
+                              : g.rows.map(a => actRow(a, 1));
+                            return [groupRow(g, k, label, gOpen, 0), ...inner];
                           })}
                           {Object.entries(r.rep.leftover_h).filter(([, v]) => v > 0).map(([ph, v]) => (
-                            <tr key={ph} className="text-gray-500 italic"><td className="px-3 py-1.5" colSpan={spread ? 9 : 8}>{L.leftover} ({ph})</td><td className={td}>{h(v)}</td><td colSpan={2} /></tr>))}
+                            <tr key={ph} className="text-gray-500 italic"><td className="px-3 py-1.5" colSpan={spread ? 9 : 8}>{L.leftover} ({PL[ph] ?? ph})</td><td className={td}>{h(v)}</td><td colSpan={2} /></tr>))}
                         </tbody>
                       </table>
                     </td></tr>,
