@@ -1,5 +1,6 @@
 import { BRAND_MARK_HTML } from "./brand.js";
 import { supabase } from "./supabase.js";
+import { recordEffort, phaseForFeature } from "./effort.js";
 
 // ── Notification helpers ─────────────────────────────────────
 async function notify(userId, title, body, type = 'general') {
@@ -229,6 +230,7 @@ async function callClaude({ system, messages, max_tokens = 2048, model = 'claude
   // Connection lost (screen locked, app in background, network change): wait until the page is
   // usable again and retry, up to 3 times, instead of failing every spec generated in parallel.
   let res;
+  const _effortStart = Date.now();
   for (let attempt = 0; ; attempt++) {
     try {
       await _whenUsable();
@@ -264,6 +266,16 @@ async function callClaude({ system, messages, max_tokens = 2048, model = 'claude
     const e = await readJson(); throw new Error(e.error?.message || `Claude API error (${res.status})`);
   }
   const data = await readJson();
+  try {
+    const u = data?.usage ?? {};
+    const isSession = /session/i.test(String(data?.model ?? ''));
+    recordEffort({
+      kind: 'ai:' + (feature ?? 'other'), category: 'machine', source: isSession ? 'session' : 'platform',
+      phase: phaseForFeature(feature), case_id: caseId ?? _aiContext.caseId ?? null, project_id: projectId ?? _aiContext.projectId ?? null,
+      started_at: _effortStart, ended_at: Date.now(), model: data?.model ?? model,
+      tokens: (u.input_tokens ?? 0) + (u.output_tokens ?? 0) || null,
+    });
+  } catch (_) {}
   // Callers that must know whether the answer was cut (e.g. generated source code) get the stop reason.
   try { onStop?.(data?.stop_reason ?? null, data?.usage ?? null); } catch (_) {}
   // The answer can hold thinking, text and tool blocks. With live SAP tools (MCP) it reads

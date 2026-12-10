@@ -34,6 +34,7 @@ import { fmtDate, fmt } from "../lib/uiUtils.jsx";
 import { PackageCheckCard } from "./PackageCheckCard.jsx";
 import { EnvUsesCard, EnvUseChecks } from "./SapEnvUses.jsx";
 import { envForUse, publishEnvFor } from "../lib/sapEnvUses.js";
+import { effortFetch } from "../lib/effort.js";
 import { getLifecycleStages, withProposalStage } from "../lib/businessConstants.js";
 import { useLifecycleTemplates } from "../hooks/useLifecycleHooks.js";
 import { loadCustomerDirectory, saveCustomerContacts } from "../lib/customerDirectory.js";
@@ -1112,7 +1113,7 @@ async function sapWriteSourceDetail(config, objectType, objectName, source, tran
     const retries = Math.max(0, Math.min(5, Math.floor(Number(opts.retries) || 0)));
     for (let attempt = 0; ; attempt++) {
     try {
-      const r = await fetch('/api/adt-write', {
+      const r = await effortFetch({ kind: opts.deleteObject ? 'sap:delete' : (createOnly ? 'sap:create' : 'sap:write'), object_name: (opts.adtName || objectName || '').toUpperCase() || null, case_id: opts.caseId || undefined }, '/api/adt-write', {
         method: 'POST',
         // /api/adt-write forwards the app token to the bridge, which requires it
         headers: { 'Content-Type': 'application/json', ...(await bridgeAuthHeaders()) },
@@ -1306,7 +1307,7 @@ async function sapActivateGroup(config, { caseId, objects, publish = [], timeout
   const base = proxyUrl?.replace(/\/sap-proxy\/?$/, '');
   if (!base || base.includes('/api/sap-proxy')) return { ok: false, error: 'the RAP group activation needs the ADT bridge (MCP type abap-adt)' };
   try {
-    const r = await fetch('/api/adt-write', {
+    const r = await effortFetch({ kind: publish.length ? 'sap:publish' : 'sap:activate', object_name: objects[0]?.name ?? null, case_id: caseId || undefined, meta: { objects: objects.length } }, '/api/adt-write', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(await bridgeAuthHeaders()) },
       body: JSON.stringify({

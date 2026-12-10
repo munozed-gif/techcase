@@ -72,6 +72,7 @@ import { resolveGate, caseValidationScope } from "../lib/validationPolicies.js";
 import { applyArenaEstimate, arenaHours, estimateTotals, IMPL_MODE_LABEL, SENIORITY_LABEL, SENIORITY_LEVELS, estimationFactors } from "../lib/estimation.js";
 import { caseEstimationContext, activeAssignment } from "../lib/estimationContext.js";
 import { setAiContext } from "../lib/utils.js";
+import { setEffortContext, startActivityTracker, flushEffort } from "../lib/effort.js";
 import { CaseCostsTab } from "../components/CaseCostsTab.jsx";
 import { TimeRangeFields } from "../components/ui.jsx";
 import { Coins } from "lucide-react";
@@ -200,6 +201,13 @@ function CaseDetail({ caseData: caseDataProp, auth, onStatusChange, onDelete, on
   useEffect(() => {
     setAiContext({ caseId: caseData.id, projectId: caseData.project_id ?? null });
     return () => setAiContext(null);
+  }, [caseData.id, caseData.project_id]);
+
+  // Real effort tracking: consultant active time is attributed to this case and the tab on screen.
+  useEffect(() => {
+    startActivityTracker();
+    setEffortContext({ caseId: caseData.id, projectId: caseData.project_id ?? null, activityId: null, objectName: null });
+    return () => { setEffortContext({ caseId: null, projectId: null, tab: null, activityId: null, objectName: null }); flushEffort(); };
   }, [caseData.id, caseData.project_id]);
 
   // ── Arena estimate: recalculate from the standard hours (no AI call) ──
@@ -2740,6 +2748,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
     const tid = setTimeout(() => { carouselScrolling.current = false; }, 600);
     return () => clearTimeout(tid);
   }, [activeTab]);
+  useEffect(() => { setEffortContext({ tab: activeTab, objectName: null, activityId: null }); }, [activeTab]);
 
   // Sub-case drill-down: render sub-case as full CaseDetail with back button
   if (drillDownCase) {

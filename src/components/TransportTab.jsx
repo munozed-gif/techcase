@@ -13,6 +13,7 @@ import { resolvePolicies } from "../lib/validationPolicies.js";
 import { TRANSPORT_ENV_DEFAULTS } from "../lib/sapPipelineDefaults.js";
 import { packageCheckPolicy, packageCheckTargets } from "../lib/sapPackageCheck.js";
 import { PackageCheckCard, runPackageCheck } from "./PackageCheckCard.jsx";
+import { effortFetch } from "../lib/effort.js";
 
 // ── Release a transport in SAP (ADT CTS) through the ADT bridge ─────────
 // Importing into QA/PRD is not possible through ADT (it needs STMS/tp on the target
@@ -25,7 +26,7 @@ async function sapReleaseTransport(env, transport, scope = {}) {
     const { data } = await supabase.from('system_settings').select('value').eq('key', 'adt_bridge_tunnel_url').maybeSingle();
     if (typeof data?.value === 'string' && data.value.trim()) bridgeUrl = data.value.trim().replace(/\/$/, '');
   } catch { /* keep the saved URL */ }
-  const r = await fetch('/api/adt-write', {
+  const r = await effortFetch({ kind: 'sap:release', object_name: transport ?? null, case_id: scope.caseId || undefined, project_id: scope.projectId || undefined }, '/api/adt-write', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(await bridgeAuthHeaders()) },
     body: JSON.stringify({
