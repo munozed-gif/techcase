@@ -17,7 +17,7 @@ import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
 import { callClaude, buildEmailHtml, sendEmail, logEvent, publicAppOrigin } from "../lib/utils.js";
 import { costConfig, caseCurrency, fmtMoney, COMMON_CURRENCIES, fromUsd } from "../lib/costs.js";
 import {
-  PROPOSAL_STATUS_META, OPEN_PROPOSAL_STATUSES, DEFAULT_COMMERCIALS, computeTotals, investmentMarkdown,
+  PROPOSAL_STATUS_META, OPEN_PROPOSAL_STATUSES, DEFAULT_COMMERCIALS, computeTotals, investmentMarkdown, caseReuse,
   mergeInvestment, buildProposalHtml, htmlToText, caseHours, specHoursFromNotes, preliminaryInfo, caseAnnexInfo, cleanCoreAnnexMarkdown, assumptionsAnnexMarkdown,
 } from "../lib/proposals.js";
 import { deckPrompt, parseDeck, buildDeckHtml, introSlides } from "../lib/proposalDeck.js";
@@ -53,6 +53,7 @@ export function ProjectProposalsTab({ project, auth }) {
   const [docs, setDocs] = useState({});       // caseId → documents
   const [assigned, setAssigned] = useState(new Set());
   const [qLinks, setQLinks] = useState({});   // caseId → token of the online questions page
+  const [reuse, setReuse] = useState({});     // caseId → active reuse approval (admin-approved, from the reuse analysis)
   const [customer, setCustomer] = useState(null);
   const [partner, setPartner] = useState(null);
   const [profileRate, setProfileRate] = useState(null); // author's consultant-profile hourly rate (USD)
@@ -102,6 +103,10 @@ export function ProjectProposalsTab({ project, auth }) {
         for (const l of ql ?? []) if (!latest[l.case_id] && l.status !== "answered" && (!l.expires_at || new Date(l.expires_at) > new Date())) latest[l.case_id] = l.token;
         setQLinks(latest);
       }
+      if (ids.length) {
+        const { data: ra } = await supabase.from("case_reuse_approvals").select("*").in("case_id", ids).is("revoked_at", null);
+        setReuse(Object.fromEntries((ra ?? []).map(r => [r.case_id, r])));
+      }
       setCustomer(cust.data ?? null);
       setPartner(part.data ?? null);
     } catch (e) { setError(e.message); }
@@ -130,7 +135,7 @@ export function ProjectProposalsTab({ project, auth }) {
 
   const open = proposals.find(p => p.id === openId);
   const catalog = useMemo(() => resolveCatalog(partner?.service_plans ?? null, ss.settings?.service_plans_default ?? null), [partner, ss.settings]);
-  const ctx = { project, auth, cfg, cases, acts, specs, docs, assigned, qLinks, customer, partner, proposals, L, es, lang, settings: ss.settings, profileRate, catalog };
+  const ctx = { project, auth, cfg, cases, acts, specs, docs, assigned, qLinks, reuse, customer, partner, proposals, L, es, lang, settings: ss.settings, profileRate, catalog };
 
   if (loading) return <div className="py-10 flex justify-center"><Loader2 className="animate-spin text-gray-400" /></div>;
 
@@ -203,7 +208,7 @@ function Banner({ children, tone = "red" }) {
 
 // ─── Editor ────────────────────────────────────────────────────────────────
 function ProposalEditor({ proposal, ctx, onBack, onChange, onOpen }) {
-  const { project, auth, cfg, cases, acts, specs, docs, assigned, qLinks, customer, partner, proposals, L, es, settings, catalog } = ctx;
+  const { project, auth, cfg, cases, acts, specs, docs, assigned, qLinks, reuse, customer, partner, proposals, L, es, settings, catalog } = ctx;
   const [p, setP] = useState(proposal);
   const [step, setStep] = useState(proposal.status === "draft" ? (proposal.html ? "send" : proposal.case_ids.length ? "sources" : "cases") : "view");
   const [busy, setBusy] = useState(null);
@@ -245,9 +250,11 @@ function ProposalEditor({ proposal, ctx, onBack, onChange, onOpen }) {
   const proposalType = commercials.proposalType || "cases";   // 'cases' (hourly) | 'plan' (UE) | 'on_demand'
   const isService = proposalType !== "cases";
   const prelimOf = id => preliminaryInfo(specs[id]?.notes);
-  const caseTotals = useMemo(() => computeTotals(propCases.map(c => ({ ...c, activities: acts[c.id] ?? [], specHours: specHoursOf(c.id), prelim: prelimOf(c.id) })), commercials, cfg, p.currency),
+  const refOf = id => { const t = cases.find(c => c.id === id)?.title ?? ""; return (t.match(/^[A-Z]{1,6}-[A-Z0-9-]*\d+/) ?? [t])[0]; };
+  const reuseOf = id => caseReuse(reuse?.[id], specs[id]?.content ?? null, refOf);
+  const caseTotals = useMemo(() => computeTotals(propCases.map(c => ({ ...c, activities: acts[c.id] ?? [], specHours: specHoursOf(c.id), prelim: prelimOf(c.id), reuse: reuseOf(c.id) })), commercials, cfg, p.currency),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [p.case_ids, p.commercials, p.currency, cfg, acts]);
+    [p.case_ids, p.commercials, p.currency, cfg, acts, reuse, specs]);
   const totals = useMemo(() => {
     if (!isService) return caseTotals;
     // Selected cases are the starting backlog: their estimated hours are consumed from the plan.
@@ -856,7 +863,7 @@ Rules: NEVER write prices, rates, amounts or hours (the platform adds the hours)
 
       {/* 3 · Commercial terms */}
       {isDraft && step === "terms" && (
-        <TermsStep p={p} setP={setP} totals={totals} propCases={propCases} cfg={cfg} L={L} lang={lang} profileRate={ctx.profileRate}
+        <TermsStep p={p} setP={setP} totals={totals} propCases={propCases} reuseOf={reuseOf} cfg={cfg} L={L} lang={lang} profileRate={ctx.profileRate}
           catalog={catalog} busy={busy === "terms"}
           onBack={() => setStep(propCases.length ? "sources" : "cases")}
           onNext={async () => { setBusy("terms"); try { await save({ commercials: p.commercials, currency: p.currency, language: p.language, totals }); setStep("document"); } catch (e) { setError(e.message); } setBusy(null); }} />
@@ -1384,7 +1391,7 @@ function ServiceTermsStep({ p, setP, totals, propCases, catalog, L, lang, busy, 
   );
 }
 
-function CaseTermsStep({ p, setP, totals, propCases, cfg, L, lang, profileRate, busy, onBack, onNext, typeSelector }) {
+function CaseTermsStep({ p, setP, totals, propCases, reuseOf = () => null, cfg, L, lang, profileRate, busy, onBack, onNext, typeSelector }) {
   const c = { ...DEFAULT_COMMERCIALS, ...(p.commercials ?? {}) };
   const setC = patch => setP(prev => ({ ...prev, commercials: { ...c, ...patch } }));
   const profileRateConv = profileRate ? Math.round(fromUsd(profileRate, p.currency, cfg) * 100) / 100 : null;
@@ -1493,8 +1500,8 @@ function CaseTermsStep({ p, setP, totals, propCases, cfg, L, lang, profileRate, 
             </tr>
           </thead>
           <tbody>
-            {totals.lines.map(l => (
-              <tr key={l.id} className="border-b border-gray-50">
+            {totals.lines.map(l => [
+              <tr key={l.id} className={l.reuseStandard ? "" : "border-b border-gray-50"}>
                 <td className="py-2 pr-3 text-gray-900">{l.title}<span className="text-xs text-gray-400 ml-1">· {l.seniority}</span>{(l.hoursSource === "specC" || l.hoursSource === "specA") && <span className="text-[10px] text-amber-600 ml-1">· {l.hoursSource === "specC" ? "Spec C" : "Spec A"}</span>}</td>
                 <td className="py-2 pr-3 text-right">{l.hoursStandard}</td>
                 <td className="py-2 pr-3 text-right text-blue-600 font-medium">{l.hoursArena}</td>
@@ -1506,8 +1513,18 @@ function CaseTermsStep({ p, setP, totals, propCases, cfg, L, lang, profileRate, 
                 </td>
                 <td className={`py-2 pr-3 text-right ${c.basis === "standard" ? "font-semibold text-gray-900" : "text-gray-500"}`}>{m(l.stdAmount)}</td>
                 <td className={`py-2 text-right ${c.basis === "arena" ? "font-semibold text-gray-900" : "text-gray-500"}`}>{m(l.arenaAmount)}</td>
-              </tr>
-            ))}
+              </tr>,
+              !!l.reuseStandard && (
+                <tr key={l.id + "-reuse"} className="border-b border-gray-50 text-emerald-700 text-xs">
+                  <td className="pb-2 pr-3 pl-4">↳ {L("Reuse", "Reutilización")}{l.reuseFrom?.length ? ` · ${L("from", "de")} ${l.reuseFrom.join(", ")}` : ""}
+                    <span className="text-gray-400"> · {L(`before ${l.grossStandard} / ${l.grossArena} h`, `antes ${l.grossStandard} / ${l.grossArena} h`)}</span></td>
+                  <td className="pb-2 pr-3 text-right">-{l.reuseStandard}</td>
+                  <td className="pb-2 pr-3 text-right">-{l.reuseArena}</td>
+                  <td />
+                  <td className="pb-2 pr-3 text-right">{c.basis === "standard" ? `-${m(l.reuseAmount)}` : ""}</td>
+                  <td className="pb-2 text-right">{c.basis === "arena" ? `-${m(l.reuseAmount)}` : ""}</td>
+                </tr>),
+            ])}
           </tbody>
         </table>
         <div className="mt-3 ml-auto max-w-xs text-sm space-y-1">
@@ -1519,6 +1536,18 @@ function CaseTermsStep({ p, setP, totals, propCases, cfg, L, lang, profileRate, 
           {totals.savings > 0 && <p className="text-xs text-emerald-600 text-right">{L("Arena saving vs standard", "Ahorro Arena vs estándar")}: {m(totals.savings)}</p>}
         </div>
       </div>
+      {propCases.some(cs => reuseOf(cs.id)) && (() => {
+        const outdated = propCases.filter(cs => reuseOf(cs.id)?.outdated);
+        return (
+          <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 space-y-1">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={c.applyReuse !== false} onChange={e => setC({ applyReuse: e.target.checked })} />
+              {L("Apply the approved reuse (objects already developed or planned in related cases)", "Aplicar la reutilización aprobada (objetos ya desarrollados o planeados en casos relacionados)")}
+            </label>
+            {outdated.length > 0 && <p className="text-amber-700">{L(`Not applied to ${outdated.map(x => x.title).join(", ")}: the spec changed after the reuse was approved. An admin must approve it again (Reuse).`,
+              `No se aplica a ${outdated.map(x => x.title).join(", ")}: la spec cambió después de aprobar la reutilización. Un administrador debe aprobarla de nuevo (Reutilización).`)}</p>}
+          </div>);
+      })()}
       {propCases.some(cs => !totals.cases[cs.id]?.hoursArena) && (
         <div className="mt-3"><Banner tone="amber">{L("Some cases have no activity plan, so they count 0 hours. Generate their plan in the case first.", "Algunos casos no tienen plan de actividades y suman 0 horas. Genera primero su plan en el caso.")}</Banner></div>
       )}

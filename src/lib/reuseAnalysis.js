@@ -113,3 +113,29 @@ export function reuseAnalysis(target, related, settings, cfg = DEFAULT_REUSE) {
     },
   };
 }
+
+// Fingerprint of a spec's content: an approval only applies while the spec is unchanged.
+export function specHash(s) {
+  s = String(s ?? '');
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36) + ':' + s.length;
+}
+
+const evidenceRefs = r => r.evidence.map(e => String(e).split(':')[0].trim()).filter(Boolean);
+
+/** Row to store in case_reuse_approvals for the target's analysis (sure saving, plus the conditional one if chosen). */
+export function approvalPayload(target, an, related, includeConditional) {
+  const idOf = Object.fromEntries(related.map(c => [c.ref, c.id]));
+  const rows = an.rows.filter(r => r.saving > 0 && (includeConditional || r.level !== 'planned'));
+  const ids = refs => [...new Set(refs.map(r => idOf[r]).filter(Boolean))];
+  const sure = an.totals.sureSaving, cond = an.totals.conditionalSaving;
+  return {
+    case_id: target.id, include_conditional: !!includeConditional,
+    after_case_ids: includeConditional ? ids(rows.filter(r => r.level === 'planned').flatMap(evidenceRefs)) : [],
+    source_case_ids: ids(rows.flatMap(evidenceRefs)),
+    std_saving: sure + (includeConditional ? cond : 0), spec_dev: an.totals.specDev,
+    sure_saving: sure, conditional_saving: cond, spec_hash: specHash(target.specContent),
+    detail: rows.map(r => ({ name: r.name, kind: r.kind, level: r.level, spec_std: r.specStd, saving: r.saving, evidence: r.evidence })),
+  };
+}

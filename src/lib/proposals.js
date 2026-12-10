@@ -5,6 +5,7 @@ import { compliesFlag } from "./customerSpec.js";
 // case specification documents.
 import { BRAND_MARK_HTML } from "./brand.js";
 import { fromUsd, fmtMoney } from "./costs.js";
+import { specHash } from "./reuseAnalysis.js";
 
 export const PROPOSAL_STATUS_META = {
   draft:             { en: "Draft",             es: "Borrador",            cls: "bg-gray-100 text-gray-700" },
@@ -105,6 +106,17 @@ export function caseHours(activities, specFallback = null) {
   return { standard: round1(standard), arena: round1(arena), activities: acts.length, source: acts.length ? "plan" : null };
 }
 
+/**
+ * Reuse approved by an admin for a case (case_reuse_approvals), as the proposal applies it: null when there is none,
+ * or {outdated: true} when the spec changed after the approval (then it is not applied).
+ */
+export function caseReuse(approval, specContent, refOf = id => id) {
+  if (!approval || approval.revoked_at) return null;
+  const outdated = specContent != null && approval.spec_hash !== specHash(specContent);
+  return { id: approval.id, outdated, std: Number(approval.std_saving) || 0, conditional: !!approval.include_conditional,
+    from: (approval.source_case_ids ?? []).map(refOf).filter(Boolean) };
+}
+
 /** Default hourly rate of a case in the proposal currency (Settings → Costs default rates, USD). */
 export function defaultRate(caseRow, cfg, currency) {
   const sen = caseRow?.expected_seniority || "mid";
@@ -124,7 +136,12 @@ export function computeTotals(cases, commercials, cfg, currency) {
   const out = { cases: {}, lines: [], basis: c.basis, currency };
   let stdSub = 0, arenaSub = 0, hStd = 0, hArena = 0;
   for (const cs of cases ?? []) {
-    const h = caseHours(cs.activities, cs.specHours ?? null);
+    const g = caseHours(cs.activities, cs.specHours ?? null);
+    // Approved reuse (from other cases' objects): standard hours off, Arena hours off in the case's Arena / standard ratio.
+    const ru = c.applyReuse !== false && cs.reuse && !cs.reuse.outdated && cs.reuse.std > 0 && g.standard > 0 ? cs.reuse : null;
+    const reuseStd = ru ? round1(Math.min(g.standard, ru.std)) : 0;
+    const reuseArena = ru ? round1(Math.min(g.arena, reuseStd * (g.arena / g.standard))) : 0;
+    const h = { ...g, standard: round1(g.standard - reuseStd), arena: round1(g.arena - reuseArena) };
     const base = Number(c.baseRate) > 0 ? round2(c.baseRate) : null;
     const rate = c.rateMode === "custom" && c.rates?.[cs.id] != null && c.rates[cs.id] !== ""
       ? round2(c.rates[cs.id])
@@ -134,6 +151,8 @@ export function computeTotals(cases, commercials, cfg, currency) {
     const arenaAmount = round2(h.arena * rate);
     const line = { id: cs.id, title: cs.title, seniority: cs.expected_seniority || "mid", rate,
       hoursStandard: h.standard, hoursArena: h.arena, activities: h.activities, hoursSource: h.source, stdAmount, arenaAmount,
+      grossStandard: g.standard, grossArena: g.arena, reuseStandard: reuseStd, reuseArena, reuseFrom: ru?.from ?? [],
+      reuseAmount: round2((c.basis === "standard" ? reuseStd : reuseArena) * rate),
       preliminary: c.markPreliminary !== false && !!cs.prelim?.preliminary, openQuestions: cs.prelim?.open?.length ?? 0,
       amount: c.basis === "standard" ? stdAmount : arenaAmount };
     out.lines.push(line);
@@ -160,6 +179,8 @@ export function computeTotals(cases, commercials, cfg, currency) {
     ...out,
     standardSubtotal: round2(stdSub), arenaSubtotal: round2(arenaSub), savings: round2(stdSub - arenaSub),
     hoursStandard: round1(hStd), hoursArena: round1(hArena), subtotal: round2(subtotal),
+    reuseStandard: round1(out.lines.reduce((s, l) => s + l.reuseStandard, 0)), reuseArena: round1(out.lines.reduce((s, l) => s + l.reuseArena, 0)),
+    reuseAmount: round2(out.lines.reduce((s, l) => s + l.reuseAmount, 0)),
     contingency, contingencyPrelimOnly: prelimOnly, discount, preTax, tax, total: round2(preTax + tax),
   };
 }
@@ -178,16 +199,26 @@ export function investmentMarkdown(totals, commercials, lang = "en") {
     hdr: "| Caso | Horas estándar | Horas Arena | Tarifa / h | Importe |",
     sub: "Subtotal", cont: "Contingencia", disc: "Descuento", tax: "Impuestos", total: "**Total**",
     cmp: "Comparación de estimaciones", std: "Estimación estándar", arena: "Estimación Arena", save: "Ahorro con Arena",
+    reuse: "Reutilización de desarrollos existentes", reuseOf: "de", reuseCmp: "Ahorro por reutilización (incluido arriba)",
+    reuseNote: "*Reutilización:* en los casos marcados, parte de los objetos ya fueron desarrollados o se desarrollan en otros casos del proyecto; esas horas se descuentan del desarrollo.",
   } : {
     title: "## Effort & investment", intro: `Price based on the ${basisLabel}. Both estimates are shown for comparison.`,
     hdr: "| Case | Standard hours | Arena hours | Rate / h | Amount |",
     sub: "Subtotal", cont: "Contingency", disc: "Discount", tax: "Taxes", total: "**Total**",
     cmp: "Estimate comparison", std: "Standard estimate", arena: "Arena estimate", save: "Arena saving",
+    reuse: "Reuse of existing developments", reuseOf: "from", reuseCmp: "Reuse saving (included above)",
+    reuseNote: "*Reuse:* in the marked cases, some objects were already developed, or are developed, in other cases of the project; those hours are deducted from the development.",
   };
   const c = { ...DEFAULT_COMMERCIALS, ...(commercials ?? {}) };
   const anyPrelim = totals.lines.some(l => l.preliminary);
   const mark = es ? " *(preliminar)*" : " *(preliminary)*";
-  const rows = totals.lines.map(l => `| ${l.title}${l.preliminary ? mark : ""} | ${h(l.hoursStandard)} | ${h(l.hoursArena)} | ${m(l.rate)} | ${m(l.amount)} |`);
+  const rows = totals.lines.flatMap(l => {
+    if (!l.reuseStandard) return [`| ${l.title}${l.preliminary ? mark : ""} | ${h(l.hoursStandard)} | ${h(l.hoursArena)} | ${m(l.rate)} | ${m(l.amount)} |`];
+    const from = l.reuseFrom?.length ? ` ${L.reuseOf} ${l.reuseFrom.join(", ")}` : "";
+    return [`| ${l.title}${l.preliminary ? mark : ""} | ${h(l.grossStandard)} | ${h(l.grossArena)} | ${m(l.rate)} | ${m(l.amount + l.reuseAmount)} |`,
+      `| ↳ ${L.reuse}${from} | -${h(l.reuseStandard)} | -${h(l.reuseArena)} |  | -${m(l.reuseAmount)} |`];
+  });
+  const anyReuse = totals.lines.some(l => l.reuseStandard);
   const extra = [];
   extra.push(`| ${L.sub} | ${h(totals.hoursStandard)} | ${h(totals.hoursArena)} |  | ${m(totals.subtotal)} |`);
   const contLabel = totals.contingencyPrelimOnly ? (es ? "Contingencia por supuestos pendientes" : "Contingency for pending assumptions") : L.cont;
@@ -201,6 +232,7 @@ export function investmentMarkdown(totals, commercials, lang = "en") {
     `| ${L.std} | ${h(totals.hoursStandard)} | ${m(totals.standardSubtotal)} |`,
     `| ${L.arena} | ${h(totals.hoursArena)} | ${m(totals.arenaSubtotal)} |`,
     ...(totals.savings > 0 ? [`| ${L.save} | ${h(totals.hoursStandard - totals.hoursArena)} | ${m(totals.savings)} |`] : []),
+    ...(anyReuse ? [`| ${L.reuseCmp} | ${h(totals.basis === "standard" ? totals.reuseStandard : totals.reuseArena)} | ${m(totals.reuseAmount)} |`] : []),
   ];
   const contNote = totals.contingencyPrelimOnly && totals.contingency
     ? (es ? ` La contingencia por supuestos pendientes (${c.contingencyPct}%) se aplica solo a estas estimaciones y desaparece o se ajusta cuando se recalculan con las respuestas.`
@@ -209,7 +241,7 @@ export function investmentMarkdown(totals, commercials, lang = "en") {
   const prelimNote = anyPrelim ? ["", (es
     ? "*(preliminar)* Estimación preliminar: el caso tiene preguntas al cliente sin responder y se estimó con los supuestos indicados en el anexo «Supuestos y preguntas pendientes». Las horas y el importe se confirman o ajustan al recibir las respuestas."
     : "*(preliminary)* Preliminary estimate: the case has customer questions still unanswered and was estimated on the assumptions listed in the annex \"Assumptions and open questions\". Hours and amount are confirmed or adjusted once the answers are received.") + contNote] : [];
-  return [L.title, L.intro, "", L.hdr, "|---|---|---|---|---|", ...rows, ...extra, ...prelimNote, "", ...cmp].join("\n");
+  return [L.title, L.intro, "", L.hdr, "|---|---|---|---|---|", ...rows, ...extra, ...prelimNote, ...(anyReuse ? ["", L.reuseNote] : []), "", ...cmp].join("\n");
 }
 
 /**
