@@ -8932,11 +8932,16 @@ Output ONLY the ABAP source code, no explanations.`;
           const _parentTxt = `${obj.description ?? ''}\n${obj.generatedCode ?? ''}\n${existingSource ?? ''}`;
           const _inh = (_parentTxt.match(/INHERITING\s+FROM\s+([\/\w]+)/i) ?? [])[1];
           const _own = new Set(objectsRef.current.map(x => String(x.name ?? '').toUpperCase()));
-          const _cand = _inh ?? [..._parentTxt.matchAll(/(\/[A-Z0-9_]+\/CL_[A-Z0-9_]+|\bCL_[A-Z0-9_]{4,})/gi)].map(m => m[1]).find(n => !_own.has(n.toUpperCase()));
+          // Without INHERITING FROM, a parent is taken only from a description that speaks of one (inherits /
+          // subclass / redefines) — a class the code merely uses (CL_ABAP_CONTEXT_INFO, CL_BALI_LOG…) is no parent.
+          const _descParent = /hered|subclase|inherit|subclass|clase padre|parent class|redefin/i.test(String(obj.description ?? ''));
+          const _cand = _inh ?? (_descParent ? [...String(obj.description ?? '').matchAll(/(\/[A-Z0-9_]+\/CL_[A-Z0-9_]+|\bCL_[A-Z0-9_]{4,})/gi)].map(m => m[1]).find(n => !_own.has(n.toUpperCase())) : undefined);
           if (_cand && !_own.has(_cand.toUpperCase())) {
             const _viaP = freshMcpUrl ? `${freshMcpUrl}/sap-proxy` : null;
             const _pr = await sapFetchSourceDetail(_viaP ? { ...sapConfig, proxyUrl: _viaP } : sapConfig, 'class_def', _cand);
-            if (_pr.source) {
+            const _final = _pr.source && /^\s*CLASS\s+\S+\s+DEFINITION\b[^.]*\bFINAL\b/im.test(_pr.source);
+            if (_final) addLog(L(`${obj.name}: ${_cand.toUpperCase()} is FINAL — not a parent class.`, `${obj.name}: ${_cand.toUpperCase()} es FINAL — no es clase padre.`), 'info');
+            if (_pr.source && !_final) {
               const _def = _pr.source.split(/^\s*CLASS\s+\S+\s+IMPLEMENTATION\b/im)[0];
               parentBlock = `\n\nDEFINITION OF THE PARENT CLASS ${_cand.toUpperCase()} (read from SAP). Rules for a subclass: redefine ONLY methods declared here that are not FINAL and not PRIVATE; declare each redefinition in the SAME section as in the parent (a PROTECTED method is redefined under PROTECTED SECTION, a PUBLIC one under PUBLIC SECTION) with "METHODS name REDEFINITION."; use EXACTLY the parent's parameter names and types in the implementation and in the super-> call; never guess a parameter name:\n${_def.slice(0, 40000)}`;
               addLog(L(`${obj.name}: read the definition of the parent class ${_cand.toUpperCase()} from SAP.`, `${obj.name}: se leyó de SAP la definición de la clase padre ${_cand.toUpperCase()}.`), 'generating');
@@ -8946,7 +8951,7 @@ Output ONLY the ABAP source code, no explanations.`;
                 const _ctx = obj.sapContext && obj.sapContext.parent === _cand.toUpperCase() && !obj.sapContext.error ? obj.sapContext : await investigateParentContext(obj, _cand.toUpperCase(), _def, '', investEnvFor(obj));
                 if (_ctx && !_ctx.error) parentBlock += `\n\nFACTS READ FROM SAP FOR THIS SUBCLASS (investigation ${String(_ctx.at).slice(0, 16).replace('T', ' ')} — use exactly these names; with a generic parameter access the components with ASSIGN COMPONENT '<NAME>' OF STRUCTURE and check sy-subrc; NEVER access a component that is not listed here — if a needed component is missing, read the data another way that IS listed (e.g. by the key) and say so in a comment):\n${_ctx.summary}\n${(_ctx.components ?? []).map(c => `- ${c.name}: ${c.meaning}${c.evidence ? ` [${c.evidence}]` : ''}`).join('\n')}${(_ctx.facts ?? []).length ? `\n${_ctx.facts.map(f => `- ${f}`).join('\n')}` : ''}`;
               }
-            } else addLog(L(`${obj.name}: ⚠ could not read the parent class ${_cand.toUpperCase()} (${_pr.error ?? 'not found'}) — its signatures are not known.`, `${obj.name}: ⚠ no se pudo leer la clase padre ${_cand.toUpperCase()} (${_pr.error ?? 'no encontrada'}) — no se conocen sus firmas.`), 'warn');
+            } else if (!_final) addLog(L(`${obj.name}: ⚠ could not read the parent class ${_cand.toUpperCase()} (${_pr.error ?? 'not found'}) — its signatures are not known.`, `${obj.name}: ⚠ no se pudo leer la clase padre ${_cand.toUpperCase()} (${_pr.error ?? 'no encontrada'}) — no se conocen sus firmas.`), 'warn');
           }
         }
         const reviewNotes = String(obj.reviewNotesAll ?? obj.reviewNote ?? '').trim();
