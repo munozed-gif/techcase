@@ -5,7 +5,7 @@ import { AlertTriangle, Check, ChevronDown, ChevronRight, Cpu, History, Save, Ti
 import { supabase } from "../lib/supabase.js";
 import { useT } from "../i18n/index.jsx";
 import { Spinner } from "../components/ProfileComponents.jsx";
-import { buildCaseReport, typeSummary, longDays, factorProposals } from "../lib/effortReport.js";
+import { buildCaseReport, typeSummary, longDays, factorProposals, estimateActions } from "../lib/effortReport.js";
 import { estimationFactors, IMPL_MODE_LABEL } from "../lib/estimation.js";
 
 const TXT = {
@@ -17,6 +17,9 @@ const TXT = {
     byType: "Por tipo de objeto (factor real ÷ estimado)", noData: "Aún no hay tiempo medido en este periodo. Se registra al usar la plataforma o correr procesos automáticos.",
     leftover: "Sin actividad", longDays: "Días del consultor sobre el umbral (revisar)", hours: "horas", user: "Usuario", day: "Día",
     save: "Guardar en actividades", saved: "Guardado", progress: "Avance", phaseShare: "+ fase", measuredSince: "Medición desde", recon: "incluye {n} eventos reconstruidos (duración estimada en parte)",
+    includeEst: "Incluir tiempo estimado del consultor por acciones", consEst: "Cons. est.", actionsT: "Tiempo estimado del consultor por acciones en la plataforma",
+    actionsSub: "Minutos por acción (configurables). No se cuenta una acción si la persona ya tiene tiempo activo medido en ese momento, ni las de cuentas de automatización.",
+    action: "Acción", count: "Veces", counted: "Contadas", minutes: "Min. c/u", estH: "Horas est.", saveMin: "Guardar minutos",
     factors: "Factores de automatización Arena (propuesta)", factorsSub: "Real medido ÷ estándar en actividades completadas, por modo de implementación. Un cambio solo se aplica a estimaciones nuevas y solo cuando un administrador lo aprueba.",
     mode: "Modo", current: "Factor actual", done: "Act. completadas", withCons: "Con tiempo de consultor", machineRatio: "Máquina ÷ estándar", measured: "Real ÷ estándar", proposed: "Propuesto",
     approve: "Aprobar", approved: "Aprobado", needCons: "Faltan datos: se necesita tiempo de consultor medido en al menos 3 actividades completadas", confirmApprove: "¿Aplicar el factor {f} al modo {m} (antes {c})? Afecta a las estimaciones Arena nuevas.", history: "Cambios aprobados",
@@ -29,6 +32,9 @@ const TXT = {
     byType: "By object type (factor real ÷ estimate)", noData: "No measured time in this period yet. It is recorded when the platform is used or automatic runs execute.",
     leftover: "No activity", longDays: "Consultant days above the threshold (review)", hours: "hours", user: "User", day: "Day",
     save: "Save to activities", saved: "Saved", progress: "Progress", phaseShare: "+ phase", measuredSince: "Measured since", recon: "includes {n} reconstructed events (duration partly estimated)",
+    includeEst: "Include estimated consultant time from actions", consEst: "Cons. est.", actionsT: "Estimated consultant time from platform actions",
+    actionsSub: "Minutes per action (configurable). An action is not counted when the person already has measured active time at that moment, nor for automation accounts.",
+    action: "Action", count: "Count", counted: "Counted", minutes: "Min. each", estH: "Est. hours", saveMin: "Save minutes",
     factors: "Arena automation factors (proposal)", factorsSub: "Measured real ÷ standard on completed activities, per implementation mode. A change only applies to new estimates and only when an admin approves it.",
     mode: "Mode", current: "Current factor", done: "Completed act.", withCons: "With consultant time", machineRatio: "Machine ÷ standard", measured: "Real ÷ standard", proposed: "Proposed",
     approve: "Approve", approved: "Approved", needCons: "Not enough data: consultant time must be measured on at least 3 completed activities", confirmApprove: "Apply factor {f} to mode {m} (was {c})? It affects new Arena estimates.", history: "Approved changes",
@@ -61,9 +67,11 @@ export function RealTimeView({ auth }) {
   const [dateFrom, setDateFrom] = useState(() => iso(new Date(Date.now() - 90 * 864e5)));
   const [dateTo, setDateTo] = useState(() => iso(new Date()));
   const [spread, setSpread] = useState(true);
+  const [includeEst, setIncludeEst] = useState(true);
+  const [minutesEdit, setMinutesEdit] = useState({});
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState(null);
-  const [data, setData] = useState({ events: [], cases: [], acts: [], entries: [], users: [], cfg: {}, estRaw: {}, changes: [] });
+  const [data, setData] = useState({ events: [], actions: [], cases: [], acts: [], entries: [], users: [], cfg: {}, estRaw: {}, changes: [] });
   const [open, setOpen] = useState(null);
   const [saving, setSaving] = useState(null);
   const [savedAt, setSavedAt] = useState({});
@@ -78,8 +86,10 @@ export function RealTimeView({ auth }) {
         const events = await fetchAll(() => supabase.from("effort_events")
           .select("case_id, project_id, activity_id, object_name, phase, category, source, kind, user_id, started_at, ended_at, duration_s, reconstructed")
           .gte("started_at", dateFrom + "T00:00:00Z").lte("started_at", toEnd).order("started_at"));
-        const caseIds = [...new Set(events.map(e => e.case_id).filter(Boolean))];
-        const userIds = [...new Set(events.map(e => e.user_id).filter(Boolean))];
+        const { data: actions, error: aErr } = await supabase.rpc("effort_actions", { p_from: dateFrom + "T00:00:00Z", p_to: toEnd });
+        if (aErr) throw aErr;
+        const caseIds = [...new Set([...events.map(e => e.case_id), ...(actions ?? []).map(a => a.case_id)].filter(Boolean))];
+        const userIds = [...new Set([...events.map(e => e.user_id), ...(actions ?? []).map(a => a.user_id)].filter(Boolean))];
         const [cs, acts, entries, users, cfg, factorRows] = await Promise.all([
           caseIds.length ? supabase.from("cases").select("id, case_ref, title, project_id").in("id", caseIds).then(r => r.data ?? []) : [],
           caseIds.length ? fetchAll(() => supabase.from("case_activities").select("id, case_id, task_no, title, phase, est_hours, est_hours_manual, status, progress_pct, impl_mode").in("case_id", caseIds).is("superseded_at", null)) : [],
@@ -89,19 +99,39 @@ export function RealTimeView({ auth }) {
           supabase.from("system_settings").select("key, value").in("key", ["estimation_factors", "estimation_factor_changes"]).then(r => r.data ?? []),
         ]);
         const est = Object.fromEntries(factorRows.map(r => [r.key, r.value]));
-        if (!cancel) setData({ events, cases: cs, acts, entries, users, cfg, estRaw: est.estimation_factors ?? {}, changes: Array.isArray(est.estimation_factor_changes) ? est.estimation_factor_changes : [] });
+        if (!cancel) setData({ events, actions: actions ?? [], cases: cs, acts, entries, users, cfg, estRaw: est.estimation_factors ?? {}, changes: Array.isArray(est.estimation_factor_changes) ? est.estimation_factor_changes : [] });
       } catch (e) { if (!cancel) setErr(e?.message ?? String(e)); }
       if (!cancel) setLoading(false);
     })();
     return () => { cancel = true; };
   }, [auth?.isAdmin, dateFrom, dateTo]);
 
+  const minutes = useMemo(() => ({ ...(data.cfg?.action_minutes ?? {}), ...minutesEdit }), [data.cfg, minutesEdit]);
+  const estimated = useMemo(() => estimateActions(data.actions, { minutes, exclude: data.cfg?.exclude_users ?? [], measured: data.events, sliceS: Number(data.cfg?.slice_s) || 30 }), [data, minutes]);
   const reports = useMemo(() => data.cases.map(c => {
     const ev = data.events.filter(e => e.case_id === c.id);
-    const rep = buildCaseReport(ev, data.acts.filter(a => a.case_id === c.id), data.entries.filter(e => e.case_id === c.id), { spread });
-    const first = ev[0]?.started_at ?? null;
+    const rep = buildCaseReport(ev, data.acts.filter(a => a.case_id === c.id), data.entries.filter(e => e.case_id === c.id),
+      { spread, includeEst, estimated: estimated.filter(a => a.case_id === c.id) });
+    const first = [ev[0]?.started_at, ...data.actions.filter(a => a.case_id === c.id).map(a => a.at)].filter(Boolean).sort()[0] ?? null;
     return { c, rep, first };
-  }).sort((a, b) => b.rep.totals.real_h - a.rep.totals.real_h), [data, spread]);
+  }).filter(r => r.rep.totals.events || r.rep.totals.actions).sort((a, b) => b.rep.totals.real_h - a.rep.totals.real_h), [data, spread, includeEst, estimated]);
+  const actionSummary = useMemo(() => {
+    const m = new Map();
+    data.actions.forEach(a => { const x = m.get(a.action) ?? { action: a.action, n: 0, counted: 0 }; x.n++; m.set(a.action, x); });
+    estimated.forEach(a => { m.get(a.action).counted++; });
+    return [...m.values()].sort((a, b) => b.n - a.n);
+  }, [data.actions, estimated]);
+
+  async function saveMinutes() {
+    setSaving("min");
+    try {
+      const value = { ...(data.cfg ?? {}), action_minutes: minutes };
+      const { error } = await supabase.from("system_settings").update({ value, updated_at: new Date().toISOString() }).eq("key", "effort_tracking");
+      if (error) throw error;
+      setData(d => ({ ...d, cfg: value })); setMinutesEdit({});
+    } catch (e) { setErr(e?.message ?? String(e)); }
+    setSaving(null);
+  }
 
   const types = useMemo(() => typeSummary(reports.map(r => r.rep)), [reports]);
   const curFactors = useMemo(() => estimationFactors({ estimation_factors: data.estRaw }).automation, [data.estRaw]);
@@ -162,6 +192,7 @@ export function RealTimeView({ auth }) {
         <label className="text-xs text-gray-500">{L.from}<input type="date" className="block mt-1 border rounded-lg px-2 py-1 text-sm" value={dateFrom} onChange={e => setDateFrom(e.target.value)} /></label>
         <label className="text-xs text-gray-500">{L.to}<input type="date" className="block mt-1 border rounded-lg px-2 py-1 text-sm" value={dateTo} onChange={e => setDateTo(e.target.value)} /></label>
         <label className="flex items-center gap-2 text-sm text-gray-600 ml-2"><input type="checkbox" checked={spread} onChange={e => setSpread(e.target.checked)} />{L.spread}</label>
+        <label className="flex items-center gap-2 text-sm text-gray-600 ml-2"><input type="checkbox" checked={includeEst} onChange={e => setIncludeEst(e.target.checked)} />{L.includeEst}</label>
       </div>
 
       {err && <div className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl p-3">{err}</div>}
@@ -174,7 +205,7 @@ export function RealTimeView({ auth }) {
               <thead><tr className="bg-gray-50 border-b border-gray-100">
                 <th className="text-left px-3 py-2 text-[11px] font-semibold text-gray-500 uppercase">{L.case}</th>
                 <th className={th}>{L.std}</th><th className={th}>{L.arena}</th><th className={th}>{L.logged}</th>
-                <th className={th}><Cpu size={11} className="inline mr-1" />{L.machine}</th><th className={th}><User size={11} className="inline mr-1" />{L.consultant}</th>
+                <th className={th}><Cpu size={11} className="inline mr-1" />{L.machine}</th><th className={th}><User size={11} className="inline mr-1" />{L.consultant}</th><th className={th}>{L.consEst}</th>
                 <th className={th}>{L.real}</th><th className={th}>{L.vsStd}</th><th className={th}>{L.vsArena}</th><th className={th}>{L.wait}</th><th className={th}>{L.events}</th>
               </tr></thead>
               <tbody className="divide-y divide-gray-50">
@@ -186,10 +217,10 @@ export function RealTimeView({ auth }) {
                         {r.first && <span className="block text-[11px] text-gray-400 ml-5">{L.measuredSince} {new Date(r.first).toLocaleDateString()}</span>}
                         {T.reconstructed > 0 && <span className="block text-[11px] text-amber-600 ml-5">{L.recon.replace("{n}", T.reconstructed)}</span>}</td>
                       <td className={td}>{h(T.std)}</td><td className={td}>{h(T.arena)}</td><td className={td}>{h(T.logged)}</td>
-                      <td className={td}>{h(T.machine_h)}</td><td className={td}>{h(T.consultant_h)}</td><td className={td + " font-semibold text-blue-700"}>{h(T.real_h)}</td>
+                      <td className={td}>{h(T.machine_h)}</td><td className={td}>{h(T.consultant_h)}</td><td className={td + " text-gray-500"}>{h(T.consultant_est_h)}</td><td className={td + " font-semibold text-blue-700"}>{h(T.real_h)}</td>
                       <td className={td}>{pct(ratio(T.real_h, T.std))}</td><td className={td}>{pct(ratio(T.real_h, T.arena))}</td><td className={td + " text-gray-400"}>{h(T.wait_h)}</td><td className={td + " text-gray-400"}>{T.events}</td>
                     </tr>,
-                    isOpen && <tr key={r.c.id + "-d"}><td colSpan={11} className="px-3 py-3">
+                    isOpen && <tr key={r.c.id + "-d"}><td colSpan={12} className="px-3 py-3">
                       <div className="flex justify-end mb-2">
                         <button className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-blue-600 text-white disabled:opacity-50" disabled={saving === r.c.id} onClick={() => saveCase(r)}>
                           <Save size={12} />{savedAt[r.c.id] ? `${L.saved} ${savedAt[r.c.id].toLocaleTimeString()}` : L.save}</button>
@@ -232,6 +263,24 @@ export function RealTimeView({ auth }) {
                 {types.map(x => (
                   <tr key={x.type}><td className="px-3 py-2">{TL[x.type] ?? x.type}</td><td className={td}>{x.n}</td><td className={td}>{h(x.std)}</td><td className={td}>{h(x.arena)}</td>
                     <td className={td + " font-semibold text-blue-700"}>{h(x.real_h)}</td><td className={td}>{pct(x.factor_std)}</td><td className={td}>{pct(x.factor_arena)}</td></tr>))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-x-auto">
+            <div className="px-4 pt-3 flex items-center justify-between"><span className="text-sm font-semibold text-gray-700">{L.actionsT}</span>
+              {Object.keys(minutesEdit).length > 0 && <button className="text-xs px-3 py-1 rounded-lg bg-blue-600 text-white disabled:opacity-50" disabled={saving === "min"} onClick={saveMinutes}>{L.saveMin}</button>}</div>
+            <p className="px-4 text-xs text-gray-500 mt-1">{L.actionsSub}</p>
+            <table className="w-full text-sm mt-2">
+              <thead><tr className="bg-gray-50 border-b border-gray-100">
+                <th className="text-left px-3 py-2 text-[11px] font-semibold text-gray-500 uppercase">{L.action}</th><th className={th}>{L.count}</th><th className={th}>{L.counted}</th><th className={th}>{L.minutes}</th><th className={th}>{L.estH}</th>
+              </tr></thead>
+              <tbody className="divide-y divide-gray-50">
+                {actionSummary.map(x => (
+                  <tr key={x.action}><td className="px-3 py-1.5 font-mono text-xs">{x.action}</td><td className={td}>{x.n}</td><td className={td}>{x.counted}</td>
+                    <td className={td}><input type="number" min="0" step="1" className="w-16 border rounded px-1 py-0.5 text-right text-sm" value={minutes[x.action] ?? 0}
+                      onChange={e => setMinutesEdit(m => ({ ...m, [x.action]: Math.max(0, Number(e.target.value) || 0) }))} /></td>
+                    <td className={td}>{h(x.counted * (Number(minutes[x.action]) || 0) / 60)}</td></tr>))}
               </tbody>
             </table>
           </div>

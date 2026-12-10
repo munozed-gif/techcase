@@ -81,7 +81,25 @@ function machinePartition(events, keyOf, rank) {
 
 // events: effort_events rows; acts: case_activities rows (current plan); entries: time_entries rows.
 // spread: distribute time without an activity over the case's activities of the same phase, by Arena hours.
-function buildCaseReport(events, acts, entries, { spread = true } = {}) {
+// Platform actions (create a request, approve a spec, log hours…) → estimated consultant time.
+const ACTION_PHASE = [[/^(case\.created|spec\.|devplan\.)/, 'design'], [/^transport\./, 'development'], [/^test_report\./, 'test']];
+function actionPhase(a) { for (const [re, p] of ACTION_PHASE) if (re.test(a)) return p; return 'other'; }
+
+// Estimated minutes of each action; an action is skipped when the same person already has measured
+// active time around it (it is part of that time) or is an excluded (automation) account.
+function estimateActions(actions, { minutes = {}, exclude = [], measured = [], sliceS = 30 } = {}) {
+  const byUser = new Map();
+  measured.forEach(e => { if (e.category !== 'consultant' || !e.user_id) return; (byUser.get(e.user_id) ?? byUser.set(e.user_id, []).get(e.user_id)).push([+new Date(e.started_at) - sliceS * 1000, +new Date(e.ended_at) + sliceS * 1000]); });
+  return (actions ?? []).flatMap(a => {
+    const min = Number(minutes[a.action]) || 0;
+    if (!min || (a.user_id && exclude.includes(a.user_id))) return [];
+    const t = +new Date(a.at);
+    if (a.user_id && (byUser.get(a.user_id) ?? []).some(([s, e]) => t >= s && t <= e)) return [];
+    return [{ ...a, seconds: min * 60, phase: actionPhase(a.action) }];
+  });
+}
+
+function buildCaseReport(events, acts, entries, { spread = true, estimated = [], includeEst = true } = {}) {
   const byAct = new Map(acts.map(a => [a.id, { id: a.id, task_no: a.task_no, title: a.title, phase: bucketPhase(a.phase), type: objectType(a.title, bucketPhase(a.phase)),
     std: Number(a.est_hours_manual ?? 0) || 0, arena: Number(a.est_hours ?? 0) || 0, logged: 0,
     machine_s: 0, consultant_s: 0, wait_s: 0, spread_s: 0, events: 0, status: a.status, progress: a.progress_pct, impl_mode: a.impl_mode ?? null }]));
@@ -114,10 +132,15 @@ function buildCaseReport(events, acts, entries, { spread = true } = {}) {
     }
   });
 
+  // Estimated consultant time of platform actions: case-level, by phase.
+  let estTotal = 0;
+  const unassignedEst = { design: 0, development: 0, test: 0, other: 0 };
+  (estimated ?? []).forEach(a => { estTotal += a.seconds; unassignedEst[a.phase] = (unassignedEst[a.phase] ?? 0) + a.seconds; });
+
   // Spread phase-level time (design AI calls, consultant time on the Spec tab, jobs) over the phase's activities.
   const leftover = { design: 0, development: 0, test: 0, other: 0 };
   for (const ph of Object.keys(leftover)) {
-    const pool = (unassigned[ph] ?? 0) + (unassignedCons[ph] ?? 0);
+    const pool = (unassigned[ph] ?? 0) + (unassignedCons[ph] ?? 0) + (includeEst ? (unassignedEst[ph] ?? 0) : 0);
     if (!pool) continue;
     const targets = [...byAct.values()].filter(r => r.phase === ph && r.arena > 0);
     const w = targets.reduce((s, r) => s + r.arena, 0);
@@ -135,7 +158,8 @@ function buildCaseReport(events, acts, entries, { spread = true } = {}) {
     totals: {
       std: sum(r => r.std), arena: sum(r => r.arena), logged: sum(r => r.logged) + (entries ?? []).filter(e => !byAct.has(e.activity_id)).reduce((s, e) => s + (Number(e.hours) || 0), 0),
       machine_h: machineTotal / H, consultant_h: consultantTotal / H, wait_h: waitTotal / H,
-      real_h: (machineTotal + consultantTotal) / H, events: events.length,
+      consultant_est_h: estTotal / H, actions: (estimated ?? []).length,
+      real_h: (machineTotal + consultantTotal + (includeEst ? estTotal : 0)) / H, events: events.length,
       reconstructed: events.filter(e => e.reconstructed).length,
     },
   };
@@ -189,4 +213,4 @@ function factorProposals(reports, current, { minActs = 3 } = {}) {
   }).sort((a, b) => a.mode.localeCompare(b.mode));
 }
 
-export { factorProposals, buildCaseReport, typeSummary, longDays, objectType, matchActivity, machinePartition };
+export { estimateActions, factorProposals, buildCaseReport, typeSummary, longDays, objectType, matchActivity, machinePartition };
