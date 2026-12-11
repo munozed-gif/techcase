@@ -91,7 +91,8 @@ export default function CaseHoursReportView({ token }) {
   const fmtD = iso => { if (!iso) return null; try { return new Date(String(iso).length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString(loc, { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return iso; } };
   const acts = data.activities ?? [];
   const plan = acts.filter(a => !a.customer_run).sort((x, y) => (y.previous ? 1 : 0) - (x.previous ? 1 : 0) || (Number(x.no) || 0) - (Number(y.no) || 0));
-  const tests = acts.filter(a => a.customer_run);
+  const tests = acts.filter(a => a.customer_run && !a.basis_task);
+  const basis = acts.filter(a => a.customer_run && a.basis_task);
   const est = r1(plan.reduce((s, a) => s + (Number(a.est_hours) || 0), 0));
   const logged = r1(plan.reduce((s, a) => s + (Number(a.logged) || 0), 0));
   const snap = data.snapshot ?? {};
@@ -196,6 +197,20 @@ export default function CaseHoursReportView({ token }) {
               <span className="mt-0.5">{icon(a.test_outcome === 'passed' ? 'ok' : a.test_outcome === 'needs_adjustment' ? 'warning' : null)}</span>
               <span className="flex-1 min-w-0 text-xs text-slate-200">{a.title}</span>
               <span className="text-xs whitespace-nowrap">{outcome(a)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    ) }] : []),
+    ...(basis.length ? [{ id: 'basis', label: `Basis · ${basis.filter(a => a.test_outcome === 'passed').length}/${basis.length}`, Icon: ListChecks, content: (
+      <div className="space-y-3">
+        <p className="text-sm text-slate-300">{lang === 'es' ? 'Actividades Basis que realiza su equipo: sin horas; nosotros las verificamos.' : 'Basis activities your team does: no hours; we verify them.'}</p>
+        <div className="space-y-1.5">
+          {basis.map(a => (
+            <div key={a.id} className={`${tile} flex items-start gap-3`}>
+              <span className="mt-0.5">{icon(a.test_outcome === 'passed' ? 'ok' : a.test_outcome === 'needs_adjustment' ? 'warning' : null)}</span>
+              <span className="flex-1 min-w-0 text-xs text-slate-200">{a.no ? `#${a.no} · ` : ''}{a.title}</span>
+              <span className="text-xs whitespace-nowrap">{a.test_outcome === 'passed' ? (lang === 'es' ? 'Verificada' : 'Verified') : a.test_outcome === 'needs_adjustment' ? (lang === 'es' ? 'Requiere corrección' : 'Needs correction') : (lang === 'es' ? 'Pendiente' : 'Pending')}</span>
             </div>
           ))}
         </div>

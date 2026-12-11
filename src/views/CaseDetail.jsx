@@ -192,6 +192,13 @@ function CaseDetail({ caseData: caseDataProp, auth, onStatusChange, onDelete, on
       .then(({ data }) => { if (!off) setDevPlans(data ?? []); });
     return () => { off = true; };
   }, [caseData.id, actRefreshKey]);
+  // Who does the Basis activities of the case (team | partner | customer): the badge of the activities marked Basis.
+  const [basisExec, setBasisExec] = useState('team');
+  useEffect(() => {
+    let off = false;
+    supabase.rpc('case_test_executor', { p_case: caseData.id, p_phase: 'basis' }).then(({ data }) => { if (!off && data) setBasisExec(data); });
+    return () => { off = true; };
+  }, [caseData.id, actRefreshKey]);
   // Activities of a superseded plan version (src/components/PlanVersions.jsx) keep their hours but are out of the
   // current plan: progress, planned hours, gates and the activity list use the current ones only.
   const activities = useMemo(() => (allActivities ?? []).filter(a => a.status !== 'superseded'), [allActivities]);
@@ -5546,10 +5553,18 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                                 </div>
                               </div>
                             )}
-                            {/* Test Result — only for test-phase activities */}
-                            {['technical_test','functional_test','user_test'].includes(editActForm.phase) && (
+                            {/* Basis activity: done by the team set for the case (tab Activities → who runs the tests and the Basis activities) */}
+                            <label className="col-span-2 flex items-start gap-2 text-xs text-gray-600 cursor-pointer">
+                              <input type="checkbox" checked={!!editActForm.basis_task} onChange={e => setEditActForm(p => ({ ...p, basis_task: e.target.checked }))} className="mt-0.5 accent-violet-600" />
+                              <span><span className="font-semibold text-gray-800">{lang === 'es' ? 'Actividad Basis' : 'Basis activity'}</span>{' — '}
+                                {basisExec === 'team'
+                                  ? (lang === 'es' ? 'la hace el equipo del proyecto (facturable), según el responsable Basis del caso.' : 'done by the project team (billable), per the Basis owner of the case.')
+                                  : (lang === 'es' ? `la hace el Basis ${basisExec === 'partner' ? 'de terceros' : 'del cliente'}: sin horas, no facturable y fuera de nuestro pendiente; solo registramos su verificación.` : `done by the ${basisExec === 'partner' ? "third-party" : "customer's"} Basis team: no hours, not billable and not part of our pending work; we only record its verification.`)}</span>
+                            </label>
+                            {/* Test Result — test-phase activities, and the verification of a Basis activity another team does */}
+                            {(['technical_test','functional_test','user_test'].includes(editActForm.phase) || (editActForm.basis_task && basisExec !== 'team')) && (
                               <div className="col-span-2 bg-amber-50 border border-amber-100 rounded-xl p-3 space-y-3">
-                                <p className="text-xs font-semibold text-amber-700 uppercase tracking-wide">{t("cd.test_result")}</p>
+                                <p className="text-xs font-semibold text-amber-700 uppercase tracking-wide">{editActForm.basis_task && !['technical_test','functional_test','user_test'].includes(editActForm.phase) ? (lang === 'es' ? 'Verificación (la hace otro equipo)' : 'Verification (done by another team)') : t("cd.test_result")}</p>
                                 <div>
                                   <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide block mb-1.5">{t("cd.outcome")}</label>
                                   <div className="flex gap-2">
@@ -5744,13 +5759,23 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                               ) : null;
                             })()}
                             {/* Test run by the customer: no hours, only its result */}
-                            {act.customer_run && (
+                            {act.basis_task && (
+                              <span title={act.customer_run
+                                  ? (lang === 'es' ? 'Actividad Basis que hace otro equipo: no facturable, sin horas y fuera de nuestro pendiente; solo la verificamos y registramos el resultado' : 'Basis activity done by another team: not billable, no hours and not part of our pending work; we only verify it and record the result')
+                                  : (lang === 'es' ? 'Actividad Basis que hace el equipo del proyecto (facturable)' : 'Basis activity done by the project team (billable)')}
+                                className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full flex-shrink-0 border ${act.customer_run ? 'bg-violet-50 text-violet-700 border-violet-200' : 'bg-gray-50 text-gray-600 border-gray-200'}`}>
+                                {act.customer_run
+                                  ? (lang === 'es' ? `Basis ${basisExec === 'partner' ? 'de terceros' : 'del cliente'} · solo verificamos · sin horas` : `${basisExec === 'partner' ? "Third-party" : "Customer's"} Basis · we only verify · no hours`)
+                                  : 'Basis'}
+                              </span>
+                            )}
+                            {act.customer_run && !act.basis_task && (
                               <span title={lang === 'es' ? 'La ejecuta el cliente: sin horas, solo se registra el resultado' : 'Run by the customer: no hours, only its result is recorded'}
                                 className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 flex-shrink-0">{lang === 'es' ? 'Prueba del cliente · sin horas' : 'Customer test · no hours'}</span>
                             )}
                             {/* Test outcome badge */}
                             {act.test_outcome === 'passed' && (
-                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 flex-shrink-0"><Check size={9} className="mr-0.5 inline" />{t("cd.passed")}</span>
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 flex-shrink-0"><Check size={9} className="mr-0.5 inline" />{act.basis_task ? (lang === 'es' ? 'Verificada' : 'Verified') : t("cd.passed")}</span>
                             )}
                             {act.test_outcome === 'needs_adjustment' && (
                               <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 flex-shrink-0"><AlertTriangle size={9} className="mr-0.5 inline" />{t("cd.needs_adj_short")}</span>
