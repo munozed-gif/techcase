@@ -18,7 +18,8 @@ import { PIPELINE_OBJECT_TYPE_DEFAULTS, TRANSPORT_ENV_DEFAULTS } from "../lib/sa
 import { DEFAULT_MODULE_HINTS, UI_LAYER_RULE, uiLayerRule } from "../lib/moduleHints.js";
 import { readObjects as readSpecObjects } from "../lib/specHours.js";
 import { bridgeAuthHeaders, appAccessToken, resolveVmUrl } from "../lib/bridgeAuth.js";
-import { AUTOCFG_CLASS, isTransactionObject, transactionPlan, transactionPlanProblems, transactionClassSource, autoConfigOutcome } from "../lib/sapAutoConfig.js";
+import { AUTOCFG_CLASS, isTransactionObject, transactionPlan, transactionPlanProblems, transactionClassSource, autoConfigOutcome,
+  isViewRowsObject, viewRowsPlan, viewRowsPlanProblems, viewRowsClassSource } from "../lib/sapAutoConfig.js";
 import { sapHasPassword, sapMcpAuthToken, storeSapEnvPasswords } from "../lib/sapCreds.js";
 import { ProjectVpnSelector, projectVpnAction } from "./SapVpnProfiles.jsx";
 import { useT } from "../i18n/index.jsx";
@@ -10250,7 +10251,54 @@ Output ONLY the ABAP source code, no explanations.`;
                       );
                     })()}
                     {/* Auto Config */}
-                    {cfgTab === 'autoconfig' && sapConfig?.host && toolRule?.kind !== 'transaction' && (
+                    {/* Auto Config of rows of a maintenance view (SM30): class run by ADT with SAP's view maintenance */}
+                    {cfgTab === 'autoconfig' && sapConfig?.host && !toolRule && isViewRowsObject(specState) && (() => {
+                      const plan = viewRowsPlan(specState);
+                      const probs = viewRowsPlanProblems(plan);
+                      const trOk = /^[A-Z0-9]{3}K\d{6}$/.test(plan.transport);
+                      const busy = specState.autoCfgBusy;
+                      const outcome = specState.autoCfgOutcome;
+                      return (
+                        <div className="space-y-2" data-testid="autocfg-view">
+                          <div className="p-2 rounded-lg bg-blue-500/10 border border-blue-500/20 text-xs text-blue-700 dark:text-blue-300">
+                            {L('The platform writes the local helper class', 'La plataforma escribe la clase auxiliar local')} {AUTOCFG_CLASS} ($TMP, {L('never transported', 'nunca se transporta')}) {L("and runs it with ADT. It changes the rows with SAP's view maintenance (the same as SM30: the view's checks, locks and the entries in the customizing request). It only changes existing rows. Simulate first: it reads the view and shows the differences without changing anything.", 'y la ejecuta por ADT. Cambia las filas con el mantenimiento de vistas de SAP (lo mismo que SM30: los controles de la vista, los bloqueos y las entradas en la orden de customizing). Solo cambia filas existentes. Simula primero: lee la vista y muestra las diferencias sin cambiar nada.')}
+                          </div>
+                          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                            {[[L('View (SM30)', 'Vista (SM30)'), plan.view], [L('Table', 'Tabla'), plan.table], [L('Rows', 'Filas'), `${plan.keyField}: ${plan.keys.join(', ')}`],
+                              [L('Values', 'Valores'), plan.set.map(x => `${x.field} = ${x.value === '' ? L('(empty)', '(vacío)') : x.value}`).join(' · ')],
+                              ...(plan.guard ? [[L('Check', 'Control'), `${L('PPF action', 'Acción PPF')} ${plan.guard.action} (${plan.guard.context}) / ${plan.guard.impl}`]] : [])].map(([k, v]) => (
+                              <div key={k} className="flex gap-2"><span className="text-gray-500 w-32 flex-shrink-0">{k}</span><span className="font-mono text-gray-800 dark:text-white/80 break-all">{v}</span></div>
+                            ))}
+                          </div>
+                          <label className="flex items-center gap-2 text-xs">
+                            <span className="text-gray-500 w-32 flex-shrink-0">{L('Customizing request', 'Orden de customizing')}</span>
+                            <input data-testid="autocfg-transport" value={specState.autoCfgTransport ?? ''} placeholder="DS4K9…"
+                              onChange={e => setManualSpecs(p => ({ ...p, [selectedObj.id]: { ...(p[selectedObj.id] ?? {}), autoCfgTransport: e.target.value.toUpperCase().trim(), autoCfgOutcome: null } }))}
+                              onBlur={() => saveSpecs(manualSpecs)}
+                              className="font-mono px-2 py-1 rounded border border-gray-300 dark:border-white/15 bg-white dark:bg-white/5 text-gray-800 dark:text-white/80 w-40" />
+                            {!trOk && <span className="text-[10px] text-gray-500">{L('Type W, modifiable. Simulation runs without it.', 'Tipo W, modificable. La simulación funciona sin ella.')}</span>}
+                          </label>
+                          {probs.length > 0 && <p className="text-xs text-red-600 dark:text-red-400">{probs.join(' · ')}</p>}
+                          <div className="flex items-center gap-2 pt-1">
+                            <button data-testid="autocfg-simulate" onClick={() => configOps.onViewRowsAutoConfig(selectedObj, true)} disabled={!!busy || probs.length > 0}
+                              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-500/30 hover:bg-blue-500/30 disabled:opacity-40">
+                              {busy === 'simulate' ? <Loader2 size={11} className="animate-spin" /> : <Search size={11} />}{L('Simulate', 'Simular')}
+                            </button>
+                            <button data-testid="autocfg-create" onClick={() => configOps.onViewRowsAutoConfig(selectedObj, false)} disabled={!!busy || probs.length > 0 || !trOk || outcome !== 'simulated'}
+                              title={outcome !== 'simulated' ? L('Simulate first, with the customizing request', 'Simula primero, con la orden de customizing') : ''}
+                              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-green-500/20 text-green-700 dark:text-green-300 border border-green-500/30 hover:bg-green-500/30 disabled:opacity-40">
+                              {busy === 'create' ? <Loader2 size={11} className="animate-spin" /> : <Play size={11} />}{L('Update in SAP', 'Actualizar en SAP')}
+                            </button>
+                            {outcome && <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${outcome === 'created' || outcome === 'exists' ? 'bg-green-500/15 text-green-700 dark:text-green-300' : outcome === 'simulated' ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300' : 'bg-red-500/15 text-red-600 dark:text-red-400'}`}>
+                              {({ created: L('Updated', 'Actualizada'), exists: L('Already has the values', 'Ya tiene los valores'), simulated: L('Simulation OK', 'Simulación OK'), error: 'Error', unknown: L('No result', 'Sin resultado') })[outcome]}</span>}
+                          </div>
+                          {(specState.autoCfgLog?.length > 0) && (
+                            <pre data-testid="autocfg-log" className="text-[10px] font-mono leading-relaxed whitespace-pre-wrap bg-gray-100 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-lg p-2.5 max-h-64 overflow-y-auto text-gray-800 dark:text-white/80">{specState.autoCfgLog.join('\n')}</pre>
+                          )}
+                        </div>
+                      );
+                    })()}
+                    {cfgTab === 'autoconfig' && sapConfig?.host && toolRule?.kind !== 'transaction' && !(!toolRule && isViewRowsObject(specState)) && (
                       <div className="space-y-2">
                         <div className="flex items-center gap-1.5 mb-2">
                           {[{n:1,label:'Generate',done:!!specState.configScript},{n:2,label:'Write to SAP',done:!!specState.appliedScript},{n:3,label:'Execute',done:!!specState.scriptExecuted}].map((s,i,arr) => (
@@ -11807,6 +11855,19 @@ Return ONLY the ABAP code — no explanation, no markdown fences.`;
     if (!sapConfig?.host) return;
     const plan = transactionPlan(obj, { guide: manualSpecs[obj.id]?.spec ?? '', pkg: packageReq, transport: transportReq });
     if (transactionPlanProblems(plan).length) return;
+    return runAutoConfigClass(obj, simulate, transactionClassSource(plan, { simulate, caseRef: caseData.case_ref ?? caseData.title ?? '' }));
+  }
+
+  // Auto Config of rows of a maintenance view (SM30), from the explicit plan in the object's spec (autoCfgView).
+  async function handleViewRowsAutoConfig(obj, simulate) {
+    if (!sapConfig?.host) return;
+    const plan = viewRowsPlan(manualSpecsRef.current[obj.id] ?? manualSpecs[obj.id]);
+    if (viewRowsPlanProblems(plan).length) return;
+    if (!simulate && !/^[A-Z0-9]{3}K\d{6}$/.test(plan.transport)) return;
+    return runAutoConfigClass(obj, simulate, viewRowsClassSource(plan, { simulate, caseRef: caseData.case_ref ?? caseData.title ?? '' }));
+  }
+
+  async function runAutoConfigClass(obj, simulate, src) {
     const log = [];
     const put = (patch) => setManualSpecs(p => ({ ...p, [obj.id]: { ...(p[obj.id] ?? {}), ...patch } }));
     const add = (m) => { log.push(m); put({ autoCfgLog: [...log] }); };
@@ -11818,7 +11879,6 @@ Return ONLY the ABAP code — no explanation, no markdown fences.`;
       mcpBase = mcpBase.replace(/\/mcp\/?$/, '').replace(/\/$/, '');
       if (mcpBase && !_isAdt) mcpBase = (await resolveVmUrl(mcpBase)) || mcpBase;
       const cfg = mcpBase ? { ...enrichedSapConfig, proxyUrl: `${mcpBase}/sap-proxy` } : enrichedSapConfig;
-      const src = transactionClassSource(plan, { simulate, caseRef: caseData.case_ref ?? caseData.title ?? '' });
       add(`→ ${L('Writing', 'Escribiendo')} ${AUTOCFG_CLASS} ($TMP)…`);
       const w = await sapWriteSourceDetail(cfg, 'class', AUTOCFG_CLASS, src, undefined, '$TMP', 'Arena Auto Config helper',
         { ...SAP_ADT_WRITE_POLICY_DEFAULTS, ...(ssCtx.settings['sap_adt_write_policy'] ?? {}), requirePackage: false },
@@ -12610,6 +12670,7 @@ FALLBACK:
           onGenerateAdtCode:        handleGenerateAdtCode,
           transactionPlanOf:        o => transactionPlan(o, { guide: manualSpecs[o.id]?.spec ?? '', pkg: packageReq, transport: transportReq }),
           onTransactionAutoConfig:  handleTransactionAutoConfig,
+          onViewRowsAutoConfig:     handleViewRowsAutoConfig,
         }}
       />
 

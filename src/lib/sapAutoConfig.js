@@ -170,9 +170,235 @@ ENDCLASS.
 /** Outcome of a run from its console output. */
 export function autoConfigOutcome(text) {
   const t = String(text ?? '');
-  if (/^CREATED /m.test(t)) return 'created';
+  if (/^(CREATED|UPDATED) /m.test(t)) return 'created';
   if (/^EXISTS /m.test(t)) return 'exists';
   if (/^SIMULATION OK/m.test(t)) return 'simulated';
   if (/^(ERROR|STOP)/m.test(t)) return 'error';
   return 'unknown';
+}
+
+// ── Second kind: rows of a maintenance view (SM30) ──────────────────────────────────────────────────────────────────
+// The plan is explicit in the object's spec (autoCfgView): view, base table, key field, keys and the field values to
+// set. The class changes the rows with SAP's view maintenance (VIEW_MAINTENANCE_LOW_LEVEL / VIEW_MAINTENANCE_NO_DIALOG),
+// so the view's events, checks, locks and the customizing transport entries run as in SM30. It only changes rows that
+// exist; it does not create or delete rows. Simulate reads the view the same way and shows the differences.
+
+/** A config object with an explicit SM30 plan in its spec. */
+export function isViewRowsObject(spec) {
+  return !!(spec?.autoCfgView?.view);
+}
+
+export function viewRowsPlan(spec) {
+  const v = spec?.autoCfgView ?? {};
+  const up = s => String(s ?? '').trim().toUpperCase();
+  return {
+    view: up(v.view), table: up(v.table), keyField: up(v.keyField),
+    keys: (v.keys ?? []).map(up).filter(Boolean),
+    set: Object.entries(v.set ?? {}).map(([field, value]) => ({ field: up(field), value: String(value ?? '') })),
+    guard: v.guard ? { action: up(v.guard.action), context: up(v.guard.context), impl: up(v.guard.impl), note: v.guard.note ?? '' } : null,
+    transport: up(spec?.autoCfgTransport),
+  };
+}
+
+export function viewRowsPlanProblems(p) {
+  const out = [];
+  if (!/^[A-Z0-9_/]{1,30}$/.test(p.view)) out.push('no maintenance view');
+  if (!/^[A-Z0-9_/]{1,30}$/.test(p.table)) out.push('no base table');
+  if (!/^[A-Z0-9_]{1,30}$/.test(p.keyField)) out.push('no key field');
+  if (!p.keys.length) out.push('no rows (keys)');
+  if (!p.set.length || p.set.some(s => !/^[A-Z0-9_]{1,30}$/.test(s.field))) out.push('no fields to set');
+  return out;
+}
+
+/** Source of ZCL_ARENA_AUTOCFG that compares (simulate) or changes (update) rows of a maintenance view. */
+export function viewRowsClassSource(p, { simulate = true, caseRef = '' } = {}) {
+  const keys = p.keys.map(k => `( \`${abapStr(k)}\` )`).join(' ');
+  const sets = p.set.map(s => `( field = '${abapStr(s.field)}' value = \`${abapStr(s.value)}\` )`).join(' ');
+  const g = p.guard;
+  return `CLASS zcl_arena_autocfg DEFINITION PUBLIC FINAL CREATE PUBLIC.
+  " Arena Auto Config helper: local class ($TMP), rewritten on every run, never transported.
+  PUBLIC SECTION.
+    INTERFACES if_oo_adt_classrun.
+ENDCLASS.
+
+CLASS zcl_arena_autocfg IMPLEMENTATION.
+  METHOD if_oo_adt_classrun~main.
+    " ${abapStr(caseRef)} · view ${p.view} · ${simulate ? 'simulate' : 'update'}
+    TYPES: BEGIN OF ty_set, field TYPE fieldname, value TYPE string, END OF ty_set.
+    DATA lt_keys TYPE STANDARD TABLE OF string WITH EMPTY KEY.
+    DATA lt_set  TYPE STANDARD TABLE OF ty_set WITH EMPTY KEY.
+    DATA(lv_simulate) = ${simulate ? 'abap_true' : 'abap_false'}.
+    DATA lv_view  TYPE tabname VALUE '${abapStr(p.view)}'.
+    DATA lv_table TYPE tabname VALUE '${abapStr(p.table)}'.
+    DATA lv_keyf  TYPE fieldname VALUE '${abapStr(p.keyField)}'.
+    DATA lv_tr    TYPE e070-trkorr VALUE '${abapStr(p.transport)}'.
+    DATA lv_ok    TYPE abap_bool VALUE abap_true.
+    lt_keys = VALUE #( ${keys} ).
+    lt_set  = VALUE #( ${sets} ).
+
+    out->write( |ARENA AUTO CONFIG · SM30 { lv_view } · { COND string( WHEN lv_simulate = abap_true THEN 'SIMULACION' ELSE 'ACTUALIZAR' ) } · { sy-sysid }/{ sy-mandt } · { sy-uname }| ).
+
+    SELECT SINGLE cccategory, cccoractiv FROM t000 WHERE mandt = @sy-mandt INTO @DATA(ls_t000).
+    IF ls_t000-cccoractiv <> '1'.
+      out->write( |ERROR client { sy-mandt } does not record customizing changes automatically (T000-CCCORACTIV = '{ ls_t000-cccoractiv }')| ). lv_ok = abap_false.
+    ELSE.
+      out->write( |OK client { sy-mandt } records customizing changes in transports| ).
+    ENDIF.
+
+    SELECT SINGLE tabname FROM tvdir WHERE tabname = @lv_view INTO @DATA(lv_tv).
+    IF sy-subrc <> 0. out->write( |ERROR { lv_view } has no maintenance dialog (TVDIR)| ). RETURN. ENDIF.
+    out->write( |OK maintenance view { lv_view }| ).
+
+    SELECT SINGLE trkorr, trstatus, trfunction FROM e070 WHERE trkorr = @lv_tr INTO @DATA(ls_tr).
+    IF lv_tr IS INITIAL.
+      out->write( 'ERROR no customizing transport given' ). lv_ok = abap_false.
+    ELSEIF sy-subrc <> 0 OR ls_tr-trstatus <> 'D' OR ls_tr-trfunction <> 'W'.
+      out->write( |ERROR { lv_tr } is not a modifiable customizing request (type W, status D)| ). lv_ok = abap_false.
+    ELSE.
+      out->write( |OK customizing request { lv_tr }| ).
+    ENDIF.
+${g ? `
+    " Guard: ${abapStr(g.note)}
+    DATA lv_gact TYPE c LENGTH 30 VALUE '${abapStr(g.action)}'.
+    DATA lv_gctx TYPE c LENGTH 30 VALUE '${abapStr(g.context)}'.
+    DATA lv_gimp TYPE c LENGTH 20 VALUE '${abapStr(g.impl)}'.
+    SELECT SINGLE inactive FROM ppftttcu WHERE name = @lv_gact AND contxtname = @lv_gctx INTO @DATA(lv_ginact).
+    IF sy-subrc <> 0.
+      out->write( |ERROR PPF action { lv_gact } not found in profile { lv_gctx }| ). lv_ok = abap_false.
+    ELSE.
+      SELECT SINGLE imp_name FROM sxc_attr WHERE imp_name = @lv_gimp AND active = 'X' INTO @DATA(lv_gimpl).
+      DATA(lv_has_impl) = xsdbool( sy-subrc = 0 ).
+      IF lv_ginact IS INITIAL AND lv_has_impl = abap_false.
+        out->write( |ERROR PPF action { lv_gact } is active and { lv_gimp } is not implemented: with the profile every document version would trigger it| ). lv_ok = abap_false.
+      ELSEIF lv_ginact IS NOT INITIAL.
+        out->write( |INFO PPF action { lv_gact } is inactive: the profile has no effect until it is activated with its condition { lv_gimp }| ).
+      ELSE.
+        out->write( |OK PPF action { lv_gact } active with { lv_gimp } implemented| ).
+      ENDIF.
+    ENDIF.
+` : ''}
+    DATA: lt_header TYPE STANDARD TABLE OF vimdesc, lt_namtab TYPE STANDARD TABLE OF vimnamtab,
+          lt_sellist TYPE STANDARD TABLE OF vimsellist, lt_excl TYPE STANDARD TABLE OF vimexclfun,
+          lt_corr TYPE STANDARD TABLE OF e071k, lt_ix TYPE STANDARD TABLE OF vimmodix.
+    CALL FUNCTION 'VIEW_GET_DDIC_INFO'
+      EXPORTING viewname = lv_view
+      TABLES x_header = lt_header x_namtab = lt_namtab sellist = lt_sellist
+      EXCEPTIONS no_tvdir_entry = 1 table_not_found = 2 OTHERS = 3.
+    IF sy-subrc <> 0. out->write( |ERROR VIEW_GET_DDIC_INFO { lv_view } sy-subrc { sy-subrc }| ). RETURN. ENDIF.
+    READ TABLE lt_header INTO DATA(ls_header) INDEX 1.
+    IF ls_header-bastab IS NOT INITIAL AND ls_header-texttbexst IS NOT INITIAL.
+      out->write( |STOP { lv_view } keeps its texts in a separate text table: not supported by Auto Config| ). RETURN.
+    ENDIF.
+
+    " Total and extract lines: the view's fields, then the action and mark flags of view maintenance.
+    DATA lo_type TYPE REF TO cl_abap_typedescr.
+    cl_abap_typedescr=>describe_by_name( EXPORTING p_name = lv_view RECEIVING p_descr_ref = lo_type EXCEPTIONS type_not_found = 1 OTHERS = 2 ).
+    IF sy-subrc <> 0 OR lo_type->kind <> cl_abap_typedescr=>kind_struct. out->write( |ERROR no structure for { lv_view }| ). RETURN. ENDIF.
+    DATA(lo_view) = CAST cl_abap_structdescr( lo_type ).
+    DATA(lt_comp) = lo_view->get_components( ).
+    APPEND VALUE #( name = 'ARENA_VIM_ACTION' type = cl_abap_elemdescr=>get_c( 1 ) ) TO lt_comp.
+    APPEND VALUE #( name = 'ARENA_VIM_MARK' type = cl_abap_elemdescr=>get_c( 1 ) ) TO lt_comp.
+    DATA(lo_tab) = cl_abap_tabledescr=>create( cl_abap_structdescr=>create( lt_comp ) ).
+    DATA: lr_total TYPE REF TO data, lr_extract TYPE REF TO data.
+    CREATE DATA lr_total TYPE HANDLE lo_tab.
+    CREATE DATA lr_extract TYPE HANDLE lo_tab.
+    FIELD-SYMBOLS: <lt_total> TYPE STANDARD TABLE, <lt_extract> TYPE STANDARD TABLE,
+                   <ls_row> TYPE any, <lv_key> TYPE any, <lv_fld> TYPE any.
+    ASSIGN lr_total->* TO <lt_total>.
+    ASSIGN lr_extract->* TO <lt_extract>.
+
+    DATA(lv_vact) = COND char1( WHEN lv_simulate = abap_true OR lv_ok = abap_false THEN 'S' ELSE 'U' ).
+    CALL FUNCTION 'VIEW_MAINTENANCE_LOW_LEVEL'
+      EXPORTING corr_number = lv_tr fcode = 'READ' view_action = lv_vact view_name = lv_view
+      TABLES corr_keytab = lt_corr dba_sellist = lt_sellist dpl_sellist = lt_sellist excl_cua_funct = lt_excl
+             extract = <lt_extract> total = <lt_total> x_header = lt_header x_namtab = lt_namtab
+      EXCEPTIONS missing_corr_number = 1 no_value_for_subset_ident = 2 function_not_found = 3 saving_correction_failed = 4 OTHERS = 5.
+    IF sy-subrc <> 0.
+      out->write( |ERROR reading { lv_view } with view maintenance: sy-subrc { sy-subrc } { sy-msgid } { sy-msgno } { sy-msgv1 } { sy-msgv2 }| ). RETURN.
+    ENDIF.
+    out->write( |OK read { lines( <lt_total> ) } rows of { lv_view } with view maintenance| ).
+
+    DATA lv_changes TYPE i.
+    LOOP AT lt_keys INTO DATA(lv_k).
+      DATA(lv_found) = abap_false.
+      LOOP AT <lt_total> ASSIGNING <ls_row>.
+        DATA(lv_tix) = sy-tabix.
+        ASSIGN COMPONENT lv_keyf OF STRUCTURE <ls_row> TO <lv_key>.
+        IF sy-subrc <> 0. out->write( |ERROR key field { lv_keyf } is not in { lv_view }| ). RETURN. ENDIF.
+        IF CONV string( <lv_key> ) <> lv_k. CONTINUE. ENDIF.
+        lv_found = abap_true.
+        DATA(lv_row_changed) = abap_false.
+        LOOP AT lt_set INTO DATA(ls_set).
+          ASSIGN COMPONENT ls_set-field OF STRUCTURE <ls_row> TO <lv_fld>.
+          IF sy-subrc <> 0. out->write( |ERROR field { ls_set-field } is not in { lv_view }| ). RETURN. ENDIF.
+          DATA(lv_cur) = CONV string( <lv_fld> ).
+          IF lv_cur = ls_set-value.
+            out->write( |SAME { lv_k } { ls_set-field } = '{ lv_cur }'| ).
+          ELSE.
+            out->write( |DIFF { lv_k } { ls_set-field } '{ lv_cur }' -> '{ ls_set-value }'| ).
+            IF lv_simulate = abap_false AND lv_ok = abap_true. <lv_fld> = ls_set-value. ENDIF.
+            lv_row_changed = abap_true.
+          ENDIF.
+        ENDLOOP.
+        IF lv_row_changed = abap_true.
+          lv_changes = lv_changes + 1.
+          APPEND VALUE #( tot_index = lv_tix action = 'UPD' ) TO lt_ix.
+        ENDIF.
+        EXIT.
+      ENDLOOP.
+      IF lv_found = abap_false. out->write( |ERROR row { lv_k } not found in { lv_view } (Auto Config does not create rows)| ). lv_ok = abap_false. ENDIF.
+    ENDLOOP.
+
+    IF lv_changes = 0 AND lv_ok = abap_true.
+      out->write( |EXISTS all { lines( lt_keys ) } rows of { lv_view } already have the values| ). RETURN.
+    ENDIF.
+    IF lv_ok = abap_false. out->write( 'STOP: fix the errors above' ). RETURN. ENDIF.
+    IF lv_simulate = abap_true.
+      out->write( |SIMULATION OK: would update { lv_changes } rows of { lv_view } in { lv_tr }| ). RETURN.
+    ENDIF.
+
+    DATA: ls_res TYPE vimmodres, lv_upd TYPE c LENGTH 1, ls_msg TYPE vimty_message.
+    CALL FUNCTION 'VIEW_MAINTENANCE_NO_DIALOG'
+      EXPORTING action = 'EDIT' view_name = lv_view corr_number = lv_tr
+      IMPORTING update_required = lv_upd results = ls_res last_logged_message = ls_msg
+      TABLES corr_keytab = lt_corr dba_sellist = lt_sellist dpl_sellist = lt_sellist extract = <lt_extract> total = <lt_total>
+             x_header = lt_header x_namtab = lt_namtab ix_to_modify = lt_ix
+      EXCEPTIONS missing_corr_number = 1 OTHERS = 2.
+    IF sy-subrc <> 0. out->write( |ERROR view maintenance EDIT sy-subrc { sy-subrc } { sy-msgid } { sy-msgno } { sy-msgv1 }| ). ROLLBACK WORK. RETURN. ENDIF.
+    out->write( |INFO EDIT update required '{ lv_upd }'| ).
+    CALL FUNCTION 'VIEW_MAINTENANCE_NO_DIALOG'
+      EXPORTING action = 'SAVE' view_name = lv_view corr_number = lv_tr
+      IMPORTING update_required = lv_upd results = ls_res last_logged_message = ls_msg
+      TABLES corr_keytab = lt_corr dba_sellist = lt_sellist dpl_sellist = lt_sellist extract = <lt_extract> total = <lt_total>
+             x_header = lt_header x_namtab = lt_namtab ix_to_modify = lt_ix
+      EXCEPTIONS missing_corr_number = 1 OTHERS = 2.
+    IF sy-subrc <> 0. out->write( |ERROR view maintenance SAVE sy-subrc { sy-subrc } { sy-msgid } { sy-msgno } { sy-msgv1 }| ). ROLLBACK WORK. RETURN. ENDIF.
+    COMMIT WORK AND WAIT.
+
+    " Read back from the base table and the transport.
+    DATA lv_where TYPE string.
+    DATA lr_db TYPE REF TO data.
+    FIELD-SYMBOLS <ls_db> TYPE any.
+    CREATE DATA lr_db TYPE (lv_table).
+    ASSIGN lr_db->* TO <ls_db>.
+    DATA lv_bad TYPE i.
+    LOOP AT lt_keys INTO lv_k.
+      lv_where = |{ lv_keyf } = @lv_k|.
+      SELECT SINGLE * FROM (lv_table) WHERE (lv_where) INTO @<ls_db>.
+      IF sy-subrc <> 0. out->write( |ERROR after save { lv_k } not in { lv_table }| ). lv_bad = lv_bad + 1. CONTINUE. ENDIF.
+      ASSIGN <ls_db> TO <ls_row>.
+      ASSIGN COMPONENT lv_keyf OF STRUCTURE <ls_row> TO <lv_key>.
+      LOOP AT lt_set INTO ls_set.
+        ASSIGN COMPONENT ls_set-field OF STRUCTURE <ls_row> TO <lv_fld>.
+        IF sy-subrc = 0 AND CONV string( <lv_fld> ) <> ls_set-value. lv_bad = lv_bad + 1.
+          out->write( |ERROR after save { <lv_key> } { ls_set-field } = '{ <lv_fld> }'| ). ENDIF.
+      ENDLOOP.
+    ENDLOOP.
+    IF lv_bad = 0. out->write( |UPDATED { lv_changes } rows of { lv_view } ({ lv_table }) verified in the database| ). ENDIF.
+    SELECT COUNT(*) FROM e071k WHERE trkorr IN ( SELECT trkorr FROM e070 WHERE strkorr = @lv_tr ) AND mastername = @lv_view INTO @DATA(lv_nk).
+    SELECT COUNT(*) FROM e071k WHERE trkorr = @lv_tr AND mastername = @lv_view INTO @DATA(lv_nk2).
+    out->write( |TRANSPORT { lv_tr }: { lv_nk + lv_nk2 } key entries for { lv_view }| ).
+  ENDMETHOD.
+ENDCLASS.
+`;
 }
