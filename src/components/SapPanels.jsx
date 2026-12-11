@@ -18,6 +18,7 @@ import { PIPELINE_OBJECT_TYPE_DEFAULTS, TRANSPORT_ENV_DEFAULTS } from "../lib/sa
 import { DEFAULT_MODULE_HINTS, UI_LAYER_RULE, uiLayerRule } from "../lib/moduleHints.js";
 import { readObjects as readSpecObjects } from "../lib/specHours.js";
 import { bridgeAuthHeaders, appAccessToken, resolveVmUrl } from "../lib/bridgeAuth.js";
+import { AUTOCFG_CLASS, isTransactionObject, transactionPlan, transactionPlanProblems, transactionClassSource, autoConfigOutcome } from "../lib/sapAutoConfig.js";
 import { sapHasPassword, sapMcpAuthToken, storeSapEnvPasswords } from "../lib/sapCreds.js";
 import { ProjectVpnSelector, projectVpnAction } from "./SapVpnProfiles.jsx";
 import { useT } from "../i18n/index.jsx";
@@ -404,6 +405,10 @@ function configToolRule(obj, settings) {
   if (pol.autoconfig_packages !== 'allow' && isPackageObject(obj)) {
     return { kind: 'package', tab: 'Package guide (ADT / SE21)', button: 'Generate package guide',
       note: 'Development package: a repository object, not customizing. It is created in ADT (New ABAP Package) or SE21 and recorded in a workbench transport. SPRO, BCset and Auto Config do not apply. Follow the guide, then use "Verify in SAP".' };
+  }
+  if (isTransactionObject(obj)) {
+    return { kind: 'transaction', tab: 'Transaction guide (SE93)', button: 'Generate SE93 guide', autoconfig: true,
+      note: 'Report transaction (SE93): a repository object recorded in the workbench transport, not SPRO customizing. BCset does not apply. Auto Config creates it in SAP with a class run by ADT (RPY_TRANSACTION_INSERT); simulate first.' };
   }
   if (pol.autoconfig_keyuser_fields === 'allow') return null;
   if (/^(ZZ1_|YY1_)/i.test(String(obj?.name ?? '').trim())) {
@@ -1143,6 +1148,7 @@ async function sapWriteSourceDetail(config, objectType, objectName, source, tran
           ...(opts.classIncludes ? { classIncludes: opts.classIncludes } : {}),
           ...(opts.deleteObject ? { deleteObject: true, ...(opts.allowBopf ? { allowBopf: true } : {}) } : {}),
           ...(opts.lockedTransport === 'stop' ? { lockedTransport: 'stop' } : {}),
+          ...(opts.autoconfigRunner ? { autoconfigRunner: true } : {}),
           policy: policy ?? SAP_ADT_WRITE_POLICY_DEFAULTS,
           capabilities: capabilities ?? SAP_ADT_CAPABILITIES_DEFAULTS,
         }),
@@ -10111,13 +10117,13 @@ Output ONLY the ABAP source code, no explanations.`;
                         onApplyConfigScript, onRunConfigScript } = configOps;
                 const specState = manualSpecs[selectedObj.id] ?? {};
                 const toolRule = configToolRule(selectedObj, settings);
-                const cfgTab = toolRule ? 'spro' : (specState._cfgTab ?? 'spro');
+                const cfgTab = toolRule ? (toolRule.autoconfig && specState._cfgTab === 'autoconfig' && sapConfig?.host ? 'autoconfig' : 'spro') : (specState._cfgTab ?? 'spro');
                 const setTab = (v) => setManualSpecs(p => ({ ...p, [selectedObj.id]: { ...(p[selectedObj.id] ?? {}), _cfgTab: v } }));
                 return (
                   <div className="mt-3 pt-3 border-t border-gray-100">
                     {/* Tab row */}
                     <div className="flex gap-0 border-b border-gray-200 dark:border-white/10 mb-3">
-                      {(toolRule ? [['spro', toolRule.tab]] : [
+                      {(toolRule ? [['spro', toolRule.tab], ...(toolRule.autoconfig && sapConfig?.host ? [['autoconfig', 'Auto Config']] : [])] : [
                         ['spro',       'SPRO Guide'],
                         ['bcset',      'BCset'],
                         ...(sapConfig?.host ? [['autoconfig', 'Auto Config']] : []),
@@ -10137,7 +10143,7 @@ Output ONLY the ABAP source code, no explanations.`;
                           {toolRule ? toolRule.note : 'Customizing done manually in DEV via SPRO/IMG. SAP creates the transport automatically.'}
                         </div>
                         <div className="flex items-center justify-between">
-                          <span className="text-xs text-gray-500 dark:text-white/40">{toolRule ? (toolRule.kind === 'package' ? 'ADT / SE21 · transport · checks' : 'Custom Fields app · transport · checks') : 'IMG path · direct t-code · field values'}</span>
+                          <span className="text-xs text-gray-500 dark:text-white/40">{toolRule ? (toolRule.kind === 'package' ? 'ADT / SE21 · transport · checks' : toolRule.kind === 'transaction' ? 'SE93 · workbench transport · checks' : 'Custom Fields app · transport · checks') : 'IMG path · direct t-code · field values'}</span>
                           <button onClick={() => onGenerateSpro(selectedObj)} disabled={specState.generating}
                             className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/30 disabled:opacity-50 transition-colors">
                             <Sparkles size={11} />{specState.generating ? 'Generating…' : specState.spec ? 'Regenerate' : toolRule ? toolRule.button : 'Generate SPRO Path'}
@@ -10184,8 +10190,46 @@ Output ONLY the ABAP source code, no explanations.`;
                       </div>
                     )}
 
+                    {/* Auto Config of a transaction (SE93): class run by ADT */}
+                    {cfgTab === 'autoconfig' && sapConfig?.host && toolRule?.kind === 'transaction' && (() => {
+                      const plan = configOps.transactionPlanOf(selectedObj);
+                      const probs = transactionPlanProblems(plan);
+                      const busy = specState.autoCfgBusy;
+                      const outcome = specState.autoCfgOutcome;
+                      return (
+                        <div className="space-y-2" data-testid="autocfg-transaction">
+                          <div className="p-2 rounded-lg bg-blue-500/10 border border-blue-500/20 text-xs text-blue-700 dark:text-blue-300">
+                            {L('The platform writes the local helper class', 'La plataforma escribe la clase auxiliar local')} {AUTOCFG_CLASS} ($TMP, {L('never transported', 'nunca se transporta')}) {L('and runs it with ADT. It creates the transaction with SAP\'s function module RPY_TRANSACTION_INSERT, in the case\'s package and transport. Simulate first: it checks the program, the package, the transport and the function module without creating anything.', 'y la ejecuta por ADT. Crea la transacción con el módulo de funciones de SAP RPY_TRANSACTION_INSERT, en el paquete y la orden del caso. Simula primero: revisa el programa, el paquete, la orden y el módulo de funciones sin crear nada.')}
+                          </div>
+                          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                            {[[L('Transaction', 'Transacción'), plan.tcode], [L('Program', 'Programa'), plan.prog || '—'], [L('Screen', 'Pantalla'), plan.dynpro], [L('Short text', 'Texto breve'), plan.text],
+                              [L('Package', 'Paquete'), plan.pkg || '—'], [L('Transport', 'Orden'), plan.transport || '—'], [L('Authorization object', 'Objeto de autorización'), plan.auth ? `${plan.auth} (${L('set it in SE93', 'asignarlo en SE93')})` : '—']].map(([k, v]) => (
+                              <div key={k} className="flex gap-2"><span className="text-gray-500 w-32 flex-shrink-0">{k}</span><span className="font-mono text-gray-800 dark:text-white/80 break-all">{v}</span></div>
+                            ))}
+                          </div>
+                          {probs.length > 0 && <p className="text-xs text-red-600 dark:text-red-400">{probs.join(' · ')}</p>}
+                          <div className="flex items-center gap-2 pt-1">
+                            <button data-testid="autocfg-simulate" onClick={() => configOps.onTransactionAutoConfig(selectedObj, true)} disabled={!!busy || probs.length > 0}
+                              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-500/30 hover:bg-blue-500/30 disabled:opacity-40">
+                              {busy === 'simulate' ? <Loader2 size={11} className="animate-spin" /> : <Search size={11} />}{L('Simulate', 'Simular')}
+                            </button>
+                            <button data-testid="autocfg-create" onClick={() => configOps.onTransactionAutoConfig(selectedObj, false)} disabled={!!busy || probs.length > 0 || outcome !== 'simulated'}
+                              title={outcome !== 'simulated' ? L('Simulate first', 'Simula primero') : ''}
+                              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-green-500/20 text-green-700 dark:text-green-300 border border-green-500/30 hover:bg-green-500/30 disabled:opacity-40">
+                              {busy === 'create' ? <Loader2 size={11} className="animate-spin" /> : <Play size={11} />}{L('Create in SAP', 'Crear en SAP')}
+                            </button>
+                            {outcome && <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${outcome === 'created' || outcome === 'exists' ? 'bg-green-500/15 text-green-700 dark:text-green-300' : outcome === 'simulated' ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300' : 'bg-red-500/15 text-red-600 dark:text-red-400'}`}>
+                              {({ created: L('Created', 'Creada'), exists: L('Already in SAP', 'Ya existe en SAP'), simulated: L('Simulation OK', 'Simulación OK'), error: 'Error', unknown: L('No result', 'Sin resultado') })[outcome]}</span>}
+                          </div>
+                          {(specState.autoCfgLog?.length > 0) && (
+                            <pre data-testid="autocfg-log" className="text-[10px] font-mono leading-relaxed whitespace-pre-wrap bg-gray-100 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-lg p-2.5 max-h-64 overflow-y-auto text-gray-800 dark:text-white/80">{specState.autoCfgLog.join('\n')}</pre>
+                          )}
+                          {(outcome === 'created' || outcome === 'exists') && <p className="text-xs text-green-700 dark:text-green-300">{L('Now use "Verify again" in the checklist.', 'Ahora usa «Verificar de nuevo» en el checklist.')}</p>}
+                        </div>
+                      );
+                    })()}
                     {/* Auto Config */}
-                    {cfgTab === 'autoconfig' && sapConfig?.host && (
+                    {cfgTab === 'autoconfig' && sapConfig?.host && toolRule?.kind !== 'transaction' && (
                       <div className="space-y-2">
                         <div className="flex items-center gap-1.5 mb-2">
                           {[{n:1,label:'Generate',done:!!specState.configScript},{n:2,label:'Write to SAP',done:!!specState.appliedScript},{n:3,label:'Execute',done:!!specState.scriptExecuted}].map((s,i,arr) => (
@@ -11736,6 +11780,47 @@ Return ONLY the ABAP code — no explanation, no markdown fences.`;
     }
   }
 
+  // Auto Config of a transaction (SE93): write the local helper class ZCL_ARENA_AUTOCFG ($TMP), activate it and run it
+  // with ADT (classrun). simulate = only checks; else it creates the transaction with RPY_TRANSACTION_INSERT.
+  async function handleTransactionAutoConfig(obj, simulate) {
+    if (!sapConfig?.host) return;
+    const plan = transactionPlan(obj, { guide: manualSpecs[obj.id]?.spec ?? '', pkg: packageReq, transport: transportReq });
+    if (transactionPlanProblems(plan).length) return;
+    const log = [];
+    const put = (patch) => setManualSpecs(p => ({ ...p, [obj.id]: { ...(p[obj.id] ?? {}), ...patch } }));
+    const add = (m) => { log.push(m); put({ autoCfgLog: [...log] }); };
+    put({ autoCfgBusy: simulate ? 'simulate' : 'create', autoCfgLog: [], ...(simulate ? { autoCfgOutcome: null } : {}) });
+    let outcome = 'error';
+    try {
+      const _isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(enrichedSapConfig?.mcp_type);
+      let mcpBase = _isAdt ? (enrichedSapConfig.adt_mcp_url?.trim() || '') : (enrichedSapConfig.mcp_server_url?.trim() || ssCtx.settings['sap_mcp_server_url']?.trim() || '');
+      mcpBase = mcpBase.replace(/\/mcp\/?$/, '').replace(/\/$/, '');
+      if (mcpBase && !_isAdt) mcpBase = (await resolveVmUrl(mcpBase)) || mcpBase;
+      const cfg = mcpBase ? { ...enrichedSapConfig, proxyUrl: `${mcpBase}/sap-proxy` } : enrichedSapConfig;
+      const src = transactionClassSource(plan, { simulate, caseRef: caseData.case_ref ?? caseData.title ?? '' });
+      add(`→ ${L('Writing', 'Escribiendo')} ${AUTOCFG_CLASS} ($TMP)…`);
+      const w = await sapWriteSourceDetail(cfg, 'class', AUTOCFG_CLASS, src, undefined, '$TMP', 'Arena Auto Config helper',
+        { ...SAP_ADT_WRITE_POLICY_DEFAULTS, ...(ssCtx.settings['sap_adt_write_policy'] ?? {}), requirePackage: false },
+        { ...SAP_ADT_CAPABILITIES_DEFAULTS, ...(ssCtx.settings['sap_adt_capabilities'] ?? {}) }, ssCtx.settings['sap_adt_object_map'] ?? {},
+        { ...implWriteOpts(ssCtx.settings), caseId: caseData.id, autoconfigRunner: true });
+      if (!w.ok) throw new Error(w.error ?? w.hint ?? `HTTP ${w.status}`);
+      add(`✓ ${L('Written and activated', 'Escrita y activada')}`);
+      add(`→ ${L('Running with ADT (classrun)…', 'Ejecutando por ADT (classrun)…')}`);
+      const csrf = await sapGetCsrfToken(cfg);
+      const r = await sapApiRequest(cfg, `/sap/bc/adt/oo/classrun/${AUTOCFG_CLASS}`, { method: 'POST', headers: { 'X-CSRF-Token': csrf, Accept: 'text/plain' } });
+      const text = await r.text();
+      if (!r.ok) throw new Error(`classrun HTTP ${r.status}: ${text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 300)}`);
+      for (const line of text.split(/\r?\n/).filter(Boolean)) add(line);
+      outcome = autoConfigOutcome(text);
+    } catch (e) {
+      add(`✗ ${e.message}`);
+    }
+    const cur = manualSpecsRef.current[obj.id] ?? {};
+    const next = { ...manualSpecsRef.current, [obj.id]: { ...cur, autoCfgBusy: null, autoCfgOutcome: outcome, autoCfgLog: log, autoCfgAt: new Date().toISOString(), _cfgTab: 'autoconfig' } };
+    setManualSpecs(next);
+    saveSpecs(next);
+  }
+
   async function handleCheckSap(actId) {
     if (!sapConfig?.host) return;
     const obj = objectMap[actId];
@@ -12501,6 +12586,8 @@ FALLBACK:
           onRunConfigScript:        handleRunConfigScript,
           onGenerateCreationGuide:  handleGenerateManualSpec,
           onGenerateAdtCode:        handleGenerateAdtCode,
+          transactionPlanOf:        o => transactionPlan(o, { guide: manualSpecs[o.id]?.spec ?? '', pkg: packageReq, transport: transportReq }),
+          onTransactionAutoConfig:  handleTransactionAutoConfig,
         }}
       />
 
