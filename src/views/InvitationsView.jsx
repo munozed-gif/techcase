@@ -143,7 +143,7 @@ export function InvitationsView({ auth }) {
                   <button type="button" onClick={() => moveBlock(i, 1)} disabled={i === tpl.blocks.length - 1} className="text-gray-400 hover:text-gray-700 disabled:opacity-30"><ArrowDown size={13} /></button>
                   {b.key === "signature" && b.on && (
                     <div className="basis-full w-full">
-                      <textarea value={tpl.sender} onChange={e => set({ sender: e.target.value })} rows={3}
+                      <textarea value={tpl.sender} onChange={e => set({ sender: e.target.value })} rows={5}
                         placeholder={L("Name\nTitle · Company\nTagline", "Nombre\nCargo · Empresa\nLema")} className={`${inp} text-xs`} />
                       <div className="flex items-center justify-between mt-0.5">
                         <span className="text-[10px] text-gray-400">{L("One line each; last block = after the button.", "Una línea por renglón; si es el último bloque va después del botón.")}</span>
