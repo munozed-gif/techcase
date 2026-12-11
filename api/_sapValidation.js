@@ -167,7 +167,13 @@ export async function validateSapAction(token, action, body) {
     let pkgMode = pol.sap_require_package.mode;
     if (pol.sap_require_package.source === 'default' && settings.sap_adt_write_policy?.requirePackage) pkgMode = 'block';
     const pkg = String(body?.parentName ?? '').trim().toUpperCase();
-    if (pkgMode === 'block' && (!pkg || pkg === '$TMP')) return fail(403, `${objectName}: no SAP package — objects must be created in a development package, not $TMP`);
+    // Auto Config helper: the one local class ZCL_ARENA_AUTOCFG, always in $TMP (never transported). It creates the
+    // case's object with SAP's own function modules when it is run.
+    const autoCfgRunner = body?.autoconfigRunner === true;
+    if (autoCfgRunner && (objectName !== 'ZCL_ARENA_AUTOCFG' || body?.objectType !== 'class' || pkg !== '$TMP' || body?.transport)) {
+      return fail(403, 'the Auto Config helper is only the local class ZCL_ARENA_AUTOCFG in $TMP, without a transport');
+    }
+    if (!autoCfgRunner && pkgMode === 'block' && (!pkg || pkg === '$TMP')) return fail(403, `${objectName}: no SAP package — objects must be created in a development package, not $TMP`);
 
     // Blueprint objects approved before writing.
     if (pol.sap_require_object_approval.mode === 'block') {
