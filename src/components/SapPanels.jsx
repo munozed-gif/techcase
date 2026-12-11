@@ -19,7 +19,8 @@ import { DEFAULT_MODULE_HINTS, UI_LAYER_RULE, uiLayerRule } from "../lib/moduleH
 import { readObjects as readSpecObjects } from "../lib/specHours.js";
 import { bridgeAuthHeaders, appAccessToken, resolveVmUrl } from "../lib/bridgeAuth.js";
 import { AUTOCFG_CLASS, isTransactionObject, transactionPlan, transactionPlanProblems, transactionClassSource, autoConfigOutcome,
-  isViewRowsObject, viewRowsPlan, viewRowsPlanProblems, viewRowsClassSource, withCustomizingRequest, customizingRequestOf } from "../lib/sapAutoConfig.js";
+  isViewRowsObject, viewRowsPlan, viewRowsPlanProblems, viewRowsClassSource, withCustomizingRequest, customizingRequestOf,
+  isBadiCheckObject, badiCheckPlan, badiCheckPlanProblems, badiCheckClassSource } from "../lib/sapAutoConfig.js";
 import { sapHasPassword, sapMcpAuthToken, storeSapEnvPasswords } from "../lib/sapCreds.js";
 import { ProjectVpnSelector, projectVpnAction } from "./SapVpnProfiles.jsx";
 import { useT } from "../i18n/index.jsx";
@@ -10081,6 +10082,7 @@ Output ONLY the ABAP source code, no explanations.`;
                       {[
                         ['guide', 'Creation Guide'],
                         ...(canAdt ? [['adt', 'ADT Code']] : []),
+                        ...(isBadiCheckObject(specState) && sapConfig?.host ? [['autoconfig', L('Auto Config (verify)', 'Auto Config (verificar)')]] : []),
                       ].map(([k, lbl]) => (
                         <button key={k} onClick={() => setTab(k)}
                           className={`px-3 py-1.5 text-xs font-semibold border-b-2 -mb-px transition-colors
@@ -10105,6 +10107,43 @@ Output ONLY the ABAP source code, no explanations.`;
                           : !specState.generating && <p className="text-xs text-gray-500 dark:text-white/30">Click "Generate Steps" for AI-written creation instructions.</p>}
                       </div>
                     )}
+
+                    {abapTab === 'autoconfig' && isBadiCheckObject(specState) && sapConfig?.host && (() => {
+                      const plan = configOps.badiPlanOf(selectedObj);
+                      const probs = badiCheckPlanProblems(plan);
+                      const busy = specState.autoCfgBusy;
+                      const outcome = specState.autoCfgOutcome;
+                      return (
+                        <div className="space-y-2" data-testid="autocfg-badi">
+                          <div className="p-2 rounded-lg bg-blue-500/10 border border-blue-500/20 text-xs text-blue-700 dark:text-blue-300">
+                            {L("Classic BAdI implementations are created by hand in SE19 (SAP has no API to create them without its screens). Auto Config verifies them in SAP with the local helper class", 'Las implementaciones de BAdI clásicas se crean a mano en SE19 (SAP no tiene una API para crearlas sin sus pantallas). Auto Config las verifica en SAP con la clase auxiliar local')} {AUTOCFG_CLASS}: {L('active implementation, class, filter value, package and transport. It changes nothing.', 'implementación activa, clase, valor de filtro, paquete y orden. No cambia nada.')}
+                          </div>
+                          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                            {[[L('Implementation', 'Implementación'), plan.impl], ['BAdI', plan.exit], [L('Class', 'Clase'), `${plan.cls} (${plan.iface})`],
+                              [L('Filter value', 'Valor de filtro'), `${plan.filter} (${plan.filterTable})`], [L('Package', 'Paquete'), plan.pkg || '—'], [L('Transport', 'Orden'), plan.transport || '—']].map(([k, v]) => (
+                              <div key={k} className="flex gap-2"><span className="text-gray-500 w-28 flex-shrink-0">{k}</span><span className="font-mono text-gray-800 dark:text-white/80 break-all">{v}</span></div>
+                            ))}
+                          </div>
+                          {probs.length > 0 && <p className="text-xs text-red-600 dark:text-red-400">{probs.join(' · ')}</p>}
+                          <div className="flex items-center gap-2 pt-1">
+                            <button data-testid="autocfg-verify" disabled={!!busy || probs.length > 0}
+                              onClick={async () => {
+                                const text = await configOps.onBadiAutoConfig(selectedObj);
+                                if (/^VERIFIED /m.test(text ?? '')) updateObj(selectedObj.id, { status: 'done', manualDone: true, appliedAt: new Date().toISOString(), appliedTransport: plan.transport || null, appliedPackage: plan.pkg || null, error: null,
+                                  appliedNote: `Verified in SAP with Auto Config: ${plan.impl} active for ${plan.exit} (${plan.cls}, filter ${plan.filter}).` });
+                              }}
+                              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-500/30 hover:bg-blue-500/30 disabled:opacity-40">
+                              {busy ? <Loader2 size={11} className="animate-spin" /> : <Search size={11} />}{L('Verify in SAP', 'Verificar en SAP')}
+                            </button>
+                            {outcome && <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${outcome === 'exists' ? 'bg-green-500/15 text-green-700 dark:text-green-300' : 'bg-red-500/15 text-red-600 dark:text-red-400'}`}>
+                              {outcome === 'exists' ? L('Verified', 'Verificada') : L('Not ready', 'Pendiente')}</span>}
+                          </div>
+                          {(specState.autoCfgLog?.length > 0) && (
+                            <pre data-testid="autocfg-log" className="text-[10px] font-mono leading-relaxed whitespace-pre-wrap bg-gray-100 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-lg p-2.5 max-h-64 overflow-y-auto text-gray-800 dark:text-white/80">{specState.autoCfgLog.join('\n')}</pre>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {abapTab === 'adt' && canAdt && (
                       <div className="space-y-2">
@@ -11904,7 +11943,15 @@ Return ONLY the ABAP code — no explanation, no markdown fences.`;
     if (!simulate && !cr && plan.transport && autoConfigOutcome(text) === 'created') await recordCaseTransport(caseData.id, plan.transport, plan.view, 'view', 'customizing');
   }
 
-  async function runAutoConfigClass(obj, simulate, src) {
+  // Check of a classic BAdI implementation (SE19): read-only, from the plan in the object's spec (autoCfgBadi).
+  async function handleBadiAutoConfig(obj) {
+    if (!sapConfig?.host) return '';
+    const plan = badiCheckPlan(manualSpecsRef.current[obj.id] ?? manualSpecs[obj.id], { pkg: packageReq, transport: transportReq });
+    if (badiCheckPlanProblems(plan).length) return '';
+    return runAutoConfigClass(obj, true, badiCheckClassSource(plan, { caseRef: caseData.case_ref ?? caseData.title ?? '' }), { tab: '_abapTab' });
+  }
+
+  async function runAutoConfigClass(obj, simulate, src, { tab = '_cfgTab' } = {}) {
     const log = [];
     const put = (patch) => setManualSpecs(p => ({ ...p, [obj.id]: { ...(p[obj.id] ?? {}), ...patch } }));
     const add = (m) => { log.push(m); put({ autoCfgLog: [...log] }); };
@@ -11936,7 +11983,7 @@ Return ONLY the ABAP code — no explanation, no markdown fences.`;
       add(`✗ ${e.message}`);
     }
     const cur = manualSpecsRef.current[obj.id] ?? {};
-    const next = { ...manualSpecsRef.current, [obj.id]: { ...cur, autoCfgBusy: null, autoCfgOutcome: outcome, autoCfgLog: log, autoCfgAt: new Date().toISOString(), _cfgTab: 'autoconfig' } };
+    const next = { ...manualSpecsRef.current, [obj.id]: { ...cur, autoCfgBusy: null, autoCfgOutcome: outcome, autoCfgLog: log, autoCfgAt: new Date().toISOString(), [tab]: 'autoconfig' } };
     setManualSpecs(next);
     saveSpecs(next);
     return text;
@@ -12710,6 +12757,8 @@ FALLBACK:
           transactionPlanOf:        o => transactionPlan(o, { guide: manualSpecs[o.id]?.spec ?? '', pkg: packageReq, transport: transportReq }),
           onTransactionAutoConfig:  handleTransactionAutoConfig,
           onViewRowsAutoConfig:     handleViewRowsAutoConfig,
+          onBadiAutoConfig:         handleBadiAutoConfig,
+          badiPlanOf:               o => badiCheckPlan(manualSpecs[o.id], { pkg: packageReq, transport: transportReq }),
           custTransportReq,
           custTransportDesc:        caseTransportDescription(caseData, settings),
         }}

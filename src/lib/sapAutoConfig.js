@@ -173,7 +173,8 @@ export function autoConfigOutcome(text) {
   if (/^(CREATED|UPDATED) /m.test(t)) return 'created';
   if (/^EXISTS /m.test(t)) return 'exists';
   if (/^SIMULATION OK/m.test(t)) return 'simulated';
-  if (/^(ERROR|STOP)/m.test(t)) return 'error';
+  if (/^VERIFIED /m.test(t)) return 'exists';
+  if (/^(ERROR|STOP|NOT_READY)/m.test(t)) return 'error';
   return 'unknown';
 }
 
@@ -460,6 +461,125 @@ ${g ? `
     SELECT COUNT(*) FROM e071k WHERE trkorr IN ( SELECT trkorr FROM e070 WHERE strkorr = @lv_tr ) AND mastername = @lv_view INTO @DATA(lv_nk).
     SELECT COUNT(*) FROM e071k WHERE trkorr = @lv_tr AND mastername = @lv_view INTO @DATA(lv_nk2).
     out->write( |TRANSPORT { lv_tr }: { lv_nk + lv_nk2 } key entries for { lv_view }| ).
+  ENDMETHOD.
+ENDCLASS.
+`;
+}
+
+// ── Third kind: check of a classic BAdI implementation (SE19) ───────────────────────────────────────────────────────
+// SAP has no API to create classic BAdI implementations without the SE19 screens (SXO_IMPL_SAVE relies on the
+// dialog's state and its filter-value control), so they are created by hand following the guide. Auto Config only
+// verifies them: implementation active, interface and class, filter value, package and transport. It never writes.
+
+export function isBadiCheckObject(spec) {
+  return !!(spec?.autoCfgBadi?.impl);
+}
+
+export function badiCheckPlan(spec, { pkg = '', transport = '' } = {}) {
+  const b = spec?.autoCfgBadi ?? {};
+  const up = s => String(s ?? '').trim().toUpperCase();
+  return {
+    impl: up(b.impl), exit: up(b.exit), iface: up(b.interface), cls: up(b.cls),
+    filter: up(b.filter), filterTable: up(b.filterTable),
+    pkg: up(b.pkg || pkg), transport: up(b.transport || transport),
+  };
+}
+
+export function badiCheckPlanProblems(p) {
+  const out = [];
+  if (!/^[YZ][A-Z0-9_]{1,19}$/.test(p.impl)) out.push('implementation name');
+  if (!p.exit) out.push('BAdI definition');
+  if (!p.iface || !p.cls) out.push('interface and class');
+  if (!p.filter || !p.filterTable) out.push('filter value');
+  return out;
+}
+
+/** Source of ZCL_ARENA_AUTOCFG that verifies a classic BAdI implementation (read-only). */
+export function badiCheckClassSource(p, { caseRef = '' } = {}) {
+  return `CLASS zcl_arena_autocfg DEFINITION PUBLIC FINAL CREATE PUBLIC.
+  " Arena Auto Config helper: local class ($TMP), rewritten on every run, never transported.
+  PUBLIC SECTION.
+    INTERFACES if_oo_adt_classrun.
+ENDCLASS.
+
+CLASS zcl_arena_autocfg IMPLEMENTATION.
+  METHOD if_oo_adt_classrun~main.
+    " ${abapStr(caseRef)} · classic BAdI implementation ${p.impl} · verify (read-only)
+    DATA lv_impl  TYPE c LENGTH 20 VALUE '${abapStr(p.impl)}'.
+    DATA lv_exit  TYPE c LENGTH 20 VALUE '${abapStr(p.exit)}'.
+    DATA lv_iface TYPE seoclsname VALUE '${abapStr(p.iface)}'.
+    DATA lv_cls   TYPE seoclsname VALUE '${abapStr(p.cls)}'.
+    DATA lv_flt   TYPE c LENGTH 30 VALUE '${abapStr(p.filter)}'.
+    DATA lv_ftab  TYPE tabname VALUE '${abapStr(p.filterTable)}'.
+    DATA lv_pkg   TYPE devclass VALUE '${abapStr(p.pkg)}'.
+    DATA lv_tr    TYPE trkorr VALUE '${abapStr(p.transport)}'.
+    DATA lv_miss  TYPE i.
+
+    out->write( |ARENA AUTO CONFIG · SE19 { lv_impl } ({ lv_exit }) · VERIFICAR · { sy-sysid }/{ sy-mandt } · { sy-uname }| ).
+
+    " Prerequisites: the class implements the BAdI interface; the filter value exists.
+    SELECT SINGLE clsname FROM seometarel WHERE clsname = @lv_cls AND refclsname = @lv_iface AND reltype = '1' INTO @DATA(lv_rel).
+    IF sy-subrc = 0. out->write( |OK class { lv_cls } implements { lv_iface }| ).
+    ELSE. out->write( |MISSING class { lv_cls } does not implement { lv_iface }| ). lv_miss = lv_miss + 1. ENDIF.
+    DATA lv_where TYPE string.
+    DATA lv_fv TYPE c LENGTH 30.
+    lv_where = |FLTVAL = @lv_flt|.
+    TRY.
+        SELECT SINGLE fltval FROM (lv_ftab) WHERE (lv_where) INTO @lv_fv.
+        IF sy-subrc = 0. out->write( |OK filter value { lv_flt } exists ({ lv_ftab })| ).
+        ELSE. out->write( |MISSING filter value { lv_flt } ({ lv_ftab }): create it in SE19, Filter tab, new value| ). lv_miss = lv_miss + 1. ENDIF.
+      CATCH cx_root INTO DATA(lx_f).
+        out->write( |ERROR reading { lv_ftab }: { lx_f->get_text( ) }| ). lv_miss = lv_miss + 1.
+    ENDTRY.
+
+    " The implementation.
+    SELECT SINGLE imp_name, active FROM sxc_attr WHERE imp_name = @lv_impl INTO @DATA(ls_attr).
+    IF sy-subrc <> 0.
+      out->write( |MISSING implementation { lv_impl } does not exist (SE19, classic implementation of { lv_exit })| ).
+      out->write( |NOT_READY { lv_impl }: { lv_miss + 1 } item(s) missing| ). RETURN.
+    ENDIF.
+    IF ls_attr-active = 'X'. out->write( |OK implementation { lv_impl } exists and is active| ).
+    ELSE. out->write( |MISSING implementation { lv_impl } exists but is not active| ). lv_miss = lv_miss + 1. ENDIF.
+
+    SELECT exit_name, flt_val FROM sxc_exit WHERE imp_name = @lv_impl INTO TABLE @DATA(lt_exit).
+    IF NOT line_exists( lt_exit[ exit_name = lv_exit ] ).
+      out->write( |MISSING { lv_impl } does not implement { lv_exit }| ). lv_miss = lv_miss + 1.
+    ELSE.
+      out->write( |OK { lv_impl } implements { lv_exit }| ).
+      DATA(lv_has_flt) = abap_false.
+      LOOP AT lt_exit INTO DATA(ls_exit) WHERE exit_name = lv_exit.
+        IF ls_exit-flt_val CS lv_flt. lv_has_flt = abap_true. ENDIF.
+        out->write( |INFO filter value of { lv_impl }: '{ ls_exit-flt_val }'| ).
+      ENDLOOP.
+      IF lv_has_flt = abap_true. out->write( |OK filter value { lv_flt } assigned| ).
+      ELSE. out->write( |MISSING filter value { lv_flt } is not assigned to { lv_impl }| ). lv_miss = lv_miss + 1. ENDIF.
+    ENDIF.
+
+    SELECT SINGLE imp_class, inter_name FROM sxc_class WHERE imp_name = @lv_impl INTO @DATA(ls_cls).
+    IF sy-subrc = 0 AND ls_cls-imp_class = lv_cls. out->write( |OK implementing class { ls_cls-imp_class }| ).
+    ELSE. out->write( |MISSING implementing class is '{ ls_cls-imp_class }', expected { lv_cls }| ). lv_miss = lv_miss + 1. ENDIF.
+
+    SELECT SINGLE devclass FROM tadir WHERE pgmid = 'R3TR' AND object = 'SXCI' AND obj_name = @lv_impl INTO @DATA(lv_dc).
+    IF lv_pkg IS INITIAL. out->write( |INFO package { lv_dc }| ).
+    ELSEIF lv_dc = lv_pkg. out->write( |OK package { lv_dc }| ).
+    ELSE. out->write( |MISSING package is '{ lv_dc }', expected { lv_pkg }| ). lv_miss = lv_miss + 1. ENDIF.
+
+    SELECT e~trkorr FROM e071 AS e INNER JOIN e070 AS h ON h~trkorr = e~trkorr
+      WHERE e~pgmid = 'R3TR' AND e~object = 'SXCI' AND e~obj_name = @lv_impl INTO TABLE @DATA(lt_tr).
+    DATA(lv_in_tr) = abap_false.
+    DATA lv_parent TYPE trkorr.
+    LOOP AT lt_tr INTO DATA(ls_tr).
+      CLEAR lv_parent.
+      SELECT SINGLE strkorr FROM e070 WHERE trkorr = @ls_tr-trkorr INTO @lv_parent.
+      IF ls_tr-trkorr = lv_tr OR lv_parent = lv_tr. lv_in_tr = abap_true. ENDIF.
+      out->write( |INFO transport entry { ls_tr-trkorr }{ COND string( WHEN lv_parent IS NOT INITIAL THEN | (request { lv_parent })| ) }| ).
+    ENDLOOP.
+    IF lv_tr IS INITIAL. out->write( 'INFO no transport given to compare' ).
+    ELSEIF lv_in_tr = abap_true. out->write( |OK in transport { lv_tr }| ).
+    ELSE. out->write( |MISSING not in transport { lv_tr }| ). lv_miss = lv_miss + 1. ENDIF.
+
+    IF lv_miss = 0. out->write( |VERIFIED { lv_impl } active for { lv_exit } with { lv_cls }, filter { lv_flt }, { lv_dc } / { lv_tr }| ).
+    ELSE. out->write( |NOT_READY { lv_impl }: { lv_miss } item(s) missing| ). ENDIF.
   ENDMETHOD.
 ENDCLASS.
 `;
