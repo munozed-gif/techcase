@@ -9118,7 +9118,10 @@ Output ONLY the ABAP source code, no explanations.`;
             : sapConfig.mcp_type === 'abap-adt-both' ? 'mcp-abap-abap-adt-api (127 tools R+W) ← write server from abap-adt-both'
             : 'custom MCP';
           addLog(`${obj.name}: applying via ${applyVia ? `ADT bridge [${mcpTypeLabel}] | tunnel: ${freshMcpUrl} → ${sapConfig.host}` : `browser → ${sapConfig.host}`}`, 'applying');
-          const _writeSrc = (src) => sapWriteSourceDetail(applyCfg, obj.type, obj.name, src, obj.transport || runTransport || undefined, obj.package || packageReq || undefined, obj.description || undefined, writePolicy, sapCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined, adtPath: objAdt(obj)?.path, adtObjtype: objAdt(obj)?.objtype, adtName: objAdt(obj)?.name });
+          // Domains / data elements written from their reviewed definition (JSON): pass it so the bridge sets type, length
+          // and labels and SAP can activate them (otherwise only an empty skeleton is created).
+          const _ddicOf = (src) => { if (obj.type !== 'domain' && obj.type !== 'data_element') return {}; try { return { ddicProperties: parseDdicProps(src), overwriteDdic: true }; } catch { return {}; } };
+          const _writeSrc = (src) => sapWriteSourceDetail(applyCfg, obj.type, obj.name, src, obj.transport || runTransport || undefined, obj.package || packageReq || undefined, obj.description || undefined, writePolicy, sapCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined, adtPath: objAdt(obj)?.path, adtObjtype: objAdt(obj)?.objtype, adtName: objAdt(obj)?.name, ..._ddicOf(src) });
           if (!(await keepSapPrevVersion(obj, applyCfg, code))) { if (stopOnError) { addLog('Stopped on error.', 'error'); break; } continue; }
           let result = await _writeSrc(code);
           // Settings → SAP MCP ADT Policy → Implementation → "Auto-fix syntax errors": ask the
@@ -9159,8 +9162,11 @@ Output ONLY the ABAP source code, no explanations.`;
             recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
             if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${result?.activateError ? ` SAP: ${result.activateError}` : ''}`, 'warn');
             if (result.createOnly) {
-              addLog(`${obj.name}: ✓ skeleton created in SAP (pkg: ${usedPackage || '$TMP'}${usedTransport ? `, tr: ${usedTransport}` : ''}).`, 'done');
-              addLog(`${obj.name}: ⚠ Set data type, length and labels in SE11/SE91 — object has no properties yet.`, 'warn');
+              if (result.ddic?.set) addLog(`${obj.name}: ✓ created in SAP with its definition (pkg: ${usedPackage || '$TMP'}${usedTransport ? `, tr: ${usedTransport}` : ''}).`, 'done');
+              else {
+                addLog(`${obj.name}: ✓ skeleton created in SAP (pkg: ${usedPackage || '$TMP'}${usedTransport ? `, tr: ${usedTransport}` : ''}).`, 'done');
+                addLog(`${obj.name}: ⚠ Set data type, length and labels in SE11/SE91 — object has no properties yet${result.ddic?.error ? ` (${result.ddic.error})` : ''}.`, 'warn');
+              }
               if (result.activateError) addLog(`${obj.name}: activation warning: ${result.activateError}`, 'warn');
             } else {
               addLog(`${obj.name}: ✓ applied (HTTP ${result.status}${usedTransport ? `, tr: ${usedTransport}` : ''}${usedPackage ? `, pkg: ${usedPackage}` : ''}).`, 'done');
@@ -9508,7 +9514,9 @@ Output ONLY the ABAP source code, no explanations.`;
     const _bp = obj.type === 'behavior_pool' ? splitBehaviorPool(code) : null;
     if (_bp) code = _bp.main;
     const result = await sapWriteSourceDetail(applyCfg, obj.type, obj.name, code, obj.transport || transportReq || undefined, obj.package || packageReq || undefined, obj.description || undefined, applyPolicy, applyCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined, adtPath: objAdt(obj)?.path, adtObjtype: objAdt(obj)?.objtype, adtName: objAdt(obj)?.name,
-      ...(_rap ? { deferActivation: true } : {}), ...(_bp?.localTypes ? { classIncludes: { implementations: _bp.localTypes } } : {}) });
+      ...(_rap ? { deferActivation: true } : {}), ...(_bp?.localTypes ? { classIncludes: { implementations: _bp.localTypes } } : {}),
+      // Domains / data elements: their reviewed definition (JSON) sets type, length and labels so SAP can activate them.
+      ...((obj.type === 'domain' || obj.type === 'data_element') ? (() => { try { return { ddicProperties: parseDdicProps(code), overwriteDdic: true }; } catch { return {}; } })() : {}) });
     if (result.ok && _rap && result.steps?.activationDeferred) {
       const usedTransport = result.transport || obj.transport || transportReq || null;
       if (!obj.transport && !transportReq && result.transport && (!result.transportSource || result.transportSource === 'created')) onTransportCreated?.(result.transport);
@@ -9541,8 +9549,11 @@ Output ONLY the ABAP source code, no explanations.`;
       recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
       if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${result?.activateError ? ` SAP: ${result.activateError}` : ''}`, 'warn');
       if (result.createOnly) {
-        addLog(`${obj.name}: ✓ skeleton created in SAP (pkg: ${usedPackage || '$TMP'}${usedTransport ? `, tr: ${usedTransport}` : ''}).`, 'done');
-        addLog(`${obj.name}: ⚠ Set data type, length and labels in SE11/SE91 — object has no properties yet.`, 'warn');
+        if (result.ddic?.set) addLog(`${obj.name}: ✓ created in SAP with its definition (pkg: ${usedPackage || '$TMP'}${usedTransport ? `, tr: ${usedTransport}` : ''}).`, 'done');
+        else {
+          addLog(`${obj.name}: ✓ skeleton created in SAP (pkg: ${usedPackage || '$TMP'}${usedTransport ? `, tr: ${usedTransport}` : ''}).`, 'done');
+          addLog(`${obj.name}: ⚠ Set data type, length and labels in SE11/SE91 — object has no properties yet${result.ddic?.error ? ` (${result.ddic.error})` : ''}.`, 'warn');
+        }
         if (result.activateError) addLog(`${obj.name}: activation warning: ${result.activateError}`, 'warn');
       } else {
         addLog(`${obj.name}: ✓ applied successfully (HTTP ${result.status}${usedTransport ? `, tr: ${usedTransport}` : ''}${usedPackage ? `, pkg: ${usedPackage}` : ''}).`, 'done');
