@@ -1,7 +1,7 @@
 // Invitations → Prospects: the list of people invited or to invite (prospect_contacts), with a suggested role and
 // the status of their last invitation. It grows with every send; contacts can also be added by hand (one per line,
 // like the recipients) and archived. The compose screen searches this list (ProspectSearch) to add recipients.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Archive, ArchiveRestore, Loader2, RefreshCw, Search, UserPlus, Users } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { INVITE_ROLES, INVITE_STATUS, parseRecipients } from "../lib/prospectInvites.js";
@@ -48,10 +48,16 @@ export function ProspectContacts({ es }) {
   const [roleF, setRoleF] = useState("");
   const [statusF, setStatusF] = useState("");
   const [text, setText] = useState("");
+  // One prospect in separate fields; "paste a list" keeps the bulk entry (one per line) for many at once.
+  const EMPTY = { email: "", first_name: "", last_name: "", company: "" };
+  const [one, setOne] = useState(EMPTY);
+  const [bulk, setBulk] = useState(false);
+  const emailRef = useRef(null);
   const [newRole, setNewRole] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const [msg, setMsg] = useState(null);
+  const [addErr, setAddErr] = useState(null);
 
   async function load() {
     setErr(null);
@@ -59,16 +65,20 @@ export function ProspectContacts({ es }) {
   }
   useEffect(() => { setRows(null); load(); }, [archived]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const oneEmail = one.email.trim().toLowerCase();
+  const oneValid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(oneEmail);
   async function add() {
-    const list = parseRecipients(text).filter(x => x.valid);
-    if (!list.length) { setErr(L("No valid e-mail in the text.", "No hay ningún correo válido en el texto.")); return; }
-    setBusy(true); setErr(null); setMsg(null);
+    const list = bulk ? parseRecipients(text).filter(x => x.valid)
+      : oneValid ? [{ email: oneEmail, first_name: one.first_name.trim(), last_name: one.last_name.trim(), company: one.company.trim() }] : [];
+    if (!list.length) { setAddErr(bulk ? L("No valid e-mail in the text.", "No hay ningún correo válido en el texto.") : L("Write a valid e-mail.", "Escribe un correo válido.")); return; }
+    setBusy(true); setAddErr(null); setMsg(null);
     const { data, error } = await supabase.rpc("prospect_contacts_upsert", {
       p_contacts: list.map(({ email, first_name, last_name, company }) => ({ email, first_name, last_name, company })), p_role: newRole || null, p_source: "manual" });
     setBusy(false);
-    if (error) { setErr(error.message); return; }
+    if (error) { setAddErr(error.message); return; }
     setMsg(L(`${data.added} added, ${data.updated} already in the list (completed).`, `${data.added} agregados, ${data.updated} ya estaban en la lista (completados).`));
-    setText(""); load();
+    if (bulk) setText(""); else { setOne(EMPTY); emailRef.current?.focus(); }
+    load();
   }
   async function update(c, patch) {
     setRows(rs => rs.map(r => (r.id === c.id ? { ...r, ...patch } : r)));
@@ -88,18 +98,36 @@ export function ProspectContacts({ es }) {
     <div className="space-y-4">
       <div className={card}>
         <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide flex items-center gap-1 mb-2"><UserPlus size={12} />{L("Add prospects", "Agregar prospectos")}</p>
-        <textarea value={text} onChange={e => setText(e.target.value)} rows={3} className={`${inp} font-mono text-xs`}
-          placeholder={L("One per line: e-mail, first name, last name, company\nana@acme.com, Ana, Pérez, ACME", "Uno por línea: correo, nombre, apellido, empresa\nana@acme.com, Ana, Pérez, ACME")} />
+        {bulk ? (
+          <textarea value={text} onChange={e => setText(e.target.value)} rows={4} className={`${inp} font-mono text-xs`}
+            placeholder={L("One per line: e-mail, first name, last name, company\nana@acme.com, Ana, Pérez, ACME", "Uno por línea: correo, nombre, apellido, empresa\nana@acme.com, Ana, Pérez, ACME")} />
+        ) : (
+          <form onSubmit={e => { e.preventDefault(); if (!busy) add(); }} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {[["email", L("E-mail *", "Correo *"), "ana@acme.com", "email"], ["first_name", L("First name", "Nombre"), "Ana", "text"],
+              ["last_name", L("Last name", "Apellido"), "Pérez", "text"], ["company", L("Company", "Empresa"), "ACME", "text"]].map(([k, label, ph, type]) => (
+              <label key={k} className="block">
+                <span className="block text-[11px] text-gray-500 dark:text-white/50 mb-0.5">{label}</span>
+                <input ref={k === "email" ? emailRef : undefined} type={type} value={one[k]} placeholder={ph}
+                  onChange={e => { setOne(o => ({ ...o, [k]: e.target.value })); setAddErr(null); }}
+                  className={`${inp} ${k === "email" && one.email.trim() && !oneValid ? "border-red-400 dark:border-red-500" : ""}`} />
+              </label>
+            ))}
+            <button type="submit" className="hidden" />
+          </form>
+        )}
         <div className="flex flex-wrap items-center gap-2 mt-2">
           <select value={newRole} onChange={e => setNewRole(e.target.value)} className={`${inp} w-auto`}>
             <option value="">{L("Role to invite (optional)", "Rol a invitar (opcional)")}</option>
             {INVITE_ROLES.map(r => <option key={r.id} value={r.id}>{es ? r.es : r.en}</option>)}
           </select>
-          <button type="button" disabled={busy || !text.trim()} onClick={add} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white disabled:opacity-40 flex items-center gap-1">
+          <button type="button" disabled={busy || (bulk ? !text.trim() : !oneValid)} onClick={add} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white disabled:opacity-40 flex items-center gap-1">
             {busy && <Loader2 size={12} className="animate-spin" />}{L("Add to the list", "Agregar a la lista")}</button>
+          <button type="button" onClick={() => { setBulk(b => !b); setAddErr(null); setMsg(null); }} className="text-xs text-blue-600 dark:text-blue-400 hover:underline">
+            {bulk ? L("Add one by one", "Agregar uno por uno") : L("Paste a list", "Pegar una lista")}</button>
           <span className="text-[11px] text-gray-400">{L("The recipients of every send are added automatically.", "Los destinatarios de cada envío se agregan solos.")}</span>
         </div>
         {msg && <p className="text-xs text-green-600 mt-2">{msg}</p>}
+        {addErr && <p className="text-xs text-red-600 mt-2">{addErr}</p>}
       </div>
 
       <div className={card}>
