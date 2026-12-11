@@ -197,7 +197,21 @@ export function viewRowsPlan(spec) {
     set: Object.entries(v.set ?? {}).map(([field, value]) => ({ field: up(field), value: String(value ?? '') })),
     guard: v.guard ? { action: up(v.guard.action), context: up(v.guard.context), impl: up(v.guard.impl), note: v.guard.note ?? '' } : null,
     transport: up(spec?.autoCfgTransport),
+    createText: '',
   };
+}
+
+/** The customizing request the run uses: the object's own, else the case's; with none, the class finds or creates
+ *  a modifiable customizing request (type W) with the case's transport description. */
+export function withCustomizingRequest(plan, { caseTransport = '', description = '' } = {}) {
+  const transport = plan.transport || String(caseTransport ?? '').trim().toUpperCase();
+  return { ...plan, transport, createText: transport ? '' : String(description ?? '').trim().slice(0, 60) };
+}
+
+/** Customizing request the run found or created, from its console output ("CUSTOMIZING_REQUEST <nr> found|created"). */
+export function customizingRequestOf(text) {
+  const m = String(text ?? '').match(/^CUSTOMIZING_REQUEST ([A-Z0-9]{3}K\d{6}) (found|created)/m);
+  return m ? { request: m[1], how: m[2] } : null;
 }
 
 export function viewRowsPlanProblems(p) {
@@ -249,13 +263,30 @@ CLASS zcl_arena_autocfg IMPLEMENTATION.
     IF sy-subrc <> 0. out->write( |ERROR { lv_view } has no maintenance dialog (TVDIR)| ). RETURN. ENDIF.
     out->write( |OK maintenance view { lv_view }| ).
 
-    SELECT SINGLE trkorr, trstatus, trfunction FROM e070 WHERE trkorr = @lv_tr INTO @DATA(ls_tr).
-    IF lv_tr IS INITIAL.
-      out->write( 'ERROR no customizing transport given' ). lv_ok = abap_false.
-    ELSEIF sy-subrc <> 0 OR ls_tr-trstatus <> 'D' OR ls_tr-trfunction <> 'W'.
-      out->write( |ERROR { lv_tr } is not a modifiable customizing request (type W, status D)| ). lv_ok = abap_false.
-    ELSE.
-      out->write( |OK customizing request { lv_tr }| ).
+    " Customizing request: the given one; else a modifiable one (type W) with the case's text; else one is created.
+    DATA lv_trtext TYPE e07t-as4text VALUE '${abapStr(p.createText)}'.
+    DATA(lv_tr_create) = abap_false.
+    IF lv_tr IS INITIAL AND lv_trtext IS NOT INITIAL.
+      SELECT a~trkorr FROM e070 AS a INNER JOIN e07t AS t ON t~trkorr = a~trkorr
+        WHERE a~trfunction = 'W' AND a~trstatus = 'D' AND a~strkorr = ' ' AND t~as4text = @lv_trtext
+        ORDER BY a~trkorr DESCENDING INTO TABLE @DATA(lt_found) UP TO 1 ROWS.
+      IF lt_found IS NOT INITIAL.
+        lv_tr = lt_found[ 1 ]-trkorr.
+        out->write( |CUSTOMIZING_REQUEST { lv_tr } found ("{ lv_trtext }")| ).
+      ELSE.
+        lv_tr_create = abap_true.
+        out->write( |INFO no customizing request "{ lv_trtext }": { COND string( WHEN lv_simulate = abap_true THEN 'the update will create it' ELSE 'creating it' ) }| ).
+      ENDIF.
+    ENDIF.
+    IF lv_tr_create = abap_false.
+      SELECT SINGLE trkorr, trstatus, trfunction FROM e070 WHERE trkorr = @lv_tr INTO @DATA(ls_tr).
+      IF lv_tr IS INITIAL.
+        out->write( 'ERROR no customizing request given and no case transport description' ). lv_ok = abap_false.
+      ELSEIF sy-subrc <> 0 OR ls_tr-trstatus <> 'D' OR ls_tr-trfunction <> 'W'.
+        out->write( |ERROR { lv_tr } is not a modifiable customizing request (type W, status D)| ). lv_ok = abap_false.
+      ELSE.
+        out->write( |OK customizing request { lv_tr }| ).
+      ENDIF.
     ENDIF.
 ${g ? `
     " Guard: ${abapStr(g.note)}
@@ -307,7 +338,7 @@ ${g ? `
     ASSIGN lr_total->* TO <lt_total>.
     ASSIGN lr_extract->* TO <lt_extract>.
 
-    DATA(lv_vact) = COND char1( WHEN lv_simulate = abap_true OR lv_ok = abap_false THEN 'S' ELSE 'U' ).
+    DATA(lv_vact) = COND char1( WHEN lv_simulate = abap_true OR lv_ok = abap_false OR lv_tr_create = abap_true THEN 'S' ELSE 'U' ).
     CALL FUNCTION 'VIEW_MAINTENANCE_LOW_LEVEL'
       EXPORTING corr_number = lv_tr fcode = 'READ' view_action = lv_vact view_name = lv_view
       TABLES corr_keytab = lt_corr dba_sellist = lt_sellist dpl_sellist = lt_sellist excl_cua_funct = lt_excl
@@ -354,7 +385,38 @@ ${g ? `
     ENDIF.
     IF lv_ok = abap_false. out->write( 'STOP: fix the errors above' ). RETURN. ENDIF.
     IF lv_simulate = abap_true.
-      out->write( |SIMULATION OK: would update { lv_changes } rows of { lv_view } in { lv_tr }| ). RETURN.
+      out->write( |SIMULATION OK: would update { lv_changes } rows of { lv_view } in { COND string( WHEN lv_tr_create = abap_true THEN |a new customizing request "{ lv_trtext }"| ELSE CONV string( lv_tr ) ) }| ). RETURN.
+    ENDIF.
+
+    IF lv_tr_create = abap_true.
+      DATA: ls_req TYPE trwbo_request_header, lt_tasks TYPE trwbo_request_headers.
+      DATA(lt_users) = VALUE scts_users( ( user = sy-uname type = 'Q' ) ).
+      CALL FUNCTION 'TR_INSERT_REQUEST_WITH_TASKS'
+        EXPORTING iv_type = 'W' iv_text = lv_trtext iv_owner = sy-uname it_users = lt_users
+        IMPORTING es_request_header = ls_req et_task_headers = lt_tasks
+        EXCEPTIONS insert_failed = 1 enqueue_failed = 2 OTHERS = 3.
+      IF sy-subrc <> 0 OR ls_req-trkorr IS INITIAL.
+        out->write( |ERROR creating the customizing request: sy-subrc { sy-subrc } { sy-msgid } { sy-msgno } { sy-msgv1 } { sy-msgv2 }| ). ROLLBACK WORK. RETURN.
+      ENDIF.
+      COMMIT WORK AND WAIT.
+      lv_tr = ls_req-trkorr.
+      out->write( |CUSTOMIZING_REQUEST { lv_tr } created ("{ lv_trtext }", { lines( lt_tasks ) } task)| ).
+      " The view was read without a request: read it again for the update, in the new request.
+      CLEAR: <lt_total>, <lt_extract>, lt_corr.
+      CALL FUNCTION 'VIEW_MAINTENANCE_LOW_LEVEL'
+        EXPORTING corr_number = lv_tr fcode = 'READ' view_action = 'U' view_name = lv_view
+        TABLES corr_keytab = lt_corr dba_sellist = lt_sellist dpl_sellist = lt_sellist excl_cua_funct = lt_excl
+               extract = <lt_extract> total = <lt_total> x_header = lt_header x_namtab = lt_namtab
+        EXCEPTIONS missing_corr_number = 1 no_value_for_subset_ident = 2 function_not_found = 3 saving_correction_failed = 4 OTHERS = 5.
+      IF sy-subrc <> 0. out->write( |ERROR reading { lv_view } again: sy-subrc { sy-subrc }| ). RETURN. ENDIF.
+      LOOP AT lt_ix INTO DATA(ls_ix).
+        READ TABLE <lt_total> ASSIGNING <ls_row> INDEX ls_ix-tot_index.
+        IF sy-subrc <> 0. out->write( 'ERROR the view changed while running: simulate again' ). RETURN. ENDIF.
+        LOOP AT lt_set INTO ls_set.
+          ASSIGN COMPONENT ls_set-field OF STRUCTURE <ls_row> TO <lv_fld>.
+          <lv_fld> = ls_set-value.
+        ENDLOOP.
+      ENDLOOP.
     ENDIF.
 
     DATA: ls_res TYPE vimmodres, lv_upd TYPE c LENGTH 1, ls_msg TYPE vimty_message.
