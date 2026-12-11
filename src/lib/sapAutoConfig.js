@@ -104,7 +104,21 @@ CLASS zcl_arena_autocfg IMPLEMENTATION.
     LOOP AT lt_cand INTO DATA(ls_c).
       READ TABLE lt_par INTO DATA(ls_par) WITH KEY parameter = ls_c-name paramtype = 'I'.
       IF sy-subrc = 0.
-        INSERT VALUE #( name = ls_c-name kind = abap_func_exporting value = ls_c-ref ) INTO TABLE lt_ptab.
+        DATA lr_val TYPE REF TO data.
+        FIELD-SYMBOLS: <lv_src> TYPE any, <lv_dst> TYPE any.
+        lr_val = ls_c-ref.
+        IF ls_par-structure IS NOT INITIAL.
+          TRY.
+              CREATE DATA lr_val TYPE (ls_par-structure).
+              ASSIGN ls_c-ref->* TO <lv_src>.
+              ASSIGN lr_val->* TO <lv_dst>.
+              <lv_dst> = <lv_src>.
+            CATCH cx_root INTO DATA(lx_typ).
+              lr_val = ls_c-ref.
+              out->write( |WARNING could not type { ls_c-name } as { ls_par-structure }: { lx_typ->get_text( ) }| ).
+          ENDTRY.
+        ENDIF.
+        INSERT VALUE #( name = ls_c-name kind = abap_func_exporting value = lr_val ) INTO TABLE lt_ptab.
       ELSE.
         out->write( |WARNING parameter { ls_c-name } is not in RPY_TRANSACTION_INSERT here: not passed| ).
       ENDIF.
