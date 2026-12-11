@@ -1518,6 +1518,35 @@ app.post('/sap-write-mcp', async (req, res) => {
         return res.json({ ok: false, step: 'activateGroup', error: String(e?.message ?? e).slice(0, 300) });
       }
     }
+    // Auto Config: run the local helper class ZCL_ARENA_AUTOCFG ($TMP) with ADT classrun, in one server-side SAP
+    // session (CSRF token and session cookie of the same session). Only that class; validated by the write ticket.
+    if (req.body?.runClass) {
+      const cls = String(req.body.runClass).trim().toUpperCase();
+      if (cls !== 'ZCL_ARENA_AUTOCFG' || String(req.body?.name ?? '').trim().toUpperCase() !== cls) {
+        return res.json({ ok: false, step: 'run', error: 'only the Auto Config helper class ZCL_ARENA_AUTOCFG can be run' });
+      }
+      try {
+        const baseHeaders = { Authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`, 'sap-client': sapClient,
+          ...(req.body?.language ? { 'sap-language': String(req.body.language) } : {}) };
+        const csrfRes = await sapFetch(`${host}/sap/bc/adt/discovery`, {
+          headers: { ...baseHeaders, 'X-CSRF-Token': 'Fetch', Accept: 'application/atomsvc+xml' }, signal: AbortSignal.timeout(15000) });
+        if (!csrfRes.ok) return res.json({ ok: false, step: 'csrf', status: csrfRes.status, error: `CSRF fetch failed HTTP ${csrfRes.status}` });
+        const csrfToken = csrfRes.headers.get('x-csrf-token') || '';
+        const setCookieRaw = csrfRes.headers.get('set-cookie');
+        const setCookieArr = Array.isArray(setCookieRaw) ? setCookieRaw : (setCookieRaw ? [setCookieRaw] : []);
+        const cookieHeader = setCookieArr.map(c => c.split(';')[0].trim()).filter(Boolean).join('; ');
+        const runRes = await sapFetch(`${host}/sap/bc/adt/oo/classrun/${cls}`, {
+          method: 'POST',
+          headers: { ...baseHeaders, 'X-CSRF-Token': csrfToken, ...(cookieHeader ? { Cookie: cookieHeader } : {}), Accept: 'text/plain' },
+          signal: AbortSignal.timeout(120000),
+        });
+        const output = await runRes.text().catch(() => '');
+        console.log(`[bridge] classrun ${cls}: HTTP ${runRes.status}, ${output.length} chars`);
+        return res.json({ ok: runRes.ok, step: 'run', status: runRes.status, output: output.slice(0, 20000) });
+      } catch (e) {
+        return res.json({ ok: false, step: 'run', error: String(e?.message ?? e).slice(0, 300) });
+      }
+    }
     const adtPath    = req.body?.path;
     const source     = req.body?.source;
     let   transport  = req.body?.transport || null;

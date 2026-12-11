@@ -727,6 +727,27 @@ async function sapApiRequest(config, path, opts = {}) {
   return res;
 }
 
+// Runs the Auto Config helper class with ADT classrun through the bridge (one SAP session for the CSRF token and the
+// POST). The write ticket of /api/adt-write validates it (only ZCL_ARENA_AUTOCFG, in $TMP, without a transport).
+async function sapRunAutoConfigClass(config, opts = {}) {
+  const proxyUrl = config.proxyUrl?.trim() || config._vpnProxyUrl?.trim();
+  const bridgeUrl = proxyUrl?.replace(/\/sap-proxy\/?$/, '');
+  if (!bridgeUrl || bridgeUrl.includes('/api/sap-proxy')) return { ok: false, step: 'run', error: 'no ADT bridge for this SAP environment' };
+  const r = await fetch('/api/adt-write', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(await bridgeAuthHeaders()) },
+    body: JSON.stringify({ bridgeUrl, host: config.host, username: config.username, password: config.password, client: config.client || '100',
+      language: sapLogonLanguage(config), runClass: AUTOCFG_CLASS, name: AUTOCFG_CLASS, objectType: 'class', parentName: '$TMP',
+      autoconfigRunner: true, caseId: opts.caseId || undefined }),
+    signal: AbortSignal.timeout(150000),
+  });
+  const raw = await r.text();
+  let data; try { data = JSON.parse(raw); } catch { data = { ok: false, error: `HTTP ${r.status}: ${raw.slice(0, 200)}` }; }
+  // A bridge without the run action treats it as a write and answers without an output.
+  if (data && data.step !== 'run' && data.step !== 'csrf' && data.output === undefined && !data.validation) data.oldBridge = true;
+  return data;
+}
+
 async function sapGetCsrfToken(config) {
   const res = await sapApiRequest(config, '/sap/bc/adt/discovery', {
     method: 'GET',
@@ -11806,10 +11827,11 @@ Return ONLY the ABAP code — no explanation, no markdown fences.`;
       if (!w.ok) throw new Error(w.error ?? w.hint ?? `HTTP ${w.status}`);
       add(`✓ ${L('Written and activated', 'Escrita y activada')}`);
       add(`→ ${L('Running with ADT (classrun)…', 'Ejecutando por ADT (classrun)…')}`);
-      const csrf = await sapGetCsrfToken(cfg);
-      const r = await sapApiRequest(cfg, `/sap/bc/adt/oo/classrun/${AUTOCFG_CLASS}`, { method: 'POST', headers: { 'X-CSRF-Token': csrf, Accept: 'text/plain' } });
-      const text = await r.text();
-      if (!r.ok) throw new Error(`classrun HTTP ${r.status}: ${text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 300)}`);
+      // The bridge runs it in one SAP session (the token and the session cookie must belong together).
+      const run = await sapRunAutoConfigClass(cfg, { caseId: caseData.id });
+      if (run.oldBridge) throw new Error(L('The ADT bridge does not run classes yet: update the bridge (vm-mcp-adt/server.js) on the VM and restart it.', 'El bridge ADT aún no ejecuta clases: actualiza el bridge (vm-mcp-adt/server.js) en la VM y reinícialo.'));
+      if (!run.ok) throw new Error(`classrun ${run.status ? `HTTP ${run.status}` : run.step ?? ''}: ${String(run.output || run.error || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 300)}`);
+      const text = run.output ?? '';
       for (const line of text.split(/\r?\n/).filter(Boolean)) add(line);
       outcome = autoConfigOutcome(text);
     } catch (e) {
