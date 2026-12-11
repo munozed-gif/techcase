@@ -73,9 +73,28 @@ export const INVITE_BLOCKS = [
 // Legal company behind the Arena Solutions Platform brand (also in the legal footer of every e-mail).
 export const LEGAL_COMPANY = "Solution Factory LLC";
 // Default signature of the invitations: a person, the title in the company and the brand they created.
+// Contact lines of the default signature (no phone): the e-mail and the web site, shown as links.
+export const SENDER_EMAIL = "emunoz@solutionfactoryca.com";
+export const SENDER_SITE = "www.arenasolutionsplatform.com";
 export const defaultSender = (es = true) => es
-  ? `Eduardo Muñoz\nFundador y CEO · ${LEGAL_COMPANY}\nCreadores de Arena Solutions Platform${BRAND_MARK}`
-  : `Eduardo Muñoz\nFounder & CEO · ${LEGAL_COMPANY}\nCreators of Arena Solutions Platform${BRAND_MARK}`;
+  ? `Eduardo Muñoz\nFundador y CEO · ${LEGAL_COMPANY}\nCreadores de Arena Solutions Platform${BRAND_MARK}\n${SENDER_EMAIL}\n${SENDER_SITE}`
+  : `Eduardo Muñoz\nFounder & CEO · ${LEGAL_COMPANY}\nCreators of Arena Solutions Platform${BRAND_MARK}\n${SENDER_EMAIL}\n${SENDER_SITE}`;
+
+// E-mail addresses and web addresses in a signature line become links (mailto: / https://); the rest is escaped text.
+const LINK_RE = /([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})|((?:https?:\/\/|www\.)[^\s<>"]+|\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:com|net|org|io|co|ai|app|dev|mx|es|us|cr|lat)\b(?:\/[^\s<>"]*)?)/g;
+const LINK_STYLE = "color:#93c5fd;text-decoration:none";
+export function linkify(line, text = esc) {
+  let out = "", from = 0;
+  for (const m of String(line ?? "").matchAll(LINK_RE)) {
+    let [all, email] = m;
+    const trail = email ? "" : (all.match(/[.,;:!?)]+$/)?.[0] ?? "");
+    if (trail) all = all.slice(0, -trail.length);
+    const href = email ? `mailto:${all}` : (/^https?:\/\//i.test(all) ? all : `https://${all}`);
+    out += text(line.slice(from, m.index)) + `<a href="${esc(href).replace(/"/g, "&quot;")}" style="${LINK_STYLE}">${esc(all)}</a>`;
+    from = m.index + all.length;
+  }
+  return out + text(line.slice(from));
+}
 
 // Signature block HTML: first line (name) bold, the others smaller.
 export function signatureHtml(sender) {
@@ -86,7 +105,7 @@ export function signatureHtml(sender) {
   const [name, ...rest] = lines;
   return `<table cellpadding="0" cellspacing="0" style="margin:22px 0 6px;border-left:3px solid #4F6EF7"><tr><td style="padding:2px 0 2px 12px;font-family:'Plus Jakarta Sans',Arial,sans-serif">`
     + `<p style="margin:0;color:#f1f5f9;font-size:14px;font-weight:700;line-height:1.5">${brand(name)}</p>`
-    + rest.map(l => `<p style="margin:0;color:#94a3b8;font-size:13px;line-height:1.5">${brand(l)}</p>`).join("")
+    + rest.map(l => `<p style="margin:0;color:#94a3b8;font-size:13px;line-height:1.5">${linkify(l, brand)}</p>`).join("")
     + `</td></tr></table>`;
 }
 
