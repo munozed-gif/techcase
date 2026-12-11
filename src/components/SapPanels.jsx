@@ -1508,8 +1508,9 @@ function serviceBindingProps(obj) {
   };
 }
 
-// Current source with the reason when there is none: { source } | { notFound: true } | { error }.
-// Only an explicit 404 means "not in SAP"; a timeout or another error means "unknown".
+// Current source with the reason when there is none: { source } | { notFound: true } | { noSource: true } | { error }.
+// Only an explicit 404 means "not in SAP"; a timeout or another error means "unknown". noSource = the object type has
+// no text source in ADT (e.g. data elements, domains): there is nothing to read, which is not a read failure.
 async function sapFetchSourceDetail(config, objectType, objectName) {
   const enc = encodeURIComponent(String(objectName ?? '').toLowerCase());
   const path = objectType === 'raw_path' ? String(objectName ?? '')   // explicit ADT source path of the object (obj.adtPath)
@@ -1518,7 +1519,7 @@ async function sapFetchSourceDetail(config, objectType, objectName) {
     : objectType === 'structure_def' ? `/sap/bc/adt/ddic/structures/${enc}/source/main`
     : objectType === 'ddls_def' ? `/sap/bc/adt/ddic/ddl/sources/${enc}/source/main`
     : sapObjectPath(objectType, objectName);
-  if (!path) return { error: 'no source path for this object type' };
+  if (!path) return { noSource: true };
   try {
     const res = await sapApiRequest(config, path, {
       headers: { Accept: 'text/plain, application/vnd.sap.adt.abapsource+text, */*' },
@@ -6770,6 +6771,7 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
     const keep = Math.min(20, Math.floor(implNum(pol, 'keep_prev_versions', 0)));
     if ((!keep && pol.modification_check === 'off') || !newCode || !obj?.name) return true;
     const r = await sapFetchSourceDetail(cfg, ...objSrcRead(obj));
+    if (r.noSource) return true;                      // type without a text source (data element, domain…): no copy to keep
     if (r.notFound) {                                 // new object: nothing to keep; what is written is the platform's own draft
       updateObj(obj.id, { draftBase: { hash: codeHash(String(newCode).replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').trim()), base: '', at: new Date().toISOString() } });
       return true;
