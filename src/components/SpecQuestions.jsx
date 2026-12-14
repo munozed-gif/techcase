@@ -240,9 +240,8 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
             <div key={a} className={`rounded-lg border ${groupCls(dA, qsA.length)}`}>
               <button type="button" onClick={() => tog(`area:${a}`)} className="w-full flex items-center gap-2 px-2.5 py-2 text-left">
                 {gOpen ? <ChevronDown size={13} className="text-gray-400" /> : <ChevronRight size={13} className="text-gray-400" />}
-                <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${areaCls(a)}`}>{qAreaName(a, lang)}</span>
-                <span className="text-[11px] text-gray-500 dark:text-white/50">{L(`${qsA.length} question(s)`, `${qsA.length} pregunta(s)`)}</span>
-                <span className={`ml-auto text-[11px] font-semibold ${dA === qsA.length ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-500 dark:text-white/50'}`}>{dA}/{qsA.length} {L('closed', 'cerradas')}</span>
+                <span className={`min-w-0 truncate px-1.5 py-0.5 rounded border text-[10px] font-semibold ${areaCls(a)}`}>{qAreaName(a, lang)}</span>
+                <span className={`ml-auto shrink-0 whitespace-nowrap text-[11px] font-semibold ${dA === qsA.length ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-500 dark:text-white/50'}`}>{dA}/{qsA.length} {L('closed', 'cerradas')}</span>
               </button>
               {gOpen && <div className="px-2 pb-2 space-y-1.5">
             {qsA.map(q => (
