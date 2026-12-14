@@ -1,0 +1,289 @@
+// Tab "Proceso": functional process blueprint of the case as swimlanes (lanes × stages), with the
+// requirements, objects, activities and test scenarios of each stage and their live progress.
+// Internal team only (gated in CaseDetail).
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, Circle, Edit3, Plus, RefreshCw, Sparkles, Trash2, Workflow, X } from "lucide-react";
+import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
+import { callClaude } from "../lib/utils.js";
+import {
+  storedProcess, loadProcessInputs, generateProcessBlueprint, saveProcessBlueprint, processCoverage,
+  stageProgress, isObjDone, isActDone, DEFAULT_LANES,
+} from "../lib/processBlueprint.js";
+
+const LANE_TONE = [
+  "bg-sky-50 dark:bg-sky-900/20 border-sky-200 dark:border-sky-800",
+  "bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800",
+  "bg-violet-50 dark:bg-violet-900/20 border-violet-200 dark:border-violet-800",
+  "bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800",
+  "bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800",
+];
+const isCustom = n => /^(Z|Y|\/Z|\/Y)/i.test(String(n ?? ""));
+const list = s => String(s ?? "").split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+
+function Bar({ pct }) {
+  if (pct == null) return <div className="h-1.5 rounded bg-gray-100 dark:bg-white/10" />;
+  return (
+    <div className="h-1.5 rounded bg-gray-100 dark:bg-white/10 overflow-hidden">
+      <div className={`h-full ${pct === 100 ? "bg-emerald-500" : "bg-blue-500"}`} style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+function Chip({ children, tone = "gray", title }) {
+  const c = {
+    gray: "bg-gray-100 text-gray-700 dark:bg-white/10 dark:text-gray-200",
+    green: "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300",
+    blue: "bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300",
+    amber: "bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
+  }[tone];
+  return <span title={title} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium ${c}`}>{children}</span>;
+}
+
+function Section({ title, children, count }) {
+  return (
+    <div>
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1.5">{title}{count != null ? ` (${count})` : ""}</div>
+      {children}
+    </div>
+  );
+}
+
+export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
+  const es = lang !== "en";
+  const { settings, setSettingEntry } = useSystemSettings();
+  const stored = storedProcess(settings, caseData.id);
+  const [inp, setInp] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const [sel, setSel] = useState(null);
+  const [edit, setEdit] = useState(null);
+
+  // Live objects / activities / requirements, re-read when the stored blueprint or settings change.
+  const bpObjects = settings?.sap_blueprint?.[caseData.id]?.objects;
+  const reload = useCallback(() => {
+    loadProcessInputs(caseData.id, settings, lang).then(setInp).catch(e => setErr(e.message));
+  }, [caseData.id, bpObjects, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { reload(); }, [reload]);
+
+  const lanes = stored?.lanes?.length ? stored.lanes : DEFAULT_LANES(es);
+  const stages = stored?.stages ?? [];
+  const cov = useMemo(() => (inp && stages.length ? processCoverage(stages, inp) : null), [inp, stages]);
+  const prog = useMemo(() => (inp ? stages.map(s => stageProgress(s, inp)) : []), [inp, stages]);
+  const total = prog.reduce((a, p) => ({ t: a.t + p.total, d: a.d + p.done }), { t: 0, d: 0 });
+
+  async function generate() {
+    if (stages.length && !window.confirm(es ? "¿Regenerar el proceso? Se reemplazan las etapas actuales (y sus ediciones manuales)." : "Regenerate the process? The current stages (and manual edits) are replaced.")) return;
+    setBusy(true); setErr(null);
+    try {
+      const { inp: i } = await generateProcessBlueprint({ caseData, settings, setSettingEntry, uiLang: lang, model, callClaude, by: auth?.user?.id });
+      setInp(i); setSel(null);
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  }
+
+  async function save(patch) {
+    setBusy(true); setErr(null);
+    try { await saveProcessBlueprint({ caseId: caseData.id, settings, setSettingEntry, patch, by: auth?.user?.id }); setEdit(null); }
+    catch (e) { setErr(e.message); } finally { setBusy(false); }
+  }
+
+  const stage = sel != null ? stages[sel] : null;
+  const sp = stage && inp ? prog[sel] : null;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <Workflow size={18} className="text-blue-600 dark:text-blue-400" />
+        <div className="flex-1 min-w-0">
+          <div className="text-sm font-semibold text-gray-900 dark:text-white">{es ? "Blueprint del proceso" : "Process blueprint"}</div>
+          <div className="text-xs text-gray-500 dark:text-gray-400">
+            {stored
+              ? `${stages.length} ${es ? "etapas" : "stages"} · ${es ? "avance" : "progress"} ${total.t ? Math.round((total.d / total.t) * 100) : 0}% (${total.d}/${total.t}) · ${es ? "generado" : "generated"} ${new Date(stored.at).toLocaleString()}${stored.edited_at ? ` · ${es ? "editado" : "edited"} ${new Date(stored.edited_at).toLocaleString()}` : ""}`
+              : (es ? "Vista funcional del alcance: etapas del proceso, carriles, objetos, actividades y escenarios de prueba (desde la especificación aprobada)." : "Functional view of the scope: process stages, lanes, objects, activities and test scenarios (from the approved specification).")}
+          </div>
+        </div>
+        {stored && (
+          <button onClick={() => setEdit({ lanes: lanes.map(l => ({ ...l })), stages: stages.map(s => ({ ...s, steps: { ...(s.steps ?? {}) } })) })} disabled={busy}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5">
+            <Edit3 size={13} /> {es ? "Editar" : "Edit"}
+          </button>
+        )}
+        <button onClick={generate} disabled={busy}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60">
+          {busy ? <RefreshCw size={13} className="animate-spin" /> : <Sparkles size={13} />}
+          {stored ? (es ? "Regenerar con IA" : "Regenerate with AI") : (es ? "Generar con IA" : "Generate with AI")}
+        </button>
+      </div>
+
+      {err && <div className="flex items-start gap-2 text-xs text-red-700 bg-red-50 dark:bg-red-900/20 dark:text-red-300 border border-red-200 dark:border-red-800 rounded-lg p-3"><AlertTriangle size={14} className="shrink-0 mt-0.5" />{err}</div>}
+      {stored?.cut && <div className="text-xs text-amber-700 dark:text-amber-300">{es ? "La respuesta de la IA llegó cortada: pueden faltar etapas." : "The AI answer was cut: stages may be missing."}</div>}
+
+      {stages.length > 0 && (
+        <div className="overflow-x-auto rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900/60">
+          <table className="border-separate border-spacing-0 min-w-full">
+            <thead>
+              <tr>
+                <th className="sticky left-0 z-10 bg-white dark:bg-gray-900 w-36 min-w-[9rem] p-2 text-left text-[11px] font-semibold text-gray-500 border-b border-gray-200 dark:border-white/10">{es ? "Carril / etapa" : "Lane / stage"}</th>
+                {stages.map((s, i) => (
+                  <th key={s.id + i} onClick={() => setSel(sel === i ? null : i)}
+                    className={`min-w-[13rem] max-w-[16rem] p-2 text-left align-top cursor-pointer border-b border-l border-gray-200 dark:border-white/10 ${sel === i ? "bg-blue-50 dark:bg-blue-900/30" : "hover:bg-gray-50 dark:hover:bg-white/5"}`}>
+                    <div className="flex items-center gap-1.5 text-[11px] text-gray-400"><span className="font-mono">{i + 1}</span>{s.external && <Chip tone="amber">{es ? "externo" : "external"}</Chip>}</div>
+                    <div className="text-xs font-semibold text-gray-900 dark:text-white leading-snug mt-0.5">{s.title}</div>
+                    <div className="mt-1.5"><Bar pct={prog[i]?.pct} /></div>
+                    <div className="mt-1 text-[10px] text-gray-500">{prog[i]?.total ? `${prog[i].done}/${prog[i].total}` : "—"} · {s.requirements.length} REQ · {s.scenarios.length} TP</div>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {lanes.map((l, li) => (
+                <tr key={l.id}>
+                  <td className={`sticky left-0 z-10 p-2 text-xs font-semibold text-gray-800 dark:text-gray-100 border-b border-gray-200 dark:border-white/10 ${LANE_TONE[li % LANE_TONE.length]} border-r`}>{l.name}</td>
+                  {stages.map((s, i) => {
+                    const txt = s.steps?.[l.id];
+                    return (
+                      <td key={s.id + i} onClick={() => setSel(i)} className={`p-2 align-top border-b border-l border-gray-100 dark:border-white/5 cursor-pointer ${sel === i ? "bg-blue-50/40 dark:bg-blue-900/10" : ""}`}>
+                        {txt ? <div className={`rounded-lg border p-2 text-[11px] leading-snug text-gray-700 dark:text-gray-200 ${LANE_TONE[li % LANE_TONE.length]}`}>{txt}</div> : null}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {stage && inp && (
+        <div className="rounded-2xl border border-blue-200 dark:border-blue-800 bg-white dark:bg-gray-900/60 p-4 space-y-4">
+          <div className="flex items-start gap-2">
+            <div className="flex-1">
+              <div className="text-sm font-semibold text-gray-900 dark:text-white">{sel + 1}. {stage.title}</div>
+              <div className="text-xs text-gray-600 dark:text-gray-300 mt-1 whitespace-pre-line">{stage.summary}</div>
+            </div>
+            <button onClick={() => setSel(null)} className="text-gray-400 hover:text-gray-600"><X size={16} /></button>
+          </div>
+          <div className="grid md:grid-cols-2 gap-4">
+            <Section title={es ? "Requerimientos" : "Requirements"} count={stage.requirements.length}>
+              <ul className="space-y-1">{stage.requirements.map(id => {
+                const r = inp.requirements.find(x => x.id === id);
+                return <li key={id} className="text-xs text-gray-700 dark:text-gray-200"><span className="font-mono font-semibold">{id}</span> {r?.text}</li>;
+              })}</ul>
+            </Section>
+            <Section title={es ? "Objetos" : "Objects"} count={sp.objs.length + stage.standard.length}>
+              <div className="space-y-2">
+                {stage.standard.length > 0 && <div className="flex flex-wrap gap-1">{stage.standard.map(s => <Chip key={s} title={es ? "Estándar SAP" : "SAP standard"}>{s}</Chip>)}</div>}
+                <ul className="space-y-1">{sp.objs.map(o => (
+                  <li key={o.name} className="flex items-center gap-1.5 text-xs">
+                    {isObjDone(o) ? <CheckCircle2 size={13} className="text-emerald-500 shrink-0" /> : <Circle size={13} className="text-gray-300 shrink-0" />}
+                    <span className="font-mono">{o.name}</span><span className="text-gray-400">{o.type}</span>
+                    {!isCustom(o.name) && <Chip>{es ? "estándar" : "standard"}</Chip>}
+                    <span className="ml-auto text-[10px] text-gray-500">{o.status}</span>
+                  </li>
+                ))}</ul>
+              </div>
+            </Section>
+            <Section title={es ? "Actividades" : "Activities"} count={sp.acts.length}>
+              <ul className="space-y-1">{sp.acts.map(a => (
+                <li key={a.id} className="flex items-center gap-1.5 text-xs">
+                  {isActDone(a) ? <CheckCircle2 size={13} className="text-emerald-500 shrink-0" /> : <Circle size={13} className="text-gray-300 shrink-0" />}
+                  <span className="font-mono text-gray-500">#{a.task_no}</span><span className="text-gray-700 dark:text-gray-200">{a.title}</span>
+                  <span className="ml-auto text-[10px] text-gray-500">{a.status}</span>
+                </li>
+              ))}</ul>
+            </Section>
+            <Section title={es ? "Escenarios de prueba" : "Test scenarios"} count={stage.scenarios.length}>
+              <ul className="space-y-1.5">{stage.scenarios.map(id => {
+                const s = inp.scenarios.find(x => x.id === id);
+                return <li key={id} className="text-xs text-gray-700 dark:text-gray-200"><span className="font-mono font-semibold">{id}</span> {s?.title}{s?.expected ? <span className="block text-[11px] text-gray-500">→ {s.expected}</span> : null}</li>;
+              })}</ul>
+            </Section>
+          </div>
+          {stage.questions.length > 0 && (
+            <Section title={es ? "Preguntas abiertas" : "Open questions"} count={stage.questions.length}>
+              <ul className="space-y-1">{stage.questions.map(id => <li key={id} className="text-xs text-amber-800 dark:text-amber-300"><span className="font-mono">{id}</span> {inp.questions.find(q => q.id === id)?.text}</li>)}</ul>
+            </Section>
+          )}
+        </div>
+      )}
+
+      {cov && (cov.requirements.length + cov.objects.length + cov.scenarios.length) > 0 && (
+        <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-3 space-y-1.5 text-xs text-amber-900 dark:text-amber-200">
+          <div className="flex items-center gap-1.5 font-semibold"><AlertTriangle size={14} />{es ? "Sin ubicar en ninguna etapa" : "Not placed in any stage"}</div>
+          {cov.requirements.length > 0 && <div><b>REQ:</b> {cov.requirements.map(r => r.id).join(", ")}</div>}
+          {cov.objects.length > 0 && <div><b>{es ? "Objetos" : "Objects"}:</b> {cov.objects.map(o => o.name).join(", ")}</div>}
+          {cov.scenarios.length > 0 && <div><b>{es ? "Escenarios" : "Scenarios"}:</b> {cov.scenarios.map(s => s.id).join(", ")}</div>}
+        </div>
+      )}
+
+      {!stored && !busy && (
+        <div className="rounded-2xl border border-dashed border-gray-300 dark:border-white/15 p-8 text-center text-sm text-gray-500">
+          {es ? "Aún no hay un blueprint del proceso. Use «Generar con IA» para construirlo desde la especificación aprobada, los objetos del blueprint técnico, las actividades y los escenarios de prueba."
+            : "No process blueprint yet. Use «Generate with AI» to build it from the approved specification, the technical blueprint objects, the activities and the test scenarios."}
+        </div>
+      )}
+
+      {edit && <EditModal es={es} value={edit} busy={busy} onClose={() => setEdit(null)} onSave={save} />}
+    </div>
+  );
+}
+
+function EditModal({ es, value, busy, onClose, onSave }) {
+  const [lanes, setLanes] = useState(value.lanes);
+  const [stages, setStages] = useState(value.stages);
+  const upd = (i, patch) => setStages(ss => ss.map((s, j) => (j === i ? { ...s, ...patch } : s)));
+  const move = (i, d) => setStages(ss => { const a = [...ss]; const j = i + d; if (j < 0 || j >= a.length) return a; [a[i], a[j]] = [a[j], a[i]]; return a; });
+  const inputCls = "w-full rounded-md border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-800 px-2 py-1 text-xs text-gray-900 dark:text-white";
+  const listField = (i, k, label, num) => (
+    <label className="block"><span className="text-[10px] text-gray-500">{label}</span>
+      <input className={inputCls} value={(stages[i][k] ?? []).join(", ")}
+        onChange={e => upd(i, { [k]: list(e.target.value).map(x => (num ? Number(String(x).replace(/^#/, "")) : x)).filter(x => (num ? Number.isFinite(x) : true)) })} />
+    </label>
+  );
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center overflow-y-auto p-4">
+      <div className="bg-white dark:bg-gray-900 rounded-2xl w-full max-w-4xl p-5 space-y-4 my-8">
+        <div className="flex items-center"><div className="text-sm font-semibold flex-1 text-gray-900 dark:text-white">{es ? "Editar proceso" : "Edit process"}</div><button onClick={onClose}><X size={16} /></button></div>
+        <div>
+          <div className="text-[11px] font-semibold text-gray-500 mb-1">{es ? "Carriles" : "Lanes"}</div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">{lanes.map((l, i) => (
+            <input key={l.id} className={inputCls} value={l.name} onChange={e => setLanes(ls => ls.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+          ))}</div>
+        </div>
+        {stages.map((s, i) => (
+          <div key={i} className="rounded-xl border border-gray-200 dark:border-white/10 p-3 space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-xs text-gray-400">{i + 1}</span>
+              <input className={inputCls} value={s.title} onChange={e => upd(i, { title: e.target.value })} />
+              <label className="flex items-center gap-1 text-[11px] text-gray-500 shrink-0"><input type="checkbox" checked={!!s.external} onChange={e => upd(i, { external: e.target.checked })} />{es ? "externo" : "external"}</label>
+              <button onClick={() => move(i, -1)} className="text-gray-400"><ArrowUp size={14} /></button>
+              <button onClick={() => move(i, 1)} className="text-gray-400"><ArrowDown size={14} /></button>
+              <button onClick={() => setStages(ss => ss.filter((_, j) => j !== i))} className="text-red-500"><Trash2 size={14} /></button>
+            </div>
+            <textarea rows={2} className={inputCls} value={s.summary} onChange={e => upd(i, { summary: e.target.value })} />
+            <div className="grid md:grid-cols-2 gap-2">{lanes.map(l => (
+              <label key={l.id} className="block"><span className="text-[10px] text-gray-500">{l.name}</span>
+                <textarea rows={2} className={inputCls} value={s.steps?.[l.id] ?? ""}
+                  onChange={e => { const steps = { ...(s.steps ?? {}), [l.id]: e.target.value }; if (!e.target.value.trim()) delete steps[l.id]; upd(i, { steps, lanes: Object.keys(steps) }); }} />
+              </label>
+            ))}</div>
+            <div className="grid md:grid-cols-3 gap-2">
+              {listField(i, "requirements", "REQ")}
+              {listField(i, "objects", es ? "Objetos" : "Objects")}
+              {listField(i, "activities", es ? "Actividades (#)" : "Activities (#)", true)}
+              {listField(i, "scenarios", es ? "Escenarios (TP)" : "Scenarios (TP)")}
+              {listField(i, "standard", es ? "Estándar SAP" : "SAP standard")}
+              {listField(i, "questions", es ? "Preguntas" : "Questions")}
+            </div>
+          </div>
+        ))}
+        <button onClick={() => setStages(ss => [...ss, { id: `S${ss.length + 1}`, title: es ? "Nueva etapa" : "New stage", summary: "", lanes: [], steps: {}, requirements: [], objects: [], activities: [], scenarios: [], standard: [], questions: [], external: false }])}
+          className="inline-flex items-center gap-1 text-xs text-blue-600"><Plus size={13} />{es ? "Agregar etapa" : "Add stage"}</button>
+        <div className="flex justify-end gap-2">
+          <button onClick={onClose} className="px-3 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-white/10">{es ? "Cancelar" : "Cancel"}</button>
+          <button disabled={busy} onClick={() => onSave({ lanes, stages: stages.map(s => ({ ...s, title: s.title.trim() })).filter(s => s.title) })}
+            className="px-3 py-1.5 text-xs rounded-lg bg-blue-600 text-white disabled:opacity-60">{es ? "Guardar" : "Save"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
