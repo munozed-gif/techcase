@@ -90,9 +90,9 @@ function Chip({ children, tone = "gray", title }) {
 }
 
 function Section({ title, children, count, done }) {
-  // Complete cards start folded; a card that becomes complete folds itself.
-  const [open, setOpen] = useState(!done);
-  useEffect(() => { setOpen(!done); }, [done]);
+  // Every card starts folded; a card that becomes complete folds itself.
+  const [open, setOpen] = useState(false);
+  useEffect(() => { if (done) setOpen(false); }, [done]);
   return (
     <div className={`rounded-xl border p-3 ${done ? "border-emerald-300 bg-emerald-50 dark:border-emerald-700 dark:bg-emerald-900/20" : "border-gray-200 dark:border-white/10 bg-gray-50/60 dark:bg-white/[0.03]"}`}>
       <button type="button" onClick={() => setOpen(o => !o)}
@@ -311,7 +311,7 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
             </Section>
           </div>
           {stage.questions.length > 0 && (
-            <Section title={es ? "Preguntas abiertas" : "Open questions"} count={stage.questions.length}>
+            <Section key={"q" + stage.id + sel} title={es ? "Preguntas abiertas" : "Open questions"} count={stage.questions.length}>
               <ul className="space-y-1">{stage.questions.map(id => <li key={id} className="text-xs text-amber-800 dark:text-amber-300"><span className="font-mono">{id}</span> {inp.questions.find(q => q.id === id)?.text}</li>)}</ul>
             </Section>
           )}
