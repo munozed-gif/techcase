@@ -2,13 +2,62 @@
 // requirements, objects, activities and test scenarios of each stage and their live progress.
 // Internal team only (gated in CaseDetail).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, Circle, Edit3, Plus, RefreshCw, Sparkles, Trash2, Workflow, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, Circle, Edit3, Eye, FileDown, Plus, Printer, RefreshCw, Sparkles, Trash2, Workflow, X, XCircle, MinusCircle, PauseCircle } from "lucide-react";
+import { buildMarkdownHtmlDoc } from "../lib/markdownDoc.js";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
 import { callClaude } from "../lib/utils.js";
 import {
   storedProcess, loadProcessInputs, generateProcessBlueprint, saveProcessBlueprint, processCoverage,
   stageProgress, isObjDone, isActDone, DEFAULT_LANES,
+  saveScenarioResult, planScenariosByStage, stageTests, generateProcessDocument, RESULT_KEYS, RESULT_LABEL,
 } from "../lib/processBlueprint.js";
+
+const RESULT_TONE = {
+  ok: "bg-emerald-600 text-white", fail: "bg-red-600 text-white", blocked: "bg-amber-500 text-white", na: "bg-gray-400 text-white",
+};
+const ResultIcon = ({ r }) => r === "ok" ? <CheckCircle2 size={13} className="text-emerald-500 shrink-0" />
+  : r === "fail" ? <XCircle size={13} className="text-red-500 shrink-0" />
+  : r === "blocked" ? <PauseCircle size={13} className="text-amber-500 shrink-0" />
+  : r === "na" ? <MinusCircle size={13} className="text-gray-400 shrink-0" /> : <Circle size={13} className="text-gray-300 shrink-0" />;
+
+function TestRow({ row, es, onSave, busy }) {
+  const RL = RESULT_LABEL(es);
+  const [comment, setComment] = useState(row.comment ?? "");
+  const [open, setOpen] = useState(false);
+  useEffect(() => { setComment(row.comment ?? ""); }, [row.comment]);
+  return (
+    <li className="rounded-lg border border-gray-100 dark:border-white/10 p-2">
+      <div className="flex items-start gap-1.5 text-xs cursor-pointer" onClick={() => setOpen(o => !o)}>
+        <ResultIcon r={row.result} />
+        <span className="font-mono font-semibold shrink-0">{row.id}</span>
+        <span className="text-gray-700 dark:text-gray-200 flex-1">{row.title}</span>
+        {row.result && <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${RESULT_TONE[row.result]}`}>{RL[row.result]}</span>}
+      </div>
+      {open && (
+        <div className="mt-2 pl-5 space-y-1.5 text-[11px] text-gray-600 dark:text-gray-300">
+          {row.data && <div><b>{es ? "Datos" : "Data"}:</b> {row.data}</div>}
+          {(row.steps ?? []).length > 0 && <ol className="list-decimal pl-4">{row.steps.map((st, i) => <li key={i}>{st}</li>)}</ol>}
+          <div><b>{es ? "Resultado esperado" : "Expected"}:</b> {row.expected}</div>
+          {row.dataStatus && <div className="text-amber-700 dark:text-amber-300"><b>{es ? "Estado de los datos" : "Data status"}:</b> {row.dataStatus}</div>}
+          {row.at && <div className="text-gray-400">{row.name} · {new Date(row.at).toLocaleString()}</div>}
+          {row.source === "spec" ? (
+            <div className="space-y-1.5 pt-1">
+              <textarea rows={2} value={comment} onChange={e => setComment(e.target.value)} placeholder={es ? "Observaciones (documentos usados, incidencias…)" : "Observations (documents used, issues…)"}
+                className="w-full rounded-md border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-800 px-2 py-1 text-xs" />
+              <div className="flex flex-wrap gap-1">
+                {RESULT_KEYS.map(k => (
+                  <button key={k} disabled={busy} onClick={() => onSave(row.id, k, comment)}
+                    className={`px-2 py-1 rounded-md text-[11px] font-medium border ${row.result === k ? RESULT_TONE[k] + " border-transparent" : "border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5"}`}>{RL[k]}</button>
+                ))}
+                {row.result && <button disabled={busy} onClick={() => onSave(row.id, null, "")} className="px-2 py-1 rounded-md text-[11px] text-gray-500 hover:underline">{es ? "Quitar resultado" : "Clear result"}</button>}
+              </div>
+            </div>
+          ) : <div className="italic text-gray-400">{es ? "Escenario del plan de pruebas: el resultado se registra en el informe de pruebas." : "Test plan scenario: the result is recorded on the test report."}</div>}
+        </div>
+      )}
+    </li>
+  );
+}
 
 const LANE_TONE = [
   "bg-sky-50 dark:bg-sky-900/20 border-sky-200 dark:border-sky-800",
@@ -57,6 +106,8 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
   const [err, setErr] = useState(null);
   const [sel, setSel] = useState(null);
   const [edit, setEdit] = useState(null);
+  const [functional, setFunctional] = useState(false);
+  const [docMsg, setDocMsg] = useState(null);
 
   // Live objects / activities / requirements, re-read when the stored blueprint or settings change.
   const bpObjects = settings?.sap_blueprint?.[caseData.id]?.objects;
@@ -69,6 +120,9 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
   const stages = stored?.stages ?? [];
   const cov = useMemo(() => (inp && stages.length ? processCoverage(stages, inp) : null), [inp, stages]);
   const prog = useMemo(() => (inp ? stages.map(s => stageProgress(s, inp)) : []), [inp, stages]);
+  const byStage = useMemo(() => planScenariosByStage(stages, inp), [stages, inp]);
+  const tests = useMemo(() => (inp ? stages.map((s, i) => stageTests(s, stored, byStage[i], inp)) : []), [inp, stages, stored, byStage]);
+  const tTot = tests.reduce((a, t) => ({ n: a.n + t.total, ok: a.ok + t.ok, fail: a.fail + t.fail, run: a.run + t.run }), { n: 0, ok: 0, fail: 0, run: 0 });
   const total = prog.reduce((a, p) => ({ t: a.t + p.total, d: a.d + p.done }), { t: 0, d: 0 });
 
   async function generate() {
@@ -86,6 +140,23 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
     catch (e) { setErr(e.message); } finally { setBusy(false); }
   }
 
+  async function recordResult(id, result, comment) {
+    setBusy(true); setErr(null);
+    try { await saveScenarioResult({ caseId: caseData.id, settings, setSettingEntry, scenarioId: id, result, comment, by: auth?.user?.id, byName: auth?.profile?.full_name ?? "" }); }
+    catch (e) { setErr(e.message); } finally { setBusy(false); }
+  }
+
+  async function makeDoc(save) {
+    setBusy(true); setErr(null); setDocMsg(null);
+    // The window opens before the await so the browser does not block it.
+    const w = save ? null : window.open("", "_blank");
+    try {
+      const { html, url } = await generateProcessDocument({ caseData, settings, uiLang: lang, buildMarkdownHtmlDoc, save });
+      if (save) setDocMsg(url);
+      else if (w) { w.document.open(); w.document.write(html); w.document.close(); setTimeout(() => { try { w.focus(); w.print(); } catch { /* closed */ } }, 600); }
+    } catch (e) { setErr(e.message); if (w) w.close(); } finally { setBusy(false); }
+  }
+
   const stage = sel != null ? stages[sel] : null;
   const sp = stage && inp ? prog[sel] : null;
 
@@ -97,23 +168,41 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
           <div className="text-sm font-semibold text-gray-900 dark:text-white">{es ? "Blueprint del proceso" : "Process blueprint"}</div>
           <div className="text-xs text-gray-500 dark:text-gray-400">
             {stored
-              ? `${stages.length} ${es ? "etapas" : "stages"} · ${es ? "avance" : "progress"} ${total.t ? Math.round((total.d / total.t) * 100) : 0}% (${total.d}/${total.t}) · ${es ? "generado" : "generated"} ${new Date(stored.at).toLocaleString()}${stored.edited_at ? ` · ${es ? "editado" : "edited"} ${new Date(stored.edited_at).toLocaleString()}` : ""}`
+              ? `${stages.length} ${es ? "etapas" : "stages"}${functional ? "" : ` · ${es ? "avance" : "progress"} ${total.t ? Math.round((total.d / total.t) * 100) : 0}% (${total.d}/${total.t})`} · ${es ? "pruebas" : "tests"} ${tTot.run}/${tTot.n} (${tTot.ok} ${es ? "OK" : "OK"}${tTot.fail ? `, ${tTot.fail} ${es ? "con falla" : "failed"}` : ""}) · ${es ? "generado" : "generated"} ${new Date(stored.at).toLocaleString()}${stored.edited_at ? ` · ${es ? "editado" : "edited"} ${new Date(stored.edited_at).toLocaleString()}` : ""}`
               : (es ? "Vista funcional del alcance: etapas del proceso, carriles, objetos, actividades y escenarios de prueba (desde la especificación aprobada)." : "Functional view of the scope: process stages, lanes, objects, activities and test scenarios (from the approved specification).")}
           </div>
         </div>
         {stored && (
+          <>
+            <button onClick={() => setFunctional(f => !f)} title={es ? "Oculta horas, estados internos y actividades, para revisar el proceso con el funcional" : "Hides hours, internal statuses and activities, to review the process with the functional consultant"}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border ${functional ? "bg-blue-50 border-blue-300 text-blue-700 dark:bg-blue-900/30 dark:border-blue-700 dark:text-blue-300" : "border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5"}`}>
+              <Eye size={13} /> {es ? "Vista funcional" : "Functional view"}
+            </button>
+            <button onClick={() => makeDoc(false)} disabled={busy} title={es ? "Abre el documento para imprimir o guardar como PDF" : "Opens the document to print or save as PDF"}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5">
+              <Printer size={13} /> PDF
+            </button>
+            <button onClick={() => makeDoc(true)} disabled={busy} title={es ? "Guarda el documento para el funcional en Documentos del caso" : "Saves the document for the functional consultant in the case documents"}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5">
+              <FileDown size={13} /> {es ? "Documento para el funcional" : "Document for the functional"}
+            </button>
+          </>
+        )}
+        {stored && !functional && (
           <button onClick={() => setEdit({ lanes: lanes.map(l => ({ ...l })), stages: stages.map(s => ({ ...s, steps: { ...(s.steps ?? {}) } })) })} disabled={busy}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5">
             <Edit3 size={13} /> {es ? "Editar" : "Edit"}
           </button>
         )}
-        <button onClick={generate} disabled={busy}
+        {!functional && <button onClick={generate} disabled={busy}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60">
           {busy ? <RefreshCw size={13} className="animate-spin" /> : <Sparkles size={13} />}
           {stored ? (es ? "Regenerar con IA" : "Regenerate with AI") : (es ? "Generar con IA" : "Generate with AI")}
-        </button>
+        </button>}
       </div>
 
+      {docMsg && <div className="text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg p-2">
+        {es ? "Documento guardado en Documentos del caso." : "Document saved in the case documents."} <a href={docMsg} target="_blank" rel="noreferrer" className="underline font-medium">{es ? "Abrir" : "Open"}</a></div>}
       {err && <div className="flex items-start gap-2 text-xs text-red-700 bg-red-50 dark:bg-red-900/20 dark:text-red-300 border border-red-200 dark:border-red-800 rounded-lg p-3"><AlertTriangle size={14} className="shrink-0 mt-0.5" />{err}</div>}
       {stored?.cut && <div className="text-xs text-amber-700 dark:text-amber-300">{es ? "La respuesta de la IA llegó cortada: pueden faltar etapas." : "The AI answer was cut: stages may be missing."}</div>}
 
@@ -128,8 +217,14 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
                     className={`min-w-[13rem] max-w-[16rem] p-2 text-left align-top cursor-pointer border-b border-l border-gray-200 dark:border-white/10 ${sel === i ? "bg-blue-50 dark:bg-blue-900/30" : "hover:bg-gray-50 dark:hover:bg-white/5"}`}>
                     <div className="flex items-center gap-1.5 text-[11px] text-gray-400"><span className="font-mono">{i + 1}</span>{s.external && <Chip tone="amber">{es ? "externo" : "external"}</Chip>}</div>
                     <div className="text-xs font-semibold text-gray-900 dark:text-white leading-snug mt-0.5">{s.title}</div>
-                    <div className="mt-1.5"><Bar pct={prog[i]?.pct} /></div>
-                    <div className="mt-1 text-[10px] text-gray-500">{prog[i]?.total ? `${prog[i].done}/${prog[i].total}` : "—"} · {s.requirements.length} REQ · {s.scenarios.length} TP</div>
+                    {!functional && <div className="mt-1.5"><Bar pct={prog[i]?.pct} /></div>}
+                    <div className="mt-1 text-[10px] text-gray-500 flex flex-wrap items-center gap-1">
+                      {!functional && <span>{prog[i]?.total ? `${prog[i].done}/${prog[i].total}` : "—"} ·</span>}
+                      <span>{s.requirements.length} REQ ·</span>
+                      <span className={tests[i]?.fail ? "text-red-600 font-semibold" : tests[i]?.total && tests[i].ok === tests[i].total ? "text-emerald-600 font-semibold" : ""}>
+                        {es ? "pruebas" : "tests"} {tests[i] ? `${tests[i].ok}/${tests[i].total}` : "—"}{tests[i]?.fail ? ` · ${tests[i].fail} ✗` : ""}
+                      </span>
+                    </div>
                   </th>
                 ))}
               </tr>
@@ -174,15 +269,15 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
                 {stage.standard.length > 0 && <div className="flex flex-wrap gap-1">{stage.standard.map(s => <Chip key={s} title={es ? "Estándar SAP" : "SAP standard"}>{s}</Chip>)}</div>}
                 <ul className="space-y-1">{sp.objs.map(o => (
                   <li key={o.name} className="flex items-center gap-1.5 text-xs">
-                    {isObjDone(o) ? <CheckCircle2 size={13} className="text-emerald-500 shrink-0" /> : <Circle size={13} className="text-gray-300 shrink-0" />}
+                    {functional ? null : isObjDone(o) ? <CheckCircle2 size={13} className="text-emerald-500 shrink-0" /> : <Circle size={13} className="text-gray-300 shrink-0" />}
                     <span className="font-mono">{o.name}</span><span className="text-gray-400">{o.type}</span>
                     {!isCustom(o.name) && <Chip>{es ? "estándar" : "standard"}</Chip>}
-                    <span className="ml-auto text-[10px] text-gray-500">{o.status}</span>
+                    {!functional && <span className="ml-auto text-[10px] text-gray-500">{o.status}</span>}
                   </li>
                 ))}</ul>
               </div>
             </Section>
-            <Section title={es ? "Actividades" : "Activities"} count={sp.acts.length}>
+            {!functional && <Section title={es ? "Actividades" : "Activities"} count={sp.acts.length}>
               <ul className="space-y-1">{sp.acts.map(a => (
                 <li key={a.id} className="flex items-center gap-1.5 text-xs">
                   {isActDone(a) ? <CheckCircle2 size={13} className="text-emerald-500 shrink-0" /> : <Circle size={13} className="text-gray-300 shrink-0" />}
@@ -190,12 +285,10 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
                   <span className="ml-auto text-[10px] text-gray-500">{a.status}</span>
                 </li>
               ))}</ul>
-            </Section>
-            <Section title={es ? "Escenarios de prueba" : "Test scenarios"} count={stage.scenarios.length}>
-              <ul className="space-y-1.5">{stage.scenarios.map(id => {
-                const s = inp.scenarios.find(x => x.id === id);
-                return <li key={id} className="text-xs text-gray-700 dark:text-gray-200"><span className="font-mono font-semibold">{id}</span> {s?.title}{s?.expected ? <span className="block text-[11px] text-gray-500">→ {s.expected}</span> : null}</li>;
-              })}</ul>
+            </Section>}
+            <Section title={es ? "Pruebas funcionales de la etapa" : "Functional tests of the stage"} count={tests[sel]?.total}>
+              <ul className="space-y-1.5">{(tests[sel]?.rows ?? []).map(r => <TestRow key={r.source + r.id} row={r} es={es} busy={busy} onSave={recordResult} />)}</ul>
+              {!tests[sel]?.total && <div className="text-xs text-gray-400">{es ? "Sin escenarios en esta etapa." : "No scenarios in this stage."}</div>}
             </Section>
           </div>
           {stage.questions.length > 0 && (

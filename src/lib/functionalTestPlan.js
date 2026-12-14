@@ -217,7 +217,7 @@ export function buildTestPlan(plan, inp, phaseKey) {
 export const TEST_PLAN_KEY = "test_plan";
 export const storedTestPlan = (settings, caseId) => settings?.sap_tech_tests?.[caseId]?.[TEST_PLAN_KEY] ?? null;
 
-async function saveCaseDocument(caseId, file, notes) {
+export async function saveCaseDocument(caseId, file, notes) {
   const { data: { user } } = await supabase.auth.getUser();
   const safe = file.name.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-zA-Z0-9.\-_]/g, "_");
   const path = `${caseId}/${Date.now()}-${safe}`;

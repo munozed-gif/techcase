@@ -11,6 +11,7 @@
 // Stored in system_settings.sap_process_blueprint[caseId] = { at, by, model, lang, lanes, stages, cut, edited_at }.
 import { supabase } from "./supabase.js";
 import { docLanguageFor } from "./specHours.js";
+import { storedTestPlan, saveCaseDocument } from "./functionalTestPlan.js";
 
 export const PROCESS_KEY = "sap_process_blueprint";
 
@@ -59,7 +60,21 @@ export async function loadProcessInputs(caseId, settings, uiLang) {
   const activities = (acts ?? []).filter(a => !a.superseded_at && a.status !== "cancelled")
     .sort((a, b) => (a.task_no ?? 0) - (b.task_no ?? 0))
     .map(a => ({ id: a.id, task_no: a.task_no, title: clip(a.title, 160), status: a.status, phase: a.phase, est_hours: a.est_hours }));
-  return { specKey, specText, requirements, questions, scenarios, objects, activities, lang: docLanguageFor(notes.docLang, settings, uiLang) };
+  // Scenario test plan of the case (functional tests) and the results the functional recorded on the report.
+  const tp = storedTestPlan(settings, caseId);
+  const planScenarios = (tp?.plan?.scenarios ?? []).filter(x => x?.id && x.title).map(x => ({
+    id: String(x.id), title: clip(x.title, 200), expected: clip(x.expected, 400), test_data: clip(x.test_data, 300),
+    requirements: (x.requirements ?? []).map(String), steps: (x.steps ?? []).map(t => clip(t, 200)).slice(0, 12) }));
+  let report = null;
+  if (planScenarios.length) {
+    const { data: reps } = await supabase.from("tech_test_reports").select("status, test_results, created_at").eq("case_id", caseId)
+      .neq("status", "revoked").order("created_at", { ascending: false }).limit(10);
+    const rep = (reps ?? []).find(r => r.test_results?.items?.length) ?? null;
+    if (rep) report = { name: rep.test_results.name ?? "", at: rep.test_results.at ?? null,
+      items: Object.fromEntries((rep.test_results.items ?? []).map(it => [String(it.id), { result: it.result, comment: it.comment ?? "" }])) };
+  }
+  return { specKey, specText, requirements, questions, scenarios, objects, activities, planScenarios, planPhase: tp?.phase ?? null, report,
+    lang: docLanguageFor(notes.docLang, settings, uiLang) };
 }
 
 export const DEFAULT_LANES = (es) => [
@@ -209,3 +224,120 @@ export function stageProgress(stage, inp) {
 }
 export const isObjDone = o => DONE_OBJ.has(String(o?.status));
 export const isActDone = a => DONE_ACT.has(String(a?.status));
+
+// ── Phase 3: functional tests by stage and the document for the functional consultant ──────────────────────
+
+export const RESULT_KEYS = ["ok", "fail", "blocked", "na"];
+export const RESULT_LABEL = es => (es
+  ? { ok: "Satisfactorio", fail: "No satisfactorio", blocked: "Bloqueado", na: "No probado" }
+  : { ok: "Satisfactory", fail: "Not satisfactory", blocked: "Blocked", na: "Not tested" });
+
+// Records the result of a scenario of the specification matrix (CP-xx / TP-xx) run from the Process tab.
+export async function saveScenarioResult({ caseId, settings, setSettingEntry, scenarioId, result, comment, by, byName }) {
+  const prev = storedProcess(settings, caseId) ?? {};
+  const results = { ...(prev.results ?? {}) };
+  if (!result) delete results[scenarioId];
+  else results[scenarioId] = { result, comment: String(comment ?? "").slice(0, 1000), by: by ?? null, name: byName ?? "", at: new Date().toISOString() };
+  await setSettingEntry(PROCESS_KEY, caseId, { ...prev, results });
+  return results;
+}
+
+// Scenarios of the scenario test plan placed in the stage that shares the most requirements with them.
+export function planScenariosByStage(stages, inp) {
+  const out = (stages ?? []).map(() => []);
+  for (const sc of inp?.planScenarios ?? []) {
+    let best = -1, bestN = 0;
+    (stages ?? []).forEach((st, i) => {
+      const n = sc.requirements.filter(r => (st.requirements ?? []).includes(r)).length;
+      if (n > bestN) { best = i; bestN = n; }
+    });
+    if (best >= 0) out[best].push(sc);
+  }
+  return out;
+}
+
+// Test status of a stage: spec scenarios with results recorded here, plan scenarios with the report results.
+export function stageTests(stage, stored, planScns, inp) {
+  const rows = [
+    ...(stage.scenarios ?? []).map(id => {
+      const s = inp?.scenarios?.find(x => x.id === id);
+      const r = stored?.results?.[id];
+      return { id, source: "spec", title: s?.title ?? "", data: s?.data ?? "", expected: s?.expected ?? "", dataStatus: s?.refs ?? "", result: r?.result ?? null, comment: r?.comment ?? "", name: r?.name ?? "", at: r?.at ?? null };
+    }),
+    ...(planScns ?? []).map(s => {
+      const r = inp?.report?.items?.[s.id];
+      return { id: s.id, source: "plan", title: s.title, data: s.test_data, expected: s.expected, steps: s.steps, result: r?.result ?? null, comment: r?.comment ?? "", name: r ? inp.report.name : "", at: r ? inp.report.at : null };
+    }),
+  ];
+  const count = k => rows.filter(r => r.result === k).length;
+  return { rows, total: rows.length, ok: count("ok"), fail: count("fail"), blocked: count("blocked"), run: rows.filter(r => r.result && r.result !== "na").length };
+}
+
+const cellMd = v => String(v ?? "").replace(/\|/g, "/").replace(/\s+/g, " ").trim();
+
+// Markdown of the functional view: no hours, no internal statuses, no activities.
+export function processDocMarkdown(stored, inp, { es = true, withResults = true } = {}) {
+  const lanes = stored?.lanes ?? DEFAULT_LANES(es);
+  const stages = stored?.stages ?? [];
+  const byStage = planScenariosByStage(stages, inp);
+  const RL = RESULT_LABEL(es);
+  const md = [];
+  md.push(`## 1. ${es ? "Objetivo" : "Purpose"}`,
+    es ? "Este documento describe el proceso de punta a punta que cubre el desarrollo: las etapas, qué ocurre en cada sistema, qué requerimientos atiende cada etapa, qué elementos estándar y desarrollos intervienen, y con qué escenarios se prueba. Sirve de guía para ejecutar las pruebas funcionales por etapa."
+       : "This document describes the end-to-end process covered by the development: its stages, what happens in each system, which requirements each stage serves, which standard elements and developments take part, and which scenarios test it. It is the guide to run the functional tests stage by stage.", "");
+  md.push(`## 2. ${es ? "Vista general del proceso" : "Process overview"}`,
+    `| # | ${es ? "Etapa" : "Stage"} | ${lanes.map(l => cellMd(l.name)).join(" | ")} |`, `|---|---|${lanes.map(() => "---").join("|")}|`);
+  stages.forEach((s, i) => md.push(`| ${i + 1} | ${cellMd(s.title)}${s.external ? (es ? " (externo)" : " (external)") : ""} | ${lanes.map(l => cellMd(s.steps?.[l.id]) || "—").join(" | ")} |`));
+  md.push("", `## 3. ${es ? "Detalle por etapa" : "Stage detail"}`);
+  stages.forEach((s, i) => {
+    md.push(`### ${i + 1}. ${cellMd(s.title)}`, cellMd(s.summary), "");
+    for (const l of lanes) if (s.steps?.[l.id]) md.push(`- ${cellMd(l.name)}: ${cellMd(s.steps[l.id])}`);
+    if ((s.requirements ?? []).length) {
+      md.push("", `**${es ? "Requerimientos que cubre" : "Requirements covered"}**`);
+      for (const id of s.requirements) md.push(`- ${id}: ${cellMd(inp.requirements.find(r => r.id === id)?.text)}`);
+    }
+    if ((s.standard ?? []).length) md.push("", `**${es ? "Elementos estándar SAP" : "SAP standard elements"}**`, ...s.standard.map(x => `- ${cellMd(x)}`));
+    const objs = (s.objects ?? []).map(n => inp.objects.find(o => o.name === n)).filter(Boolean);
+    if (objs.length) md.push("", `**${es ? "Desarrollos y configuración del caso" : "Developments and configuration of the case"}**`, ...objs.map(o => `- ${o.name} (${o.type})`));
+    const t = stageTests(s, stored, byStage[i], inp);
+    if (t.rows.length) {
+      md.push("", `**${es ? "Escenarios de prueba" : "Test scenarios"}**`,
+        `| ID | ${es ? "Escenario" : "Scenario"} | ${es ? "Datos" : "Data"} | ${es ? "Resultado esperado" : "Expected result"} | ${es ? "Resultado" : "Result"} |`, "|---|---|---|---|---|");
+      for (const r of t.rows) md.push(`| ${r.id} | ${cellMd(r.title)} | ${cellMd(r.data) || "—"} | ${cellMd(r.expected)} | ${withResults && r.result ? RL[r.result] ?? r.result : ""} |`);
+    }
+    if ((s.questions ?? []).length) md.push("", `**${es ? "Puntos abiertos" : "Open points"}**`, ...s.questions.map(q => `- ${q}: ${cellMd(inp.questions.find(x => x.id === q)?.text)}`));
+    md.push("");
+  });
+  const all = stages.flatMap((s, i) => stageTests(s, stored, byStage[i], inp).rows.map(r => ({ ...r, stage: i + 1 })));
+  md.push(`## 4. ${es ? "Registro de ejecución de pruebas" : "Test execution log"}`,
+    `| ${es ? "Etapa" : "Stage"} | ID | ${es ? "Escenario" : "Scenario"} | ${es ? "Quién probó" : "Tester"} | ${es ? "Fecha" : "Date"} | ${es ? "Resultado" : "Result"} | ${es ? "Observaciones" : "Observations"} |`, "|---|---|---|---|---|---|---|");
+  for (const r of all) md.push(`| ${r.stage} | ${r.id} | ${cellMd(r.title).slice(0, 90)} | ${withResults ? cellMd(r.name) : ""} | ${withResults && r.at ? String(r.at).slice(0, 10) : ""} | ${withResults && r.result ? RL[r.result] ?? r.result : ""} | ${withResults ? cellMd(r.comment) : ""} |`);
+  md.push("", `## ${es ? "Aprobación" : "Sign-off"}`,
+    es ? "Consultor funcional: ____________________   Fecha: __________" : "Functional consultant: ____________________   Date: __________",
+    es ? "Usuario clave / cliente: ____________________   Fecha: __________" : "Key user / customer: ____________________   Date: __________");
+  return { markdown: md.join("\n"), scenarios: all.length, run: all.filter(r => r.result && r.result !== "na").length };
+}
+
+// Builds the HTML document for the functional consultant and saves it in the case documents.
+export async function generateProcessDocument({ caseData, settings, uiLang, buildMarkdownHtmlDoc, withResults = true, save = true }) {
+  const stored = storedProcess(settings, caseData.id);
+  if (!stored?.stages?.length) throw new Error("No hay blueprint de proceso para este caso.");
+  const inp = await loadProcessInputs(caseData.id, settings, uiLang);
+  const es = String(stored.lang ?? inp.lang ?? "es").startsWith("es");
+  const built = processDocMarkdown(stored, inp, { es, withResults });
+  const date = new Date().toLocaleDateString(es ? "es" : "en-US", { year: "numeric", month: "long", day: "numeric" });
+  const title = es ? "Blueprint del proceso y guía de pruebas funcionales" : "Process blueprint and functional test guide";
+  const html = buildMarkdownHtmlDoc({
+    eyebrow: es ? "CONSULTORÍA SAP — BLUEPRINT DEL PROCESO" : "SAP CONSULTING — PROCESS BLUEPRINT",
+    title, caseTitle: caseData.title ?? "", date, accentRgb: [26, 75, 140],
+    metaRows: [[es ? "Caso" : "Case", `${caseData.code ?? ""} ${caseData.title ?? ""}`.trim()], [es ? "Módulo SAP" : "SAP Module", caseData.area_sap ?? ""],
+      [es ? "Etapas" : "Stages", String(stored.stages.length)], [es ? "Requerimientos" : "Requirements", String(inp.requirements.length)],
+      [es ? "Escenarios de prueba" : "Test scenarios", `${built.scenarios}${withResults ? ` (${built.run} ${es ? "ejecutados" : "run"})` : ""}`],
+      [es ? "Fecha" : "Date", date]],
+    markdown: built.markdown,
+  }).replace('<html lang="en">', `<html lang="${es ? "es" : "en"}">`);
+  const safeName = (caseData.title ?? "Case").replace(/[^a-z0-9]/gi, "_");
+  const file = new File([html], `Proceso_${safeName}_${new Date().toISOString().slice(0, 10)}.html`, { type: "text/html" });
+  const url = save ? await saveCaseDocument(caseData.id, file, es ? `${title} (${stored.stages.length} etapas, ${built.scenarios} escenarios)` : `${title} (${stored.stages.length} stages, ${built.scenarios} scenarios)`) : null;
+  return { html, url, file, built };
+}
