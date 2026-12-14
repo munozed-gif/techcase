@@ -1640,10 +1640,10 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   const DOC_CHARS_PER_FILE = pol.doc_limits.per_file_chars;
   const DOC_CHARS_TOTAL    = pol.doc_limits.total_chars;
   const IMAGE_EXTS = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
-  // Files this platform generated earlier (specs, prototypes, dev plans): never sent to the AI as
+  // Files this platform generated earlier (specs, prototypes, dev plans, test plans, process documents): never sent to the AI as
   // input — a regeneration must start from the customer's documents only, not from its last output.
   const isGeneratedDoc = doc =>
-    /^(Spec[A-D]_|SpecAprobada_|Prototype_|DevPlan_|FuncSpec_|AsBuilt_|Proposal_)/i.test(doc?.file_name ?? '') ||
+    /^(Spec[A-D]_|SpecAprobada_|Prototype_|DevPlan_|FuncSpec_|AsBuilt_|Proposal_|TestPlan_|Proceso_|Process_)/i.test(doc?.file_name ?? '') ||
     /^\[(Prototype|Spec|DevPlan|FuncSpec)/i.test(doc?.description ?? '');
 
   // Image → base64 JPEG/PNG for the AI, scaled to at most 1568 px (the model's useful size) so a
@@ -7091,7 +7091,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
     const inputDocs = (documents ?? []).filter(doc => {
       const name = doc.file_name ?? '';
       const desc = doc.description ?? '';
-      return !/^(SpecA_|SpecB_|SpecC_|SpecD_|SpecAprobada_|Prototype_|DevPlan_|FuncSpec_)/i.test(name) &&
+      return !/^(SpecA_|SpecB_|SpecC_|SpecD_|SpecAprobada_|Prototype_|DevPlan_|FuncSpec_|AsBuilt_|Proposal_|TestPlan_|Proceso_|Process_)/i.test(name) &&
              !/^\[(Prototype|Spec|DevPlan|FuncSpec)/i.test(desc);
     });
 
