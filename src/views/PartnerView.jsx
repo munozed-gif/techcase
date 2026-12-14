@@ -12,7 +12,8 @@ import { Spinner } from "../components/ProfileComponents.jsx";
 import { usePartnerContext, PARTNER_LIMIT_LABELS, fmtLimit } from "../hooks/usePartnerContext.js";
 import { usePlanConfig, useSystemSettings } from "../hooks/useSystemSettings.jsx";
 import { SapIntegrationPanel } from "../components/SapPanels.jsx";
-import { buildEmailHtml, sendEmail } from "../lib/utils.js";
+import { sendEmail } from "../lib/utils.js";
+import { buildCustomerInviteEmail } from "../lib/customerInviteEmail.js";
 import { COMMON_CURRENCIES } from "../lib/costs.js";
 import { ValidationRulesEditor } from "../components/ValidationRulesPanel.jsx";
 import { ServicePlansEditor } from "../components/ServicePlansEditor.jsx";
@@ -244,6 +245,22 @@ function CustomerUsers({ customer, canManage, partnerName }) {
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(null);
   const [nonce, setNonce] = useState(0);
+  // Invitation preview before sending: the person, the language of the e-mail and an optional personal note.
+  const [preview, setPreview] = useState(null); // { to, role, name } | null
+  const [inviteLang, setInviteLang] = useState(lang === "en" ? "en" : "es");
+  const [note, setNote] = useState("");
+  const [inviter, setInviter] = useState({ name: "", email: "" });
+  useEffect(() => {
+    (async () => {
+      const { data: { user } = {} } = await supabase.auth.getUser();
+      if (!user) return;
+      const { data } = await supabase.from("users").select("full_name, email").eq("id", user.id).maybeSingle();
+      setInviter({ name: data?.full_name ?? user.user_metadata?.full_name ?? "", email: data?.email ?? user.email ?? "" });
+    })();
+  }, []);
+  const inviteEmail = preview ? buildCustomerInviteEmail({ lang: inviteLang, to: preview.to, name: preview.name, role: preview.role,
+    customerName: customer.name, partnerName, inviter, note }) : null;
+  const openInvite = (to, toRole, toName) => { setMsg(null); setNote(""); setPreview({ to, role: toRole, name: toName }); };
   const roleLabel = r => r === "account_owner" ? L("Customer account owner", "Dueño de la cuenta del cliente") : (CUSTOMER_ROLES.find(x => x.value === r)?.label ?? r);
 
   useEffect(() => {
@@ -263,14 +280,8 @@ function CustomerUsers({ customer, canManage, partnerName }) {
       let mailed = false;
       if (data !== "linked") {
         try {
-          const url = window.location.origin;
-          await sendEmail(to, `You're invited to ${customer.name} on the platform`, buildEmailHtml({
-            title: `Join ${customer.name}`,
-            preheader: `${partnerName ?? "Your consultant"} invited you to follow ${customer.name}'s projects`,
-            bodyHtml: `<p>${partnerName ?? "Your consultant"} invited you to follow the projects and cases of <b>${customer.name}</b>.</p>
-                       <p>Sign up with this email address (${to}); once your account is approved you'll see ${customer.name} automatically.</p>`,
-            ctaText: "Create your account", ctaUrl: url,
-          }));
+          const m = buildCustomerInviteEmail({ lang: inviteLang, to, name: toName, role: toRole, customerName: customer.name, partnerName, inviter, note });
+          await sendEmail(to, m.subject, m.html);
           mailed = true;
         } catch { /* the invitation stays valid without the email */ }
       }
@@ -278,7 +289,7 @@ function CustomerUsers({ customer, canManage, partnerName }) {
         ? L(`${to} already has an account — they now have access to ${customer.name}.`, `${to} ya tiene cuenta — ahora tiene acceso a ${customer.name}.`)
         : L(`Invitation saved${mailed ? " and emailed" : ""}. When ${to} signs up with that email, they get access to ${customer.name}.`,
             `Invitación guardada${mailed ? " y enviada por correo" : ""}. Cuando ${to} se registre con ese correo, tendrá acceso a ${customer.name}.`) });
-      setName(""); setEmail(""); setNonce(n => n + 1);
+      setName(""); setEmail(""); setPreview(null); setNonce(n => n + 1);
     } finally { setBusy(null); }
   }
   async function addContact() {
@@ -329,7 +340,7 @@ function CustomerUsers({ customer, canManage, partnerName }) {
                     </select>
                   : <span className="text-xs text-gray-500">{roleLabel(p.role)}</span>}
                 {canManage && !p.has_access && p.invite_status !== "pending" && (
-                  <button onClick={() => invite(p.email, p.role === "account_owner" ? "key_user" : p.role, p.full_name)} disabled={!!busy}
+                  <button onClick={() => openInvite(p.email, p.role === "account_owner" ? "key_user" : p.role, p.full_name)} disabled={!!busy}
                     className="inline-flex items-center gap-1 text-xs text-blue-600 hover:underline disabled:opacity-50"><UserPlus size={12} />{L("Invite", "Invitar")}</button>
                 )}
                 {canManage && p.invite_status === "pending" && !p.has_access && (
@@ -357,7 +368,7 @@ function CustomerUsers({ customer, canManage, partnerName }) {
           <Plus size={14} />{L("Add contact", "Agregar contacto")}
         </button>
         {canManage && (
-          <button onClick={() => invite(email.trim(), role, name.trim())} disabled={!okEmail || !!busy}
+          <button onClick={() => openInvite(email.trim(), role, name.trim())} disabled={!okEmail || !!busy}
             className="inline-flex items-center gap-1 px-3 py-2 text-sm rounded-lg bg-blue-600 text-white font-semibold disabled:opacity-50">
             <UserPlus size={14} />{L("Invite", "Invitar")}
           </button>
@@ -365,6 +376,34 @@ function CustomerUsers({ customer, canManage, partnerName }) {
       </div>
       <p className="text-[11px] text-gray-400">{L("Contacts are offered as recipients in every e-mail of the platform (questions, reports...) even without an account. Invite them when they should sign in.",
         "Los contactos se ofrecen como destinatarios en todos los correos de la plataforma (preguntas, informes...) aunque no tengan cuenta. Invítalos cuando deban entrar a la plataforma.")}</p>
+
+      <Modal open={!!preview} onClose={() => !busy && setPreview(null)} title={L(`Invite ${preview?.name || preview?.to || ""}`, `Invitar a ${preview?.name || preview?.to || ""}`)} wide>
+        {preview && inviteEmail && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <span className="text-gray-500">{L("To", "Para")}: <b className="text-gray-800 dark:text-white/85">{preview.to}</b> · {roleLabel(preview.role)}</span>
+              <span className="ml-auto inline-flex rounded-lg border border-gray-200 dark:border-white/15 overflow-hidden text-xs">
+                {[["es", "Español"], ["en", "English"]].map(([k, lbl]) => (
+                  <button key={k} type="button" onClick={() => setInviteLang(k)}
+                    className={`px-3 py-1.5 font-semibold ${inviteLang === k ? "bg-blue-600 text-white" : "text-gray-600 dark:text-white/60"}`}>{lbl}</button>
+                ))}
+              </span>
+            </div>
+            <textarea value={note} onChange={e => setNote(e.target.value)} rows={2}
+              placeholder={L("Personal note (optional): it goes in the e-mail, under the introduction", "Nota personal (opcional): va en el correo, debajo de la presentación")}
+              className="w-full border border-gray-200 dark:border-white/15 rounded-lg px-3 py-2 text-sm bg-white dark:bg-gray-800" />
+            <p className="text-xs text-gray-500">{L("Subject", "Asunto")}: <span className="text-gray-800 dark:text-white/85">{inviteEmail.subject}</span></p>
+            <iframe title="invite-preview" srcDoc={inviteEmail.html} sandbox="" className="w-full h-[520px] rounded-xl border border-gray-200 dark:border-white/10 bg-[#0B0F1A]" />
+            <p className="text-[11px] text-gray-400">{L("If this person already has an account, they get access right away and no e-mail is sent.", "Si esta persona ya tiene cuenta, obtiene acceso de inmediato y no se envía el correo.")}</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setPreview(null)} disabled={!!busy} className="px-4 py-2 text-sm rounded-xl border border-gray-200 dark:border-white/15">{L("Cancel", "Cancelar")}</button>
+              <button type="button" onClick={() => invite(preview.to, preview.role, preview.name)} disabled={!!busy}
+                className="inline-flex items-center gap-1 px-4 py-2 text-sm rounded-xl bg-blue-600 text-white font-semibold disabled:opacity-50">
+                <Send size={14} />{busy ? L("Sending…", "Enviando…") : L("Send invitation", "Enviar invitación")}</button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

@@ -772,7 +772,8 @@ export default function App() {
   const [authed, setAuthed]               = useState(false);
   const [signupResumed, setSignupResumed] = useState(false);
   const [showAuth, setShowAuth]           = useState(() => {
-    try { return !!localStorage.getItem('arena_returning'); } catch { return false; }
+    // A customer-user invitation link (/?signup=<email>) opens the sign-up directly.
+    try { return new URLSearchParams(window.location.search).has('signup') || !!localStorage.getItem('arena_returning'); } catch { return false; }
   });
   const [onboardingRole, setOnboarding]   = useState(null); // role string or null
   const unreadCount                       = useUnreadCount();

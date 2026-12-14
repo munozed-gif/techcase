@@ -46,9 +46,16 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
   const branding = usePlatformBranding();
   // Opened from a prospect invitation link (/i/:token): e-mail, name, company and role come prefilled.
   const [invite] = useState(() => (resumeUser ? null : readPendingInvite()));
-  const [mode, setMode]         = useState(resumeUser ? "signup" : invite ? (invite.account_exists ? "signin" : "signup") : "signin");
+  // Opened from a customer-user invitation (/?signup=<email>&to=<customer>): sign-up with that e-mail.
+  const [customerInvite] = useState(() => {
+    if (resumeUser || invite || typeof window === "undefined") return null;
+    const q = new URLSearchParams(window.location.search);
+    const em = String(q.get("signup") ?? "").trim().toLowerCase();
+    return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em) ? { email: em, customer: String(q.get("to") ?? "").slice(0, 120) } : null;
+  });
+  const [mode, setMode]         = useState(resumeUser || customerInvite ? "signup" : invite ? (invite.account_exists ? "signin" : "signup") : "signin");
   // Sign-in fields
-  const [siEmail, setSiEmail]   = useState(invite?.email ?? "");
+  const [siEmail, setSiEmail]   = useState(invite?.email ?? customerInvite?.email ?? "");
   const [siPass,  setSiPass]    = useState("");
   const [remember, setRemember] = useState(() => isRememberedDevice());
   // Why the last session ended (inactivity / ended by an admin) — shown once.
@@ -56,7 +63,7 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
   useEffect(() => { clearSignOutReason(); }, []);
   // Sign-up wizard
   const [step, setStep]         = useState(0);
-  const [email, setEmail]       = useState(resumeUser?.email ?? invite?.email ?? "");
+  const [email, setEmail]       = useState(resumeUser?.email ?? invite?.email ?? customerInvite?.email ?? "");
   const [codeSent, setCodeSent] = useState(false);
   const [code, setCode]         = useState("");
   const [role, setRole]         = useState("");
@@ -592,6 +599,13 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
         {mode === "signup" && (
           <div className="rounded-2xl shadow-xl p-8" style={{background:'var(--t-card-bg)',color:'var(--t-text)'}}>
             {tabs}
+            {customerInvite && (
+              <div className="mb-5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+                {lang === "es"
+                  ? <>Te invitaron{customerInvite.customer ? <> a <b>{customerInvite.customer}</b></> : null}. Crea tu cuenta con <b>{customerInvite.email}</b> y lo verás en cuanto entres.</>
+                  : <>You were invited{customerInvite.customer ? <> to <b>{customerInvite.customer}</b></> : null}. Create your account with <b>{customerInvite.email}</b> and you will see it as soon as you sign in.</>}
+              </div>
+            )}
 
             {/* Step progress */}
             <div className="flex items-center mb-8 relative">
