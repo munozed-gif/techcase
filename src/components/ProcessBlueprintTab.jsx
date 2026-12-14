@@ -261,7 +261,7 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
             </div>
             <button onClick={() => setSel(null)} className="text-gray-400 hover:text-gray-600"><X size={16} /></button>
           </div>
-          <div className="grid md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4">
             <Section title={es ? "Requerimientos" : "Requirements"} count={stage.requirements.length}>
               <ul className="space-y-1">{stage.requirements.map(id => {
                 const r = inp.requirements.find(x => x.id === id);
