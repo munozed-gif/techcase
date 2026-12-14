@@ -30,6 +30,7 @@ import { usePlanConfig, useSystemSettings, usePermissions } from "../hooks/useSy
 import { resolvePolicies, caseValidationScope, isProtectedSapEnv, sapNamingProblems, resolveGate } from "../lib/validationPolicies.js";
 import { callClaude, logEvent, notify, notifyManagers, sendEmail, buildEmailHtml, publicAppOrigin } from "../lib/utils.js";
 import { generateScenarioTestPlan, createScenarioActivities, checklistFromPlan, storedTestPlan } from "../lib/functionalTestPlan.js";
+import { storedProcess } from "../lib/processBlueprint.js";
 import { buildMarkdownHtmlDoc } from "../lib/markdownDoc.js";
 import { Badge, Spinner } from "../components/ProfileComponents.jsx";
 import { Input, Modal, Select, Textarea } from "../components/ui.jsx";
@@ -11167,7 +11168,12 @@ Answer ONLY with JSON:
   const setAlt = (i, patch) => setC({ alternatives: draft.content.alternatives.map((a, k) => k === i ? { ...a, ...patch } : (patch.recommended ? { ...a, recommended: false } : a)) });
 
   async function saveDraft() {
-    const content = { ...draft.content, runs_count: runs.length, roadmap: roadmapStages(), investigation: investigation ?? draft.content.investigation ?? null,
+    // Process stages of the case (Process tab): the report groups its test scenarios by stage. Functional content only.
+    const proc = storedProcess(settings, caseId);
+    const process = proc?.stages?.length ? { lanes: (proc.lanes ?? []).map(l => ({ id: l.id, name: l.name })),
+      stages: proc.stages.map(st => ({ id: st.id, title: st.title, summary: st.summary, steps: st.steps ?? {}, requirements: st.requirements ?? [],
+        scenarios: st.scenarios ?? [], standard: st.standard ?? [], external: !!st.external })) } : null;
+    const content = { ...draft.content, process, runs_count: runs.length, roadmap: roadmapStages(), investigation: investigation ?? draft.content.investigation ?? null,
       // Settings → Technical tests report: categories of the pending items and limits of the attachments, read by the report page.
       pending_categories: reportPendingCategories(pol), limits: { files: Math.max(0, implNum(pol, 'tech_report_files_max', 0)), mb: Math.min(10, Math.max(1, implNum(pol, 'tech_report_file_mb', 1))) },
       run: last ? { id: last.id, at: last.at, env: last.env, client: last.client, model: last.model, verdict: last.verdict, runtime: last.runtime ?? null, notes: last.notes ?? null, expected: last.expected ?? [], steps: last.steps ?? [] } : null };
