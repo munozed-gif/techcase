@@ -10,7 +10,7 @@ import { callClaude } from "../lib/utils.js";
 import {
   storedProcess, loadProcessInputs, generateProcessBlueprint, saveProcessBlueprint, processCoverage,
   stageProgress, isObjDone, isActDone, DEFAULT_LANES,
-  saveScenarioResult, planScenariosByStage, stageTests, generateProcessDocument, RESULT_KEYS, RESULT_LABEL,
+  saveScenarioResult, planScenariosByStage, requirementStatus, stageTests, generateProcessDocument, RESULT_KEYS, RESULT_LABEL,
 } from "../lib/processBlueprint.js";
 
 const RESULT_TONE = {
@@ -90,16 +90,25 @@ function Chip({ children, tone = "gray", title }) {
   return <span title={title} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium ${c}`}>{children}</span>;
 }
 
-function Section({ title, children, count, done }) {
-  // Every card starts folded; a card that becomes complete folds itself.
+const SECTION_TONE = {
+  done: { box: "border-emerald-300 bg-emerald-50 dark:border-emerald-700 dark:bg-emerald-900/20", text: "text-emerald-700 dark:text-emerald-300", line: "border-emerald-200 dark:border-emerald-800" },
+  pending: { box: "border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/20", text: "text-amber-800 dark:text-amber-300", line: "border-amber-200 dark:border-amber-800" },
+  fail: { box: "border-red-300 bg-red-50 dark:border-red-700 dark:bg-red-900/20", text: "text-red-700 dark:text-red-300", line: "border-red-200 dark:border-red-800" },
+  none: { box: "border-gray-200 dark:border-white/10 bg-gray-50/60 dark:bg-white/[0.03]", text: "text-gray-500 dark:text-gray-400", line: "border-gray-200 dark:border-white/10" },
+};
+// tone: done (green) · pending (amber) · fail (red) · none (grey). Every card starts folded; one that becomes complete folds itself.
+function Section({ title, children, count, tone = "none", summary }) {
   const [open, setOpen] = useState(false);
-  useEffect(() => { if (done) setOpen(false); }, [done]);
+  useEffect(() => { if (tone === "done") setOpen(false); }, [tone]);
+  const t = SECTION_TONE[tone] ?? SECTION_TONE.none;
+  const Icon = tone === "done" ? CheckCircle2 : tone === "fail" ? XCircle : tone === "pending" ? AlertTriangle : null;
   return (
-    <div className={`rounded-xl border p-3 ${done ? "border-emerald-300 bg-emerald-50 dark:border-emerald-700 dark:bg-emerald-900/20" : "border-gray-200 dark:border-white/10 bg-gray-50/60 dark:bg-white/[0.03]"}`}>
+    <div className={`rounded-xl border p-3 ${t.box}`}>
       <button type="button" onClick={() => setOpen(o => !o)}
-        className={`w-full flex items-center gap-1.5 text-left text-[11px] font-semibold uppercase tracking-wide ${done ? "text-emerald-700 dark:text-emerald-300" : "text-gray-500 dark:text-gray-400"} ${open ? `mb-2 pb-1.5 border-b ${done ? "border-emerald-200 dark:border-emerald-800" : "border-gray-200 dark:border-white/10"}` : ""}`}>
-        {done && <CheckCircle2 size={13} className="shrink-0" />}
+        className={`w-full flex items-center gap-1.5 text-left text-[11px] font-semibold uppercase tracking-wide ${t.text} ${open ? `mb-2 pb-1.5 border-b ${t.line}` : ""}`}>
+        {Icon && <Icon size={13} className="shrink-0" />}
         <span className="flex-1">{title}{count != null ? ` (${count})` : ""}</span>
+        {summary && <span className="normal-case tracking-normal font-medium">{summary}</span>}
         <ChevronDown size={14} className={`shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && children}
@@ -130,6 +139,8 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
   const stages = stored?.stages ?? [];
   const cov = useMemo(() => (inp && stages.length ? processCoverage(stages, inp) : null), [inp, stages]);
   const prog = useMemo(() => (inp ? stages.map(s => stageProgress(s, inp)) : []), [inp, stages]);
+  // A stage is ready (green) when everything needed to run that step is done: all its objects built and activities completed.
+  const ready = prog.map(p => !!p && p.total > 0 && p.done === p.total);
   const byStage = useMemo(() => planScenariosByStage(stages, inp), [stages, inp]);
   const tests = useMemo(() => (inp ? stages.map((s, i) => stageTests(s, stored, byStage[i], inp)) : []), [inp, stages, stored, byStage]);
   const tTot = useMemo(() => {
@@ -175,10 +186,12 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
   // Green cards: every object built, every activity completed, every test satisfactory; the requirements
   // of the stage are done when its objects are built and its tests passed.
   const objDone = !!sp && sp.objs.length > 0 && sp.objs.every(isObjDone);
+  const reqSt = stage && inp ? stage.requirements.map(id => ({ id, r: inp.requirements.find(x => x.id === id), ...requirementStatus(id, stage, inp) })) : [];
+  const reqCovered = reqSt.filter(x => x.covered).length;
   const actDone = !!sp && sp.acts.length > 0 && sp.acts.every(isActDone);
   const tst = sel != null ? tests[sel] : null;
   const testDone = !!tst && tst.total > 0 && tst.ok === tst.total;
-  const reqDone = !!sp && (stage?.requirements?.length ?? 0) > 0 && (sp.objs.length === 0 || objDone) && (!tst?.total || testDone) && (sp.objs.length > 0 || tst?.total > 0);
+  const tone = (n, ok, fail) => (!n ? "none" : fail ? "fail" : ok ? "done" : "pending");
 
   return (
     <div className="space-y-4">
@@ -234,9 +247,9 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
                 <th className="sticky left-0 z-20 bg-white dark:bg-gray-900 shadow-[4px_0_6px_-4px_rgba(0,0,0,0.25)] w-36 min-w-[9rem] p-2 text-left text-[11px] font-semibold text-gray-500 border-b border-gray-200 dark:border-white/10">{es ? "Carril / etapa" : "Lane / stage"}</th>
                 {stages.map((s, i) => (
                   <th key={s.id + i} onClick={() => setSel(sel === i ? null : i)}
-                    className={`min-w-[13rem] max-w-[16rem] p-2 text-left align-top cursor-pointer border-b border-l border-gray-200 dark:border-white/10 ${sel === i ? "bg-blue-50 dark:bg-blue-900/30" : "hover:bg-gray-50 dark:hover:bg-white/5"}`}>
+                    className={`min-w-[13rem] max-w-[16rem] p-2 text-left align-top cursor-pointer border-b border-l border-gray-200 dark:border-white/10 ${ready[i] ? (sel === i ? "bg-emerald-100 dark:bg-emerald-900/40" : "bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-100 dark:hover:bg-emerald-900/30") : sel === i ? "bg-blue-50 dark:bg-blue-900/30" : "hover:bg-gray-50 dark:hover:bg-white/5"}`}>
                     <div className="flex items-center gap-1.5 text-[11px] text-gray-400"><span className="font-mono">{i + 1}</span>{s.external && <Chip tone="amber">{es ? "externo" : "external"}</Chip>}</div>
-                    <div className="text-xs font-semibold text-gray-900 dark:text-white leading-snug mt-0.5">{s.title}</div>
+                    <div className="text-xs font-semibold text-gray-900 dark:text-white leading-snug mt-0.5 flex items-start gap-1">{ready[i] && <CheckCircle2 size={13} className="text-emerald-500 shrink-0 mt-0.5" />}<span>{s.title}</span></div>
                     {!functional && <div className="mt-1.5"><Bar pct={prog[i]?.pct} /></div>}
                     <div className="mt-1 text-[10px] text-gray-500 flex flex-wrap items-center gap-1">
                       {!functional && <span>{prog[i]?.total ? `${prog[i].done}/${prog[i].total}` : "—"} ·</span>}
@@ -261,7 +274,7 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
                     const txt = s.steps?.[l.id];
                     return (
                       <td key={s.id + i} onClick={() => setSel(i)} className={`p-2 align-top border-b border-l border-gray-100 dark:border-white/5 cursor-pointer ${sel === i ? "bg-blue-50/40 dark:bg-blue-900/10" : ""}`}>
-                        {txt ? <div className={`rounded-lg border p-2 text-[11px] leading-snug text-gray-700 dark:text-gray-200 ${LANE_TONE[li % LANE_TONE.length]}`}>{txt}</div> : null}
+                        {txt ? <div className={`rounded-lg border p-2 text-[11px] leading-snug text-gray-700 dark:text-gray-200 ${ready[i] ? "bg-emerald-50 dark:bg-emerald-900/25 border-emerald-300 dark:border-emerald-700" : LANE_TONE[li % LANE_TONE.length]}`}>{txt}</div> : null}
                       </td>
                     );
                   })}
@@ -282,13 +295,20 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
             <button onClick={() => setSel(null)} className="text-gray-400 hover:text-gray-600"><X size={16} /></button>
           </div>
           <div key={stage.id + sel} className="grid grid-cols-1 gap-4">
-            <Section title={es ? "Requerimientos" : "Requirements"} count={stage.requirements.length} done={reqDone}>
-              <ul className="space-y-1">{stage.requirements.map(id => {
-                const r = inp.requirements.find(x => x.id === id);
-                return <li key={id} className="text-xs text-gray-700 dark:text-gray-200"><span className="font-mono font-semibold">{id}</span> {r?.text}</li>;
-              })}</ul>
+            <Section title={es ? "Requerimientos" : "Requirements"} tone={tone(reqSt.length, reqCovered === reqSt.length)}
+              summary={`${reqCovered} ${es ? "de" : "of"} ${reqSt.length} REQ ${es ? "cubiertos" : "covered"}`}>
+              <ul className="space-y-1.5">{reqSt.map(x => (
+                <li key={x.id} className="flex items-start gap-1.5 text-xs text-gray-700 dark:text-gray-200">
+                  {x.covered ? <CheckCircle2 size={13} className="text-emerald-500 shrink-0 mt-0.5" /> : <Circle size={13} className="text-amber-500 shrink-0 mt-0.5" />}
+                  <span><span className="font-mono font-semibold">{x.id}</span> {x.r?.text}
+                    {!x.covered && x.pending?.length > 0 && <span className="block text-[11px] text-amber-700 dark:text-amber-300">{es ? "Falta" : "Pending"}: {x.pending.join(", ")}</span>}
+                    {!x.covered && x.reason === "spec" && <span className="block text-[11px] text-amber-700 dark:text-amber-300">{es ? "Sin cobertura en la especificación" : "Not covered by the specification"}</span>}
+                  </span>
+                </li>
+              ))}</ul>
             </Section>
-            <Section title={es ? "Objetos" : "Objects"} count={sp.objs.length + stage.standard.length} done={objDone}>
+            <Section title={es ? "Objetos" : "Objects"} count={sp.objs.length + stage.standard.length} tone={tone(sp.objs.length, objDone)}
+              summary={sp.objs.length ? `${sp.objs.filter(isObjDone).length} ${es ? "de" : "of"} ${sp.objs.length} ${es ? "listos" : "built"}` : null}>
               <div className="space-y-2">
                 {stage.standard.length > 0 && <div className="flex flex-wrap gap-1">{stage.standard.map(s => <Chip key={s} title={es ? "Estándar SAP" : "SAP standard"}>{s}</Chip>)}</div>}
                 <ul className="space-y-1">{sp.objs.map(o => (
@@ -301,7 +321,8 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
                 ))}</ul>
               </div>
             </Section>
-            {!functional && <Section title={es ? "Actividades" : "Activities"} count={sp.acts.length} done={actDone}>
+            {!functional && <Section title={es ? "Actividades" : "Activities"} count={sp.acts.length} tone={tone(sp.acts.length, actDone)}
+              summary={sp.acts.length ? `${sp.acts.filter(isActDone).length} ${es ? "de" : "of"} ${sp.acts.length} ${es ? "completadas" : "completed"}` : null}>
               <ul className="space-y-1">{sp.acts.map(a => (
                 <li key={a.id} className="flex items-center gap-1.5 text-xs">
                   {isActDone(a) ? <CheckCircle2 size={13} className="text-emerald-500 shrink-0" /> : <Circle size={13} className="text-gray-300 shrink-0" />}
@@ -310,13 +331,14 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
                 </li>
               ))}</ul>
             </Section>}
-            <Section title={es ? "Pruebas funcionales de la etapa" : "Functional tests of the stage"} count={tests[sel]?.total} done={testDone}>
+            <Section title={es ? "Pruebas funcionales de la etapa" : "Functional tests of the stage"} count={tests[sel]?.total} tone={tone(tst?.total, testDone, tst?.fail)}
+              summary={tst?.total ? `${tst.ok} ${es ? "de" : "of"} ${tst.total} ${es ? "satisfactorias" : "passed"}${tst.fail ? ` · ${tst.fail} ${es ? "con falla" : "failed"}` : ""}` : null}>
               <ul className="space-y-1.5">{(tests[sel]?.rows ?? []).map(r => <TestRow key={r.source + r.id} row={r} es={es} busy={busy} onSave={recordResult} />)}</ul>
               {!tests[sel]?.total && <div className="text-xs text-gray-400">{es ? "Sin escenarios en esta etapa." : "No scenarios in this stage."}</div>}
             </Section>
           </div>
           {stage.questions.length > 0 && (
-            <Section key={"q" + stage.id + sel} title={es ? "Preguntas abiertas" : "Open questions"} count={stage.questions.length}>
+            <Section key={"q" + stage.id + sel} title={es ? "Preguntas abiertas" : "Open questions"} count={stage.questions.length} tone="pending">
               <ul className="space-y-1">{stage.questions.map(id => <li key={id} className="text-xs text-amber-800 dark:text-amber-300"><span className="font-mono">{id}</span> {inp.questions.find(q => q.id === id)?.text}</li>)}</ul>
             </Section>
           )}

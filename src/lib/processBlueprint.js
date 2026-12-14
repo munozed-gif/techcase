@@ -33,6 +33,40 @@ export function parseScenarioRows(md) {
   return out;
 }
 
+// REQ → blueprint objects, from the traceability of the approved spec: reqCoverage[spec].items[].where names the
+// objects by their number in the "Objetos técnicos" table ("objetos 10, 11") or by name.
+export function requirementObjects(specText, covItems, objects) {
+  const names = new Map(objects.map(o => [o.name.toUpperCase(), o.name]));
+  const byNo = {};
+  const sec = String(specText ?? "").split(/\n## /).find(x => /^\d+\.\s*Objetos/i.test(x)) ?? "";
+  for (const line of sec.split("\n")) {
+    const m = line.match(/^\|\s*(\d+)\s*\|([^|]*)\|/);
+    if (!m) continue;
+    byNo[m[1]] = [...new Set((m[2].toUpperCase().match(/[\/A-Z0-9_]{4,}/g) ?? []).map(t => names.get(t)).filter(Boolean))];
+  }
+  const out = {};
+  for (const it of covItems ?? []) {
+    if (!it?.id) continue;
+    const where = String(it.where ?? "");
+    const set = new Set();
+    for (const m of where.matchAll(/objetos?\s+((?:\d+\s*(?:,|y|e)?\s*)+)/gi)) for (const n of m[1].match(/\d+/g) ?? []) (byNo[n] ?? []).forEach(x => set.add(x));
+    for (const t of where.toUpperCase().match(/[\/A-Z0-9_]{4,}/g) ?? []) if (names.has(t)) set.add(names.get(t));
+    out[String(it.id)] = { objects: [...set], status: String(it.status ?? ""), note: String(it.note ?? "") };
+  }
+  return out;
+}
+
+// Coverage of each requirement of a stage: covered when the spec designs it and the objects that implement it are built
+// (its own traced objects; without them, the objects of the stage).
+export function requirementStatus(id, stage, inp) {
+  const tr = inp?.reqObjects?.[id];
+  if (tr && ["missing", "not_covered", "uncovered", "open"].includes(tr.status)) return { covered: false, reason: "spec", pending: [] };
+  const names = tr?.objects?.length ? tr.objects : (stage?.objects ?? []);
+  const objs = names.map(n => inp.objects.find(o => o.name === n)).filter(Boolean);
+  const pending = objs.filter(o => !DONE_OBJ.has(String(o.status))).map(o => o.name);
+  return { covered: pending.length === 0, pending, traced: !!tr?.objects?.length, partial: tr?.status === "partial" };
+}
+
 export function storedProcess(settings, caseId) {
   return settings?.[PROCESS_KEY]?.[caseId] ?? null;
 }
@@ -73,7 +107,8 @@ export async function loadProcessInputs(caseId, settings, uiLang) {
     if (rep) report = { name: rep.test_results.name ?? "", at: rep.test_results.at ?? null,
       items: Object.fromEntries((rep.test_results.items ?? []).map(it => [String(it.id), { result: it.result, comment: it.comment ?? "" }])) };
   }
-  return { specKey, specText, requirements, questions, scenarios, objects, activities, planScenarios, planPhase: tp?.phase ?? null, report,
+  const reqObjects = requirementObjects(specText, notes.reqCoverage?.[specKey]?.items, objects);
+  return { specKey, specText, requirements, questions, scenarios, objects, activities, planScenarios, reqObjects, planPhase: tp?.phase ?? null, report,
     lang: docLanguageFor(notes.docLang, settings, uiLang) };
 }
 
