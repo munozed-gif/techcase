@@ -145,7 +145,7 @@ export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hi
                 </FoldBox>
               )}
               {inv.inputs && (
-                <FoldBox open={openObj.has("inputs")} onToggle={() => togObj("inputs")} title={L("Input data", "Datos de entrada")}>
+                <FoldBox open={openObj.has("inputs")} onToggle={() => togObj("inputs")} title={L("Master data", "Datos maestros")}>
                   <p className="leading-relaxed">{inv.inputs}</p>
                 </FoldBox>
               )}
