@@ -100,12 +100,20 @@ export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hi
             <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/40 p-2 space-y-1.5">
               <p className="font-semibold text-gray-800 dark:text-gray-100 flex items-center gap-1"><CheckCircle2 size={12} className="text-green-500" />{L("Investigation of the chosen alternative", "Investigación de la alternativa elegida")}
                 <span className="font-normal text-gray-400">· {new Date(inv.at).toLocaleString(es ? "es" : "en", { dateStyle: "short", timeStyle: "short" })}{inv.env ? ` · ${inv.env}` : ""}</span></p>
-              <p>{inv.summary}</p>
-              {inv.extension_point && <p><span className="font-semibold">{L("Extension point", "Punto de ampliación")}:</span> {inv.extension_point}
-                {inv.runtime ? <> · {L("executed by the standard", "lo ejecuta el estándar")}: <span className="text-green-600 font-semibold">{L("yes, confirmed at runtime", "sí, confirmado en ejecución")}</span></>
-                  : inv.called && <> · {L("executed by the standard", "lo ejecuta el estándar")}: <span className={inv.called === "yes" ? "text-green-600" : inv.called === "no" ? "text-red-600" : "text-amber-600"}>{inv.called === "yes" ? L("yes", "sí") : inv.called === "no" ? "no" : L("not verified", "sin verificar")}</span></>}
-                {inv.clean_core && <> · Clean Core: {inv.clean_core}</>}</p>}
+              <FoldBox open={openObj.has("result")} onToggle={() => togObj("result")} title={L("Investigation result", "Resultado de la investigación")}>
+                <div className="space-y-1.5 leading-relaxed">
+                  <p>{inv.summary}</p>
+                  {inv.extension_point && <p><span className="font-semibold">{L("Extension point", "Punto de ampliación")}:</span> {inv.extension_point}
+                    {inv.runtime ? <> · {L("executed by the standard", "lo ejecuta el estándar")}: <span className="text-green-600 font-semibold">{L("yes, confirmed at runtime", "sí, confirmado en ejecución")}</span></>
+                      : inv.called && <> · {L("executed by the standard", "lo ejecuta el estándar")}: <span className={inv.called === "yes" ? "text-green-600" : inv.called === "no" ? "text-red-600" : "text-amber-600"}>{inv.called === "yes" ? L("yes", "sí") : inv.called === "no" ? "no" : L("not verified", "sin verificar")}</span></>}
+                    {inv.clean_core && <> · Clean Core: {inv.clean_core}</>}</p>}
+                  {inv.runtime && <p className="text-green-700 dark:text-green-400"><span className="font-semibold">{L("Runtime confirmation", "Confirmación en ejecución")}</span> ({new Date(inv.runtime.at).toLocaleDateString(es ? "es" : "en")}{inv.runtime.by ? `, ${inv.runtime.by}` : ""}): {inv.runtime.note}</p>}
+                  {inv.instructions && <p className="text-gray-400">{L("Instructions used", "Indicaciones usadas")}: {inv.instructions}</p>}
+                </div>
+              </FoldBox>
               {inv.objects?.length > 0 && (
+                <FoldBox open={openObj.has("objects")} onToggle={() => togObj("objects")}
+                  title={<>{L("Objects", "Objetos")} <span className="font-normal text-gray-400">· {inv.objects.length}</span></>}>
                 <div className="space-y-1">
                   {inv.objects.length > 1 && (
                     <button type="button" onClick={() => setOpenObj(o => { const all = inv.objects.every((_, i) => o.has(i)); const n = new Set(o); inv.objects.forEach((_, i) => all ? n.delete(i) : n.add(i)); return n; })}
@@ -116,11 +124,13 @@ export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hi
                     return (
                       <div key={i} className="rounded-lg border border-gray-100 dark:border-gray-700 text-[11px]">
                         <button type="button" onClick={() => has && setOpenObj(s => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); return n; })}
-                          className={`w-full flex flex-wrap items-center gap-2 px-2 py-1.5 text-left ${has ? "hover:bg-gray-50 dark:hover:bg-white/5" : "cursor-default"}`}>
-                          <span className={`px-1.5 py-0.5 rounded-full font-semibold ${ACTION_TONE[o.action] ?? "bg-gray-100 text-gray-600"}`}>{actionLabel(o.action)}</span>
-                          <span className="font-mono text-gray-800 dark:text-gray-100 break-all">{o.name}</span>
-                          {o.type && <span className="text-gray-400">{o.type}</span>}
-                          {has && <ChevronDown size={12} className={`ml-auto text-gray-400 transition-transform ${open ? "rotate-180" : ""}`} />}
+                          className={`w-full flex items-start gap-2 px-2 py-1.5 text-left ${has ? "hover:bg-gray-50 dark:hover:bg-white/5" : "cursor-default"}`}>
+                          <span className={`shrink-0 px-1.5 py-0.5 rounded-full font-semibold ${ACTION_TONE[o.action] ?? "bg-gray-100 text-gray-600"}`}>{actionLabel(o.action)}</span>
+                          <span className="flex-1 min-w-0 pt-0.5">
+                            <span className="font-mono text-gray-800 dark:text-gray-100 break-all mr-1.5">{o.name}</span>
+                            {o.type && <span className="text-gray-400">{o.type}</span>}
+                          </span>
+                          {has && <ChevronDown size={12} className={`shrink-0 mt-1 text-gray-400 transition-transform ${open ? "rotate-180" : ""}`} />}
                         </button>
                         {open && has && (
                           <div className="px-2.5 pb-2 pt-1.5 border-t border-gray-100 dark:border-gray-700 leading-relaxed">
@@ -132,6 +142,7 @@ export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hi
                     );
                   })}
                 </div>
+                </FoldBox>
               )}
               {inv.inputs && (
                 <FoldBox open={openObj.has("inputs")} onToggle={() => togObj("inputs")} title={L("Input data", "Datos de entrada")}>
@@ -144,8 +155,6 @@ export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hi
                   <ul className="list-disc pl-4 space-y-1 leading-relaxed">{inv.risks.map((r, i) => <li key={i}>{r}</li>)}</ul>
                 </FoldBox>
               )}
-              {inv.instructions && <p className="text-gray-400">{L("Instructions used", "Indicaciones usadas")}: {inv.instructions}</p>}
-              {inv.runtime && <p className="text-green-700 dark:text-green-400"><span className="font-semibold">{L("Runtime confirmation", "Confirmación en ejecución")}</span> ({new Date(inv.runtime.at).toLocaleDateString(es ? "es" : "en")}{inv.runtime.by ? `, ${inv.runtime.by}` : ""}): {inv.runtime.note}</p>}
               {onRuntime && !locked && !rtForm && (
                 <button type="button" onClick={() => { setRtForm(true); setRtNote(inv.runtime?.note ?? ""); }} className="text-green-700 dark:text-green-400 font-semibold flex items-center gap-1">
                   <CheckCircle2 size={12} />{inv.runtime ? L("Edit the runtime confirmation", "Editar la confirmación en ejecución") : L("Record a runtime confirmation", "Registrar confirmación en ejecución")}</button>
