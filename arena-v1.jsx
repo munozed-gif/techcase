@@ -145,6 +145,7 @@ import ApprovalView from "./src/views/ApprovalView.jsx";
 import CustomerSpecReviewView from "./src/views/CustomerSpecReviewView.jsx";
 import HHInviteView from "./src/views/HHInviteView.jsx";
 import ProspectInviteView from "./src/views/ProspectInviteView.jsx";
+import CustomerWelcomeView from "./src/views/CustomerWelcomeView.jsx";
 import TechReportView from "./src/views/TechReportView.jsx";
 import CleanCoreReportView from "./src/views/CleanCoreReportView.jsx";
 import ProjectStatusView from "./src/views/ProjectStatusView.jsx";
@@ -753,6 +754,8 @@ const _caseHoursMatch = typeof window !== 'undefined' && window.location.pathnam
 // /landing and /video — always the public landing (also for visitors who signed in before on this browser, who get
 // the login at /); /video scrolls to the promotional video and plays it. Linked from the invitation e-mails.
 const _landingMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/(landing|video)\/?$/);
+// /welcome — presentation page of a customer-user invitation (link of the invitation e-mail)
+const _welcomeMatch = typeof window !== 'undefined' && /^\/welcome\/?$/.test(window.location.pathname);
 // Visits to the pages of the links sent by e-mail (Settings → Visits → "Links sent").
 {
   const _linkKind = _reviewMatch ? 'review' : _approveMatch ? 'approve' : _questionsMatch ? 'questions' : _proposalMatch ? 'proposal'
@@ -936,6 +939,7 @@ export default function App() {
   if (_projectStatusMatch) return withLegal(<ProjectStatusView token={_projectStatusMatch[1]} />);
   if (_customerStatusMatch) return withLegal(<ProjectStatusView token={_customerStatusMatch[1]} scope="customer" />);
   if (_caseHoursMatch) return withLegal(<CaseHoursReportView token={_caseHoursMatch[1]} />);
+  if (_welcomeMatch) return withLegal(<CustomerWelcomeView />);
   if (_landingMatch) return (
     <SystemSettingsProvider>
       <LandingView focusVideo={_landingMatch[1] === 'video'} onSignIn={() => {

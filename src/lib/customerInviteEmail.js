@@ -1,7 +1,7 @@
 // Invitation of a customer's user (Partners → Customers → Users → Invite): an access invitation with a short
 // introduction of the platform, for people who do not know it yet. Spanish or English. The partner invites the
-// person to follow its customer's projects; the button opens the sign-up with the invited e-mail already written
-// (/?signup=<email>&to=<customer>), and the account sees the customer as soon as it is created with that e-mail.
+// person to follow its customer's projects; the button opens the presentation page (/welcome, CustomerWelcomeView)
+// whose button opens the sign-up with the invited e-mail already written (/?signup=<email>&to=<customer>).
 import { buildEmailHtml, publicAppOrigin } from "./utils.js";
 import { signatureHtml, SENDER_SITE } from "./prospectInvites.js";
 import { BRAND_MARK } from "./brand.js";
@@ -10,7 +10,7 @@ const esc = t => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").re
 const BRAND = `Arena Solutions Platform${BRAND_MARK}`;
 
 // What the person will do on the platform, by the role the partner gave them in the customer.
-const ROLE_POINTS = {
+export const ROLE_POINTS = {
   admin: {
     es: ["Ver el avance de todos los proyectos y casos de {c} en un solo lugar.", "Aprobar especificaciones, propuestas y entregas.", "Invitar y administrar a las personas de {c}."],
     en: ["See the progress of every project and case of {c} in one place.", "Approve specifications, proposals and deliveries.", "Invite and manage the people of {c}."],
@@ -49,6 +49,16 @@ export function customerSignupUrl(email, customerName) {
   return `${publicAppOrigin()}/?${q.toString()}`;
 }
 
+// Presentation page of the invitation (/welcome): the platform for the person's role, and the button to sign up.
+export function customerWelcomeUrl({ to, name, role, customerName, partnerName, inviterName, lang }) {
+  const q = new URLSearchParams({ e: String(to ?? "").trim().toLowerCase(), r: role || "key_user", l: lang === "en" ? "en" : "es" });
+  if (customerName) q.set("c", customerName);
+  if (partnerName) q.set("p", partnerName);
+  if (inviterName) q.set("by", inviterName);
+  if (String(name ?? "").trim()) q.set("n", String(name).trim());
+  return `${publicAppOrigin()}/welcome?${q.toString()}`;
+}
+
 /**
  * { subject, html } of the invitation.
  * lang 'es' | 'en'; inviter { name, email } signs the e-mail; note: optional personal message of the inviter.
@@ -65,7 +75,7 @@ export function buildCustomerInviteEmail({ lang = "es", to, name = "", role = "k
   const noteHtml = String(note ?? "").trim()
     ? `<p style="margin:0 0 16px;padding:12px 14px;border-radius:10px;background:rgba(79,110,247,0.08);color:#cbd5e1;font-style:italic">${esc(note.trim()).replace(/\n/g, "<br>")}</p>` : "";
   const email = esc(String(to ?? "").trim().toLowerCase());
-  const url = customerSignupUrl(to, customerName);
+  const url = customerWelcomeUrl({ to, name, role, customerName, partnerName, inviterName: inviter.name, lang: es ? "es" : "en" });
 
   const subject = L(`${partnerName || "Your SAP partner"} invites you to follow ${customerName}'s projects on ${BRAND}`,
     `${partnerName || "Tu partner SAP"} te invita a seguir los proyectos de ${customerName} en ${BRAND}`);
@@ -78,15 +88,15 @@ ${noteHtml}
 <p style="margin:0 0 8px">${L("Arena brings SAP support and development together: cases, analysis, specifications, implementation and transports, with AI. With your account you will be able to:",
     "Arena reúne el soporte y el desarrollo SAP en un solo lugar: casos, análisis, especificaciones, implementación y transportes, con IA. Con tu cuenta podrás:")}</p>
 <ul style="margin:0 0 16px;padding-left:20px;color:#cbd5e1">${li}</ul>
-<p style="margin:0">${L(`Create your account with this e-mail address (<b style="color:#e2e8f0">${email}</b>): you will see ${c} as soon as you sign in.`,
-    `Crea tu cuenta con este correo (<b style="color:#e2e8f0">${email}</b>): verás ${c} en cuanto entres.`)}</p>`;
+<p style="margin:0">${L(`See how you will work on the platform and create your account with this e-mail address (<b style="color:#e2e8f0">${email}</b>): you will see ${c} as soon as you sign in.`,
+    `Conoce cómo trabajarás en la plataforma y crea tu cuenta con este correo (<b style="color:#e2e8f0">${email}</b>): verás ${c} en cuanto entres.`)}</p>`;
 
   const sig = signatureHtml([inviter.name, partnerName, inviter.email, SENDER_SITE].filter(x => String(x ?? "").trim()).join("\n"));
   const html = buildEmailHtml({
     title: L(`Join ${customerName} on Arena`, `Únete a ${customerName} en Arena`),
     preheader: esc(L(`${partnerName || "Your SAP partner"} invites you to follow ${customerName}'s SAP projects`,
       `${partnerName || "Tu partner SAP"} te invita a seguir los proyectos SAP de ${customerName}`)),
-    bodyHtml, ctaText: L("Create my account", "Crear mi cuenta"), ctaUrl: url,
+    bodyHtml, ctaText: L("See my invitation", "Ver mi invitación"), ctaUrl: url,
     afterCtaHtml: sig,
     footerNote: L(`If the button does not open, copy this address in your browser:<br><span style="color:#64748b;word-break:break-all">${esc(url)}</span>`,
       `Si el botón no abre, copia esta dirección en tu navegador:<br><span style="color:#64748b;word-break:break-all">${esc(url)}</span>`),
