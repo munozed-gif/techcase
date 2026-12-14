@@ -83,10 +83,15 @@ export async function loadProcessInputs(caseId, settings, uiLang) {
   const requirements = (Array.isArray(notes.requirements) ? notes.requirements : [])
     .filter(r => r && r.id && String(r.status ?? "").toLowerCase() !== "out_of_scope")
     .map(r => ({ id: String(r.id), kind: String(r.kind ?? ""), text: clip(r.text, 400) }));
-  const questions = (Array.isArray(notes.questions) ? notes.questions : [])
-    .filter(q => q && !q.answer && String(q.status ?? "").toLowerCase() !== "answered" && !q.answered)
-    .map((q, i) => ({ id: String(q.id ?? `Q${i + 1}`), text: clip(q.text ?? q.question, 300) }))
+  // Every question with its answer; the open ones are what the AI links to the stages when the blueprint is generated.
+  const allQuestions = (Array.isArray(notes.questions) ? notes.questions : []).filter(Boolean)
+    .map((q, i) => {
+      const answered = !!String(q.answer ?? "").trim() || String(q.status ?? "").toLowerCase() === "answered" || !!q.answered;
+      return { id: String(q.id ?? `Q${i + 1}`), text: clip(q.text ?? q.question, 300), answered,
+        answer: clip(q.answer, 400), answeredAt: answered ? (q.answered_at ?? q.answeredAt ?? q.at ?? null) : null };
+    })
     .filter(q => q.text);
+  const questions = allQuestions.filter(q => !q.answered);
   const scenarios = parseScenarioRows(specText);
   const objects = (settings?.sap_blueprint?.[caseId]?.objects ?? [])
     .filter(o => o?.name && o.status !== "skipped" && !o.obsolete && !o.mergedInto)
@@ -108,7 +113,7 @@ export async function loadProcessInputs(caseId, settings, uiLang) {
       items: Object.fromEntries((rep.test_results.items ?? []).map(it => [String(it.id), { result: it.result, comment: it.comment ?? "" }])) };
   }
   const reqObjects = requirementObjects(specText, notes.reqCoverage?.[specKey]?.items, objects);
-  return { specKey, specText, requirements, questions, scenarios, objects, activities, planScenarios, reqObjects, planPhase: tp?.phase ?? null, report,
+  return { specKey, specText, requirements, questions, allQuestions, scenarios, objects, activities, planScenarios, reqObjects, planPhase: tp?.phase ?? null, report,
     lang: docLanguageFor(notes.docLang, settings, uiLang) };
 }
 
@@ -340,7 +345,8 @@ export function processDocMarkdown(stored, inp, { es = true, withResults = true 
         `| ID | ${es ? "Escenario" : "Scenario"} | ${es ? "Datos" : "Data"} | ${es ? "Resultado esperado" : "Expected result"} | ${es ? "Resultado" : "Result"} |`, "|---|---|---|---|---|");
       for (const r of t.rows) md.push(`| ${r.id} | ${cellMd(r.title)} | ${cellMd(r.data) || "—"} | ${cellMd(r.expected)} | ${withResults && r.result ? RL[r.result] ?? r.result : ""} |`);
     }
-    if ((s.questions ?? []).length) md.push("", `**${es ? "Puntos abiertos" : "Open points"}**`, ...s.questions.map(q => `- ${q}: ${cellMd(inp.questions.find(x => x.id === q)?.text)}`));
+    if ((s.questions ?? []).length) md.push("", `**${es ? "Puntos abiertos" : "Open points"}**`, ...s.questions.map(q => { const x = (inp.allQuestions ?? inp.questions).find(y => y.id === q);
+      return `- ${q}: ${cellMd(x?.text)}${x?.answered ? ` — ${es ? "Respondida" : "Answered"}${x.answeredAt ? ` (${String(x.answeredAt).slice(0, 10)})` : ""}: ${cellMd(x.answer)}` : ""}`; }));
     md.push("");
   });
   const all = stages.flatMap((s, i) => stageTests(s, stored, byStage[i], inp).rows.map(r => ({ ...r, stage: i + 1 })));

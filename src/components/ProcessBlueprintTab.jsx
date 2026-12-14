@@ -190,6 +190,8 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
   const objDone = !!sp && sp.objs.length > 0 && sp.objs.every(isObjDone);
   const reqSt = stage && inp ? stage.requirements.map(id => ({ id, r: inp.requirements.find(x => x.id === id), ...requirementStatus(id, stage, inp) })) : [];
   const reqCovered = reqSt.filter(x => x.covered).length;
+  // Questions open when the process blueprint was generated, with their current state (answered later = green).
+  const qs = stage && inp ? stage.questions.map(id => (inp.allQuestions ?? inp.questions).find(q => q.id === id) ?? { id, text: "", answered: false }) : [];
   const actDone = !!sp && sp.acts.length > 0 && sp.acts.every(isActDone);
   const tst = sel != null ? tests[sel] : null;
   const testDone = !!tst && tst.total > 0 && tst.ok === tst.total;
@@ -340,8 +342,20 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
             </Section>
           </div>
           {stage.questions.length > 0 && (
-            <Section key={"q" + stage.id + sel} title={es ? "Preguntas abiertas" : "Open questions"} count={stage.questions.length} tone="pending">
-              <ul className="space-y-1">{stage.questions.map(id => <li key={id} className="text-xs text-amber-800 dark:text-amber-300"><span className="font-mono">{id}</span> {inp.questions.find(q => q.id === id)?.text}</li>)}</ul>
+            <Section key={"q" + stage.id + sel} title={es ? "Preguntas abiertas" : "Open questions"} count={stage.questions.length}
+              tone={qs.every(q => q.answered) ? "done" : "pending"}
+              summary={`${qs.filter(q => q.answered).length} ${es ? "de" : "of"} ${qs.length} ${es ? "respondidas" : "answered"}`}>
+              <div className="text-[11px] text-gray-500 dark:text-gray-400 mb-1.5">{es ? `Pendientes al generar el blueprint de proceso (${new Date(stored.at).toLocaleDateString()}).` : `Open when the process blueprint was generated (${new Date(stored.at).toLocaleDateString()}).`}</div>
+              <ul className="space-y-1.5">{qs.map(q => (
+                <li key={q.id} className="flex items-start gap-1.5 text-xs">
+                  {q.answered ? <CheckCircle2 size={13} className="text-emerald-500 shrink-0 mt-0.5" /> : <Circle size={13} className="text-amber-500 shrink-0 mt-0.5" />}
+                  <span className="text-gray-700 dark:text-gray-200"><span className="font-mono font-semibold">{q.id}</span> {q.text}
+                    {q.answered
+                      ? <span className="block text-[11px] text-emerald-700 dark:text-emerald-300">{es ? "Respondida" : "Answered"}{q.answeredAt ? ` ${new Date(q.answeredAt).toLocaleDateString()}` : ""}{q.answer ? `: ${q.answer}` : ""}</span>
+                      : <span className="block text-[11px] text-amber-700 dark:text-amber-300">{es ? "Pendiente de respuesta" : "Awaiting an answer"}</span>}
+                  </span>
+                </li>
+              ))}</ul>
             </Section>
           )}
         </div>
