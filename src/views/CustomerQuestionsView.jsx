@@ -191,17 +191,17 @@ export default function CustomerQuestionsView({ token, embedded = false, default
         title={<span><span className="font-mono text-slate-400 mr-1.5">{q.id}</span>{preview(q.text)}</span>}
         sub={<span className="inline-flex flex-wrap items-center gap-1.5 mt-0.5">
           <span className={`text-[10px] px-1.5 py-0.5 rounded-full border font-semibold ${KIND_CLS[q.kind] ?? KIND_CLS.ambiguity}`}>{L[q.kind] ?? q.kind}</span>
-          {st && <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full border border-blue-400/40 bg-blue-500/10 text-blue-200"><Flag size={10} />{L.stage} {st.n} · {st.title}</span>}
+          {st && <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full border border-blue-400/40 bg-blue-500/10 text-blue-300"><Flag size={10} />{L.stage} {st.n} · {st.title}</span>}
         </span>}
         right={isAns(q) ? L.answeredOne : L.toAnswer}>
         <p className="text-sm text-slate-100 whitespace-pre-wrap leading-relaxed">{q.text}</p>
         {q.sources && <p className="text-xs text-slate-500">{L.sources}: {q.sources}</p>}
         {q.assumption && (
           <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 flex flex-wrap items-start gap-2">
-            <p className="flex-1 min-w-0 text-amber-100/90"><Lightbulb size={12} className="inline mr-1 -mt-0.5 text-amber-400" /><span className="font-semibold">{L.assumption}:</span> {q.assumption}</p>
+            <p className="flex-1 min-w-0 text-amber-300"><Lightbulb size={12} className="inline mr-1 -mt-0.5 text-amber-400" /><span className="font-semibold">{L.assumption}:</span> {q.assumption}</p>
             {!done && !isAns(q) && (
               <button type="button" onClick={() => setAnswers(a => ({ ...a, [q.id]: L.assumptionOk(q.assumption) }))}
-                className="rounded-lg border border-amber-400/50 px-2 py-0.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/10">{L.useAssumption}</button>
+                className="rounded-lg border border-amber-400/50 px-2 py-0.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/10">{L.useAssumption}</button>
             )}
           </div>
         )}
