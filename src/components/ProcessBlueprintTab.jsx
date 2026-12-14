@@ -91,8 +91,8 @@ function Chip({ children, tone = "gray", title }) {
 
 function Section({ title, children, count }) {
   return (
-    <div>
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1.5">{title}{count != null ? ` (${count})` : ""}</div>
+    <div className="rounded-xl border border-gray-200 dark:border-white/10 bg-gray-50/60 dark:bg-white/[0.03] p-3">
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-2 pb-1.5 border-b border-gray-200 dark:border-white/10">{title}{count != null ? ` (${count})` : ""}</div>
       {children}
     </div>
   );
