@@ -1374,7 +1374,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   const [globalReview, setGlobalReview] = useState(null);
   const [reviewLoading, setReviewLoading] = useState(false);
   const [reviewError, setReviewError] = useState(null);
-  const [reviewOpen, setReviewOpen] = useState(true);
+  const [reviewOpen, setReviewOpen] = useState(false);   // folded by default
   const [qLoading, setQLoading] = useState(false);
   const [qError, setQError] = useState(null);
   const [qLinks, setQLinks] = useState([]);                 // spec_question_links of the case
@@ -7227,7 +7227,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
                           : 'bg-gray-50 border-gray-100 text-gray-400';
                         return (
                           <button key={x.scrollTo ?? x.node} disabled={x.state === 'locked'}
-                            onClick={() => { setActiveNode(x.node); if (x.scrollTo) { setReviewOpen(true); setTimeout(() => document.getElementById(x.scrollTo)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); } }}
+                            onClick={() => { setActiveNode(x.node); if (x.scrollTo) { setTimeout(() => document.getElementById(x.scrollTo)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); } }}
                             className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs border transition-all disabled:opacity-50 ${cls} ${activeNode === x.node && !x.scrollTo ? 'ring-2 ring-blue-300' : ''}`}>
                             <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${x.dot}`} />
                             <span className="truncate font-medium">{x.label}</span>
