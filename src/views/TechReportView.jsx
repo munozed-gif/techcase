@@ -289,7 +289,7 @@ export default function TechReportView({ token }) {
       </Fold>
     );
   };
-  const groupTitle = g => g.st ? `${g.n}. ${g.st.title}` : (proc ? "Otros escenarios" : "Escenarios");
+  const groupTitle = g => g.st ? g.st.title : (proc ? "Otros escenarios" : "Escenarios");
 
   const slides = [
     { id: "summary", label: "Resumen", Icon: Target, content: (<div>
