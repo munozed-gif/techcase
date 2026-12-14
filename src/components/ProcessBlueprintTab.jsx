@@ -122,7 +122,10 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
   const prog = useMemo(() => (inp ? stages.map(s => stageProgress(s, inp)) : []), [inp, stages]);
   const byStage = useMemo(() => planScenariosByStage(stages, inp), [stages, inp]);
   const tests = useMemo(() => (inp ? stages.map((s, i) => stageTests(s, stored, byStage[i], inp)) : []), [inp, stages, stored, byStage]);
-  const tTot = tests.reduce((a, t) => ({ n: a.n + t.total, ok: a.ok + t.ok, fail: a.fail + t.fail, run: a.run + t.run }), { n: 0, ok: 0, fail: 0, run: 0 });
+  const tTot = useMemo(() => {
+    const u = [...new Map(tests.flatMap(t => t.rows).map(r => [r.source + r.id, r])).values()];
+    return { n: u.length, ok: u.filter(r => r.result === "ok").length, fail: u.filter(r => r.result === "fail").length, run: u.filter(r => r.result && r.result !== "na").length };
+  }, [tests]);
   const total = prog.reduce((a, p) => ({ t: a.t + p.total, d: a.d + p.done }), { t: 0, d: 0 });
 
   async function generate() {
@@ -271,7 +274,7 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
                   <li key={o.name} className="flex items-center gap-1.5 text-xs">
                     {functional ? null : isObjDone(o) ? <CheckCircle2 size={13} className="text-emerald-500 shrink-0" /> : <Circle size={13} className="text-gray-300 shrink-0" />}
                     <span className="font-mono">{o.name}</span><span className="text-gray-400">{o.type}</span>
-                    {!isCustom(o.name) && <Chip>{es ? "estándar" : "standard"}</Chip>}
+                    {o.type === "config" ? <Chip>{es ? "configuración" : "configuration"}</Chip> : !isCustom(o.name) && <Chip>{es ? "estándar" : "standard"}</Chip>}
                     {!functional && <span className="ml-auto text-[10px] text-gray-500">{o.status}</span>}
                   </li>
                 ))}</ul>

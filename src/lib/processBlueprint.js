@@ -315,7 +315,8 @@ export function processDocMarkdown(stored, inp, { es = true, withResults = true 
   md.push("", `## ${es ? "Aprobación" : "Sign-off"}`,
     es ? "Consultor funcional: ____________________   Fecha: __________" : "Functional consultant: ____________________   Date: __________",
     es ? "Usuario clave / cliente: ____________________   Fecha: __________" : "Key user / customer: ____________________   Date: __________");
-  return { markdown: md.join("\n"), scenarios: all.length, run: all.filter(r => r.result && r.result !== "na").length };
+  const uniq = [...new Map(all.map(r => [r.source + r.id, r])).values()];
+  return { markdown: md.join("\n"), scenarios: uniq.length, run: uniq.filter(r => r.result && r.result !== "na").length };
 }
 
 // Builds the HTML document for the functional consultant and saves it in the case documents.
