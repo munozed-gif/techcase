@@ -167,7 +167,7 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <Workflow size={18} className="text-blue-600 dark:text-blue-400" />
-        <div className="flex-1 min-w-0">
+        <div className="flex-1 min-w-[18rem] basis-[24rem]">
           <div className="text-sm font-semibold text-gray-900 dark:text-white">{es ? "Blueprint del proceso" : "Process blueprint"}</div>
           <div className="text-xs text-gray-500 dark:text-gray-400">
             {stored
