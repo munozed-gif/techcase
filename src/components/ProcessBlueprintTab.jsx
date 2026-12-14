@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, Circle, Edit3, Eye, FileDown, Plus, Printer, RefreshCw, Sparkles, Trash2, Workflow, X, XCircle, MinusCircle, PauseCircle } from "lucide-react";
 import { buildMarkdownHtmlDoc } from "../lib/markdownDoc.js";
+import { openDocument } from "../lib/openDoc.js";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
 import { callClaude } from "../lib/utils.js";
 import {
@@ -205,7 +206,7 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
       </div>
 
       {docMsg && <div className="text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg p-2">
-        {es ? "Documento guardado en Documentos del caso." : "Document saved in the case documents."} <a href={docMsg} target="_blank" rel="noreferrer" className="underline font-medium">{es ? "Abrir" : "Open"}</a></div>}
+        {es ? "Documento guardado en Documentos del caso." : "Document saved in the case documents."} <a href={docMsg} onClick={e => { e.preventDefault(); openDocument(docMsg, "doc.html"); }} className="underline font-medium cursor-pointer">{es ? "Abrir" : "Open"}</a></div>}
       {err && <div className="flex items-start gap-2 text-xs text-red-700 bg-red-50 dark:bg-red-900/20 dark:text-red-300 border border-red-200 dark:border-red-800 rounded-lg p-3"><AlertTriangle size={14} className="shrink-0 mt-0.5" />{err}</div>}
       {stored?.cut && <div className="text-xs text-amber-700 dark:text-amber-300">{es ? "La respuesta de la IA llegó cortada: pueden faltar etapas." : "The AI answer was cut: stages may be missing."}</div>}
 
