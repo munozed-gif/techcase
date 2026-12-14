@@ -67,7 +67,7 @@ function SaveHintForm({ dec, es, hints, caseTitle, onSave, onClose }) {
 export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hints = [], caseTitle = "", onSaveHint, onRuntime }) {
   const L = (en, sp) => (es ? sp : en);
   const [instructions, setInstructions] = useState("");
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);   // folded by default
   const [hintForm, setHintForm] = useState(false);
   const [hintSaved, setHintSaved] = useState(false);
   const [rtForm, setRtForm] = useState(false);
