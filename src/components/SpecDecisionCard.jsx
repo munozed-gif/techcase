@@ -127,8 +127,8 @@ export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hi
                           className={`w-full flex items-start gap-2 px-2 py-1.5 text-left ${has ? "hover:bg-gray-50 dark:hover:bg-white/5" : "cursor-default"}`}>
                           <span className={`shrink-0 px-1.5 py-0.5 rounded-full font-semibold ${ACTION_TONE[o.action] ?? "bg-gray-100 text-gray-600"}`}>{actionLabel(o.action)}</span>
                           <span className="flex-1 min-w-0 pt-0.5">
-                            <span className="font-mono text-gray-800 dark:text-gray-100 break-all mr-1.5">{o.name}</span>
-                            {o.type && <span className="text-gray-400">{o.type}</span>}
+                            <span className="block font-mono text-gray-800 dark:text-gray-100 [overflow-wrap:anywhere]">{o.name}</span>
+                            {o.type && <span className="block text-gray-400">{o.type}</span>}
                           </span>
                           {has && <ChevronDown size={12} className={`shrink-0 mt-1 text-gray-400 transition-transform ${open ? "rotate-180" : ""}`} />}
                         </button>
