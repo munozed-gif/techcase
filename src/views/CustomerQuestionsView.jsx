@@ -3,7 +3,7 @@
 // case information, fixed header, one card per category of questions and a fixed footer with who answers.
 // Answers can be saved as a draft and sent once. The page is in the language of the user who sent the link.
 import { useState, useEffect, useRef } from "react";
-import { AlertCircle, Briefcase, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2, Database, HelpCircle, KeyRound, Loader2, Save, Send, Server, Share2, Target, Lightbulb } from "lucide-react";
+import { AlertCircle, Flag, Briefcase, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Code2, Database, HelpCircle, KeyRound, Loader2, Save, Send, Server, Share2, Target, Lightbulb } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
 import { NovaLogo } from "../components/Sidebar.jsx";
@@ -11,6 +11,7 @@ import { Tm } from "../components/BrandMark.jsx";
 import { CardCarousel } from "../components/CardCarousel.jsx";
 import { BG, BG_LIGHT, LIGHT_CSS, SIDEBAR_BG, usePublicTheme } from "../components/PublicPageTheme.js";
 import { qAreaName } from "../lib/questions.js";
+import { Fold, TONE } from "../components/ReportFold.jsx";
 
 const T = {
   en: {
@@ -30,6 +31,9 @@ const T = {
     from: 'Sent by', sentOn: 'Sent on', validUntil: 'Link valid until', progress: 'Answered', answered: (a, n) => `${a} of ${n} answered`,
     start: 'Start', byCat: 'By category', nCats: 'Categories', open: 'Open', detail: 'Detail', back: 'Back', hint: 'Go through each category with the arrows or the tabs above.',
     priorities: { low: 'Low', medium: 'Medium', high: 'High', critical: 'Critical', urgent: 'Urgent' },
+    expandAll: 'Expand all', collapseAll: 'Collapse all', toAnswer: 'To answer', answeredOne: 'Answered', stage: 'Stage', otherQ: 'Not linked to a stage',
+    byStage: 'By process stage', procIntro: 'Stages of the process that the questions affect.', nQ: n => `${n} question(s)`,
+    stAll: 'All questions answered: send them with the button below.', stSome: (a, t) => `${a} of ${t} answered — you can save and come back later.`, stNone: 'No question answered yet.',
   },
   es: {
     title: 'Preguntas sobre su requerimiento', page: 'Preguntas para el cliente', intro: 'Antes de escribir la especificación funcional necesitamos sus respuestas a estos puntos. Responda lo que pueda — puede guardar y volver más tarde con el mismo enlace.',
@@ -48,11 +52,16 @@ const T = {
     from: 'Enviado por', sentOn: 'Fecha de envío', validUntil: 'Enlace válido hasta', progress: 'Respondidas', answered: (a, n) => `${a} de ${n} respondidas`,
     start: 'Inicio', byCat: 'Por categoría', nCats: 'Categorías', open: 'Abrir', detail: 'Detalle', back: 'Volver', hint: 'Recorra cada categoría con las flechas o las pestañas de arriba.',
     priorities: { low: 'Baja', medium: 'Media', high: 'Alta', critical: 'Crítica', urgent: 'Urgente' },
+    expandAll: 'Expandir todo', collapseAll: 'Contraer todo', toAnswer: 'Por responder', answeredOne: 'Respondida', stage: 'Etapa', otherQ: 'Sin etapa del proceso',
+    byStage: 'Por etapa del proceso', procIntro: 'Etapas del proceso a las que afectan las preguntas.', nQ: n => `${n} pregunta(s)`,
+    stAll: 'Todas las preguntas respondidas: envíelas con el botón de abajo.', stSome: (a, t) => `${a} de ${t} respondidas — puede guardar y volver más tarde.`, stNone: 'Aún no hay preguntas respondidas.',
   },
 };
+// Tone of a set of questions from how many are answered.
+const ansTone = (d, n) => (n && d === n ? 'ok' : d ? 'partial' : 'pending');
+const preview = t => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return x.length > 150 ? `${x.slice(0, 150)}…` : x; };
 const KIND_CLS = { contradiction: 'bg-red-500/15 text-red-300 border-red-500/40', ambiguity: 'bg-amber-500/15 text-amber-300 border-amber-500/40', missing: 'bg-blue-500/15 text-blue-300 border-blue-500/40' };
 const AREA_ICON = { functional: Target, abap: Code2, basis: Server, security: KeyRound, integration: Share2, data: Database, testing: CheckCircle2, management: Briefcase };
-const tile = "rounded-xl border border-white/15 bg-slate-700/40 p-3 shadow-sm";
 const field = "w-full rounded-xl border border-white/10 bg-slate-900 p-2 text-sm text-slate-100 outline-none focus:ring-2 focus:ring-[#4F6EF7]";
 
 // embedded: shown inside the app (My reviews) for a signed-in customer user — no side bar, a back button,
@@ -70,6 +79,9 @@ export default function CustomerQuestionsView({ token, embedded = false, default
   const [done, setDone] = useState(false);
   const [slide, setSlide] = useState(null);
   const [showInfo, setShowInfo] = useState(false);
+  const [openSet, setOpenSet] = useState(() => new Set());   // folded cards that are open
+  const isOpen = k => openSet.has(k);
+  const toggle = k => setOpenSet(o => { const n = new Set(o); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const dark = usePublicTheme(!embedded);
   const mainRef = useRef(null);
   const [mainH, setMainH] = useState(600);
@@ -155,57 +167,107 @@ export default function CustomerQuestionsView({ token, embedded = false, default
     [L.progress, L.answered(nAnswered, qs.length)],
   ].filter(([, v]) => v);
 
-  const qCard = q => (
-    <div key={q.id} className={`${tile} mb-2`}>
-      <div className="flex flex-wrap items-center gap-2 mb-1">
-        <span className="font-mono text-xs text-slate-400">{q.id}</span>
-        <span className={`text-[11px] px-2 py-0.5 rounded-full border font-semibold ${KIND_CLS[q.kind] ?? KIND_CLS.ambiguity}`}>{L[q.kind] ?? q.kind}</span>
-        {answers[q.id]?.trim() && <CheckCircle2 size={14} className="text-green-400 ml-auto" />}
-      </div>
-      <p className="text-sm text-slate-100 whitespace-pre-wrap">{q.text}</p>
-      {q.sources && <p className="text-xs text-slate-500 mt-1">{L.sources}: {q.sources}</p>}
-      {q.assumption && (
-        <div className="mt-1.5 flex flex-wrap items-start gap-2 text-xs">
-          <p className="flex-1 min-w-0 text-slate-400"><Lightbulb size={12} className="inline mr-1 -mt-0.5 text-amber-400" />{L.assumption}: <span className="text-slate-300">{q.assumption}</span></p>
-          {!done && !answers[q.id]?.trim() && (
-            <button type="button" onClick={() => setAnswers(a => ({ ...a, [q.id]: L.assumptionOk(q.assumption) }))}
-              className="rounded-lg border border-white/15 px-2 py-0.5 text-[11px] font-semibold text-slate-300 hover:bg-white/5">{L.useAssumption}</button>
-          )}
-        </div>
-      )}
-      <textarea rows={3} value={answers[q.id] ?? ''} disabled={done} onChange={e => setAnswers(a => ({ ...a, [q.id]: e.target.value }))} placeholder={L.answerPh} className={`${field} mt-2 disabled:opacity-70`} />
-    </div>
-  );
+  // Process stages (snapshot of the process blueprint when the link was created): the stage a question affects is
+  // the one that listed it as open, else the one that shares the most requirements with it.
+  const stages = (data.platform?.process?.stages ?? []).map((st, i) => ({ ...st, n: i + 1 }));
+  const stageOf = q => {
+    if (!stages.length) return null;
+    const direct = stages.find(st => (st.questions ?? []).includes(q.id));
+    if (direct) return direct;
+    let best = null, bestN = 0;
+    for (const st of stages) { const n = (q.affects ?? []).filter(r => (st.requirements ?? []).includes(r)).length; if (n > bestN) { best = st; bestN = n; } }
+    return best;
+  };
+  const isAns = q => !!answers[q.id]?.trim();
+  const ExpandAll = ({ keys }) => keys.length > 1 ? (
+    <button type="button" onClick={() => setOpenSet(o => { const all = keys.every(k => o.has(k)); const n = new Set(o); keys.forEach(k => all ? n.delete(k) : n.add(k)); return n; })}
+      className="mb-2 text-xs font-semibold text-blue-300 hover:underline">{keys.every(k => openSet.has(k)) ? L.collapseAll : L.expandAll}</button>
+  ) : null;
+
+  const qCard = q => {
+    const st = stageOf(q);
+    return (
+      <Fold key={q.id} tone={isAns(q) ? 'ok' : 'pending'} isOpen={isOpen(`q:${q.id}`)} onToggle={() => toggle(`q:${q.id}`)}
+        title={<span><span className="font-mono text-slate-400 mr-1.5">{q.id}</span>{preview(q.text)}</span>}
+        sub={<span className="inline-flex flex-wrap items-center gap-1.5 mt-0.5">
+          <span className={`text-[10px] px-1.5 py-0.5 rounded-full border font-semibold ${KIND_CLS[q.kind] ?? KIND_CLS.ambiguity}`}>{L[q.kind] ?? q.kind}</span>
+          {st && <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full border border-blue-400/40 bg-blue-500/10 text-blue-200"><Flag size={10} />{L.stage} {st.n} · {st.title}</span>}
+        </span>}
+        right={isAns(q) ? L.answeredOne : L.toAnswer}>
+        <p className="text-sm text-slate-100 whitespace-pre-wrap leading-relaxed">{q.text}</p>
+        {q.sources && <p className="text-xs text-slate-500">{L.sources}: {q.sources}</p>}
+        {q.assumption && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 flex flex-wrap items-start gap-2">
+            <p className="flex-1 min-w-0 text-amber-100/90"><Lightbulb size={12} className="inline mr-1 -mt-0.5 text-amber-400" /><span className="font-semibold">{L.assumption}:</span> {q.assumption}</p>
+            {!done && !isAns(q) && (
+              <button type="button" onClick={() => setAnswers(a => ({ ...a, [q.id]: L.assumptionOk(q.assumption) }))}
+                className="rounded-lg border border-amber-400/50 px-2 py-0.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/10">{L.useAssumption}</button>
+            )}
+          </div>
+        )}
+        <textarea rows={3} value={answers[q.id] ?? ''} disabled={done} onChange={e => setAnswers(a => ({ ...a, [q.id]: e.target.value }))} placeholder={L.answerPh} className={`${field} disabled:opacity-70`} />
+      </Fold>
+    );
+  };
+  const totTone = done ? 'ok' : ansTone(nAnswered, qs.length);
+  const [tBox, tTxt, TIc] = TONE[totTone];
+  const stageGroups = stages.length ? [...stages.map(st => ({ key: `st:${st.n}`, st, qs: qs.filter(q => stageOf(q)?.n === st.n) })),
+    { key: 'st:none', st: null, qs: qs.filter(q => !stageOf(q)) }].filter(g => g.qs.length) : [];
   const slides = [
     { id: 'start', label: L.start, Icon: HelpCircle, content: (
       <div>
-        <p className="text-sm text-slate-300">{L.intro}</p>
-        <div className="grid grid-cols-3 gap-2 mt-3">
-          {[[L.progress, `${nAnswered}/${qs.length}`], [L.nCats, cats.length], [lang === 'es' ? 'Días de vigencia' : 'Days left', daysLeft !== null ? Math.max(daysLeft, 0) : '—']].map(([l, v]) => (
-            <div key={l} className="rounded-xl border border-white/10 p-2 text-center"><p className="text-lg font-bold">{v}</p><p className="text-[11px] text-slate-400">{l}</p></div>
+        <div className={`rounded-xl border ${tBox} p-3 mb-3`}>
+          <p className={`flex items-center gap-2 text-sm font-bold ${tTxt}`}><TIc size={16} />{done ? L.doneTitle : totTone === 'ok' ? L.stAll : nAnswered ? L.stSome(nAnswered, qs.length) : L.stNone}</p>
+          <p className="text-sm text-slate-300 mt-1">{done ? L.doneMsg : L.intro}</p>
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          {[[L.progress, `${nAnswered}/${qs.length}`, totTone], [L.nCats, cats.length, 'pending'], [lang === 'es' ? 'Días de vigencia' : 'Days left', daysLeft !== null ? Math.max(daysLeft, 0) : '—', daysLeft !== null && daysLeft <= 3 ? 'partial' : 'pending']].map(([l, v, t]) => (
+            <div key={l} className={`rounded-xl border ${TONE[t][0]} p-2 text-center`}><p className={`text-lg font-bold ${TONE[t][1]}`}>{v}</p><p className="text-[11px] text-slate-400">{l}</p></div>
           ))}
         </div>
         <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mt-4 mb-2">{L.byCat}</p>
-        <div className="space-y-2">
-          {cats.map(a => {
-            const Ic = AREA_ICON[a] ?? HelpCircle; const n = ofCat(a).length, d = doneOf(a);
-            return (
-              <button key={a} type="button" onClick={() => setSlide(`cat:${a}`)} className={`${tile} w-full text-left flex items-center gap-3 hover:bg-white/5`}>
-                <span className="w-8 h-8 rounded-lg flex items-center justify-center bg-[#4F6EF7]/15 text-blue-300 flex-shrink-0"><Ic size={15} /></span>
-                <span className="flex-1 min-w-0">
-                  <span className="block text-sm font-semibold text-slate-100 truncate">{areaLabel(a)}</span>
-                  <span className="block mt-1 h-1.5 rounded-full bg-slate-500/20 overflow-hidden"><span className="block h-full bg-[#4F6EF7]" style={{ width: `${n ? (d / n) * 100 : 0}%` }} /></span>
-                </span>
-                <span className={`text-xs font-semibold ${d === n ? 'text-green-300' : 'text-slate-400'}`}>{d}/{n}</span>
-                <ChevronRight size={14} className="text-slate-500" />
-              </button>
-            );
-          })}
-        </div>
+        {cats.map(a => {
+          const Ic = AREA_ICON[a] ?? HelpCircle; const n = ofCat(a).length, d = doneOf(a); const t = ansTone(d, n);
+          return (
+            <button key={a} type="button" onClick={() => setSlide(`cat:${a}`)} className={`w-full text-left rounded-xl border ${TONE[t][0]} mb-2 p-3 flex items-center gap-3 hover:brightness-125`}>
+              <span className={`w-8 h-8 rounded-lg flex items-center justify-center bg-slate-900/40 ${TONE[t][1]} flex-shrink-0`}><Ic size={15} /></span>
+              <span className="flex-1 min-w-0">
+                <span className="block text-sm font-semibold text-slate-100 truncate">{areaLabel(a)}</span>
+                <span className="block mt-1 h-1.5 rounded-full bg-slate-500/20 overflow-hidden"><span className={`block h-full ${t === 'ok' ? 'bg-green-500' : 'bg-[#4F6EF7]'}`} style={{ width: `${n ? (d / n) * 100 : 0}%` }} /></span>
+              </span>
+              <span className={`text-xs font-semibold ${TONE[t][1]}`}>{d}/{n}</span>
+              <ChevronRight size={14} className="text-slate-500" />
+            </button>
+          );
+        })}
+        {stageGroups.length > 0 && (
+          <>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mt-4 mb-1">{L.byStage}</p>
+            <p className="text-xs text-slate-400 mb-2">{L.procIntro}</p>
+            <ExpandAll keys={stageGroups.map(g => g.key)} />
+            {stageGroups.map(g => {
+              const d = g.qs.filter(isAns).length;
+              return (
+                <Fold key={g.key} tone={ansTone(d, g.qs.length)} isOpen={isOpen(g.key)} onToggle={() => toggle(g.key)}
+                  lead={g.st ? <span className={`mt-0.5 shrink-0 w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center bg-slate-500/20 ${TONE[ansTone(d, g.qs.length)][1]}`}>{g.st.n}</span> : undefined}
+                  title={g.st ? g.st.title : L.otherQ} sub={g.st?.summary ? preview(g.st.summary) : L.nQ(g.qs.length)} right={`${d}/${g.qs.length}`}>
+                  {g.qs.map(q => (
+                    <button key={q.id} type="button" onClick={() => { setSlide(`cat:${q.area || 'functional'}`); setOpenSet(o => new Set(o).add(`q:${q.id}`)); }}
+                      className="w-full text-left flex items-start gap-2 rounded-lg px-2 py-1 hover:bg-white/5">
+                      {isAns(q) ? <CheckCircle2 size={13} className="mt-0.5 text-green-400 shrink-0" /> : <HelpCircle size={13} className="mt-0.5 text-slate-400 shrink-0" />}
+                      <span><span className="font-mono text-slate-400 mr-1">{q.id}</span>{preview(q.text)}</span>
+                    </button>
+                  ))}
+                </Fold>
+              );
+            })}
+          </>
+        )}
         <p className="text-[11px] text-slate-500 mt-3">{L.hint}</p>
       </div>
     ) },
-    ...cats.map(a => ({ id: `cat:${a}`, label: `${areaLabel(a)} · ${doneOf(a)}/${ofCat(a).length}`, Icon: AREA_ICON[a] ?? HelpCircle, content: <div>{ofCat(a).map(qCard)}</div> })),
+    ...cats.map(a => ({ id: `cat:${a}`, label: `${areaLabel(a)} · ${doneOf(a)}/${ofCat(a).length}`, Icon: AREA_ICON[a] ?? HelpCircle,
+      content: <div><ExpandAll keys={ofCat(a).map(q => `q:${q.id}`)} />{ofCat(a).map(qCard)}</div> })),
   ];
   const cardH = Math.max(320, mainH - 56);
 

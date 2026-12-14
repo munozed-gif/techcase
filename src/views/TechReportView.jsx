@@ -3,6 +3,7 @@
 // the last run. ?full=1 opens every step. A draft is shown as a preview without the decision form.
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Archive, Database, KeyRound, Paperclip, Truck, Upload, BarChart2, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Code2, Flag, Inbox, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, Star, Target, UserCheck, Users, X, XCircle } from "lucide-react";
+import { Fold, TONE } from "../components/ReportFold.jsx";
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
 import { CardCarousel } from "../components/CardCarousel.jsx";
@@ -55,31 +56,6 @@ const DEV_ST = {
   ok: [CheckCircle2, "Correcto", "border-green-500/60 bg-green-500/15 text-green-300"], fail: [XCircle, "Falla", "border-red-500/60 bg-red-500/15 text-red-300"],
   partial: [AlertTriangle, "Parcial", "border-amber-500/60 bg-amber-500/15 text-amber-300"], pending: [Circle, "Pendiente", "border-slate-400/60 bg-slate-500/20 text-slate-200"],
 };
-// Blueprint-style cards: coloured by status, folded until opened.
-const TONE = {
-  ok: ["border-green-500/50 bg-green-500/10", "text-green-300", CheckCircle2],
-  fail: ["border-red-500/50 bg-red-500/10", "text-red-300", XCircle],
-  partial: ["border-amber-500/50 bg-amber-500/10", "text-amber-300", AlertTriangle],
-  pending: ["border-white/15 bg-slate-700/40", "text-slate-300", Circle],
-};
-function Fold({ tone = "pending", title, sub, right, isOpen, onToggle, children, lead }) {
-  const [box, txt, Ic] = TONE[tone] ?? TONE.pending;
-  const foldable = !!children;
-  return (
-    <div className={`rounded-xl border ${box} mb-2 shadow-sm`}>
-      <button type="button" onClick={foldable ? onToggle : undefined} className={`w-full text-left flex items-start gap-2 p-3 ${foldable ? "" : "cursor-default"}`}>
-        {lead ?? <Ic size={15} className={`mt-0.5 shrink-0 ${txt}`} />}
-        <span className="flex-1 min-w-0">
-          <span className="block text-sm font-semibold text-slate-100">{title}</span>
-          {sub && <span className="block text-[11px] text-slate-400 mt-0.5">{sub}</span>}
-        </span>
-        {right && <span className={`shrink-0 text-xs font-semibold ${txt}`}>{right}</span>}
-        {foldable && <ChevronDown size={15} className={`shrink-0 mt-0.5 text-slate-400 transition-transform ${isOpen ? "rotate-180" : ""}`} />}
-      </button>
-      {foldable && isOpen && <div className="px-3 pb-3 -mt-1 pl-8 space-y-1.5 text-xs text-slate-300">{children}</div>}
-    </div>
-  );
-}
 // Tone of a group from the results of its items: all satisfactory, some failed, some answered, none.
 const groupTone = rs => !rs.length ? "pending" : rs.some(x => x === "fail") ? "fail" : rs.every(x => x === "ok") ? "ok" : rs.some(Boolean) ? "partial" : "pending";
 const RES_TONE = { ok: "ok", fail: "fail", na: "pending" };

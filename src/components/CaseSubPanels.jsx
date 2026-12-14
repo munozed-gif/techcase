@@ -33,6 +33,7 @@ import { specHoursFromNotes } from "../lib/proposals.js";
 import { detectDocLang } from "../lib/docLang.js";
 import { SignoffPanel } from "./SpecSignoff.jsx";
 import { SpecDecisionCard } from "./SpecDecisionCard.jsx";
+import { storedProcess } from "../lib/processBlueprint.js";
 import { moduleHintsText, uiLayerRule, DEFAULT_MODULE_HINTS } from "../lib/moduleHints.js";
 import { loadSpecDecision, decisionContextBlock, decisionInvestigationPrompt, parseDecisionInvestigation, decisionHashPart, DECISION_INVESTIGATION_KEY } from "../lib/specDecision.js";
 import {
@@ -3116,12 +3117,15 @@ ${md.slice(0, pol.review_spec_chars)}`;
     if (!list.length) throw new Error(L('No unanswered questions to send.', 'No hay preguntas sin responder para enviar.'));
     const { data, error } = await supabase.from('spec_question_links').insert({
       case_id: caseData.id, case_title: caseData.title ?? '',
-      questions: list.map(q => ({ id: q.id, kind: q.kind, area: areaOf(q, pol.question_areas), text: q.text, sources: q.sources, assumption: q.assumption })),
+      questions: list.map(q => ({ id: q.id, kind: q.kind, area: areaOf(q, pol.question_areas), text: q.text, sources: q.sources, assumption: q.assumption, affects: q.affects ?? [] })),
       // lang: the language of the user who sends the link (the page is shown in it).
       platform: { name: ssCtx.settings['platform_name'] || 'Arena Solution Platform', tagline: ssCtx.settings['platform_tagline'] || 'SAP Solutions', lang, area: area ?? null,
         ...(area ? { area_label: [qAreaName(area, 'en', pol.question_areas), qAreaName(area, 'es', pol.question_areas)] } : {}),
         // Names of the categories (one card per category on the page).
-        area_labels: Object.fromEntries([...new Set(list.map(q => areaOf(q, pol.question_areas)))].map(a => [a, [qAreaName(a, 'en', pol.question_areas), qAreaName(a, 'es', pol.question_areas)]])) },
+        area_labels: Object.fromEntries([...new Set(list.map(q => areaOf(q, pol.question_areas)))].map(a => [a, [qAreaName(a, 'en', pol.question_areas), qAreaName(a, 'es', pol.question_areas)]])),
+        // Process blueprint stages (snapshot): the page shows which stage of the process each question affects.
+        process: (() => { const pr = storedProcess(ssCtx.settings, caseData.id);
+          return pr?.stages?.length ? { stages: pr.stages.map(st => ({ id: st.id, title: st.title, summary: st.summary, requirements: st.requirements ?? [], questions: st.questions ?? [] })) } : null; })() },
     }).select().single();
     if (error) throw error;
     supabase.rpc('spec_questions_notify', { p_link: data.id }).then(() => {}, () => {});   // in-app notice to the customer users

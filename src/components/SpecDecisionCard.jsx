@@ -60,6 +60,7 @@ export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hi
   const [rtForm, setRtForm] = useState(false);
   const [rtNote, setRtNote] = useState("");
   const [rtBusy, setRtBusy] = useState(false);
+  const [openObj, setOpenObj] = useState(() => new Set());   // investigation objects whose detail is open (folded by default)
   if (!dec) return null;
   const inv = dec.investigation;
   const actionLabel = a => ({ New: L("New", "Nuevo"), Modify: L("Modify", "Modificar"), Reuse: L("Reuse", "Reutilizar"), Remove: L("Remove", "Eliminar") })[a] ?? a;
@@ -91,14 +92,32 @@ export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hi
                   : inv.called && <> · {L("executed by the standard", "lo ejecuta el estándar")}: <span className={inv.called === "yes" ? "text-green-600" : inv.called === "no" ? "text-red-600" : "text-amber-600"}>{inv.called === "yes" ? L("yes", "sí") : inv.called === "no" ? "no" : L("not verified", "sin verificar")}</span></>}
                 {inv.clean_core && <> · Clean Core: {inv.clean_core}</>}</p>}
               {inv.objects?.length > 0 && (
-                <table className="w-full text-[11px]">
-                  <tbody>{inv.objects.map((o, i) => (
-                    <tr key={i} className="border-t border-gray-100 dark:border-gray-700 align-top">
-                      <td className="py-1 pr-2"><span className={`px-1.5 py-0.5 rounded-full font-semibold ${ACTION_TONE[o.action] ?? "bg-gray-100 text-gray-600"}`}>{actionLabel(o.action)}</span></td>
-                      <td className="py-1 pr-2 font-mono text-gray-800 dark:text-gray-100">{o.name}<span className="block font-sans text-gray-400">{o.type}</span></td>
-                      <td className="py-1">{o.purpose}{o.evidence && <span className="block text-gray-400">{o.evidence}</span>}</td>
-                    </tr>))}</tbody>
-                </table>
+                <div className="space-y-1">
+                  {inv.objects.length > 1 && (
+                    <button type="button" onClick={() => setOpenObj(o => o.size === inv.objects.length ? new Set() : new Set(inv.objects.map((_, i) => i)))}
+                      className="text-[11px] font-semibold text-blue-600 dark:text-blue-300 hover:underline">{openObj.size === inv.objects.length ? L("Collapse all", "Contraer todo") : L("Expand all", "Expandir todo")}</button>
+                  )}
+                  {inv.objects.map((o, i) => {
+                    const open = openObj.has(i); const has = !!(o.purpose || o.evidence);
+                    return (
+                      <div key={i} className="rounded-lg border border-gray-100 dark:border-gray-700 text-[11px]">
+                        <button type="button" onClick={() => has && setOpenObj(s => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); return n; })}
+                          className={`w-full flex flex-wrap items-center gap-2 px-2 py-1.5 text-left ${has ? "hover:bg-gray-50 dark:hover:bg-white/5" : "cursor-default"}`}>
+                          <span className={`px-1.5 py-0.5 rounded-full font-semibold ${ACTION_TONE[o.action] ?? "bg-gray-100 text-gray-600"}`}>{actionLabel(o.action)}</span>
+                          <span className="font-mono text-gray-800 dark:text-gray-100 break-all">{o.name}</span>
+                          {o.type && <span className="text-gray-400">{o.type}</span>}
+                          {has && <ChevronDown size={12} className={`ml-auto text-gray-400 transition-transform ${open ? "rotate-180" : ""}`} />}
+                        </button>
+                        {open && has && (
+                          <div className="px-2.5 pb-2 pt-1.5 border-t border-gray-100 dark:border-gray-700 leading-relaxed">
+                            {o.purpose && <p className="text-gray-700 dark:text-gray-200">{o.purpose}</p>}
+                            {o.evidence && <p className="mt-1 text-gray-400 break-words">{o.evidence}</p>}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               )}
               {inv.inputs && <p><span className="font-semibold">{L("Input data", "Datos de entrada")}:</span> {inv.inputs}</p>}
               {inv.risks?.length > 0 && <div><p className="font-semibold flex items-center gap-1"><AlertTriangle size={11} className="text-amber-500" />{L("Open points", "Puntos abiertos")}</p>
