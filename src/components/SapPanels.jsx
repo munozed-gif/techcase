@@ -18,7 +18,9 @@ import { PIPELINE_OBJECT_TYPE_DEFAULTS, TRANSPORT_ENV_DEFAULTS } from "../lib/sa
 import { DEFAULT_MODULE_HINTS, UI_LAYER_RULE, uiLayerRule } from "../lib/moduleHints.js";
 import { readObjects as readSpecObjects } from "../lib/specHours.js";
 import { bridgeAuthHeaders, appAccessToken, resolveVmUrl } from "../lib/bridgeAuth.js";
-import { AUTOCFG_CLASS, isTransactionObject, transactionPlan, transactionPlanProblems, transactionClassSource, autoConfigOutcome } from "../lib/sapAutoConfig.js";
+import { AUTOCFG_CLASS, isTransactionObject, transactionPlan, transactionPlanProblems, transactionClassSource, autoConfigOutcome,
+  isViewRowsObject, viewRowsPlan, viewRowsPlanProblems, viewRowsClassSource, withCustomizingRequest, customizingRequestOf,
+  isBadiCheckObject, badiCheckPlan, badiCheckPlanProblems, badiCheckClassSource } from "../lib/sapAutoConfig.js";
 import { sapHasPassword, sapMcpAuthToken, storeSapEnvPasswords } from "../lib/sapCreds.js";
 import { ProjectVpnSelector, projectVpnAction } from "./SapVpnProfiles.jsx";
 import { useT } from "../i18n/index.jsx";
@@ -28,6 +30,7 @@ import { usePlanConfig, useSystemSettings, usePermissions } from "../hooks/useSy
 import { resolvePolicies, caseValidationScope, isProtectedSapEnv, sapNamingProblems, resolveGate } from "../lib/validationPolicies.js";
 import { callClaude, logEvent, notify, notifyManagers, sendEmail, buildEmailHtml, publicAppOrigin } from "../lib/utils.js";
 import { generateScenarioTestPlan, createScenarioActivities, checklistFromPlan, storedTestPlan } from "../lib/functionalTestPlan.js";
+import { storedProcess } from "../lib/processBlueprint.js";
 import { buildMarkdownHtmlDoc } from "../lib/markdownDoc.js";
 import { Badge, Spinner } from "../components/ProfileComponents.jsx";
 import { Input, Modal, Select, Textarea } from "../components/ui.jsx";
@@ -1048,12 +1051,14 @@ function caseTransportDescription(caseData, settings) {
 
 // Add a transport the pipeline wrote an object into to the case's Transport tab
 // list (case_transport_requests). Best-effort: never blocks or fails the write.
-async function recordCaseTransport(caseId, requestNumber, objectName, objectType) {
+async function recordCaseTransport(caseId, requestNumber, objectName, objectType, requestType = 'workbench', description = null) {
   if (!caseId || !requestNumber) return;
   try {
     const { error } = await supabase.rpc('record_case_transport', {
       p_case_id: caseId, p_request_number: requestNumber,
       p_object_name: objectName ?? null, p_object_type: objectType ?? null,
+      ...(requestType !== 'workbench' ? { p_request_type: requestType } : {}),
+      ...(description ? { p_description: description } : {}),
     });
     if (error) console.warn('record_case_transport failed:', error.message);
   } catch (e) {
@@ -1504,8 +1509,9 @@ function serviceBindingProps(obj) {
   };
 }
 
-// Current source with the reason when there is none: { source } | { notFound: true } | { error }.
-// Only an explicit 404 means "not in SAP"; a timeout or another error means "unknown".
+// Current source with the reason when there is none: { source } | { notFound: true } | { noSource: true } | { error }.
+// Only an explicit 404 means "not in SAP"; a timeout or another error means "unknown". noSource = the object type has
+// no text source in ADT (e.g. data elements, domains): there is nothing to read, which is not a read failure.
 async function sapFetchSourceDetail(config, objectType, objectName) {
   const enc = encodeURIComponent(String(objectName ?? '').toLowerCase());
   const path = objectType === 'raw_path' ? String(objectName ?? '')   // explicit ADT source path of the object (obj.adtPath)
@@ -1514,7 +1520,7 @@ async function sapFetchSourceDetail(config, objectType, objectName) {
     : objectType === 'structure_def' ? `/sap/bc/adt/ddic/structures/${enc}/source/main`
     : objectType === 'ddls_def' ? `/sap/bc/adt/ddic/ddl/sources/${enc}/source/main`
     : sapObjectPath(objectType, objectName);
-  if (!path) return { error: 'no source path for this object type' };
+  if (!path) return { noSource: true };
   try {
     const res = await sapApiRequest(config, path, {
       headers: { Accept: 'text/plain, application/vnd.sap.adt.abapsource+text, */*' },
@@ -6766,6 +6772,7 @@ function SapBlueprintCanvas({ caseData, auth, activities, sapConfig, autoImplEna
     const keep = Math.min(20, Math.floor(implNum(pol, 'keep_prev_versions', 0)));
     if ((!keep && pol.modification_check === 'off') || !newCode || !obj?.name) return true;
     const r = await sapFetchSourceDetail(cfg, ...objSrcRead(obj));
+    if (r.noSource) return true;                      // type without a text source (data element, domain…): no copy to keep
     if (r.notFound) {                                 // new object: nothing to keep; what is written is the platform's own draft
       updateObj(obj.id, { draftBase: { hash: codeHash(String(newCode).replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').trim()), base: '', at: new Date().toISOString() } });
       return true;
@@ -7736,7 +7743,7 @@ Answer ONLY with JSON:
         note: (o.sapContext && !o.sapContext.error ? L('read from SAP · ', 'leído de SAP · ') : '') + (o.reviewRounds ? L(`spec + ${o.reviewRounds} round(s) of review notes`, `spec + ${o.reviewRounds} ronda(s) de notas de revisión`) : L('from the approved spec and the compiled context', 'de la spec aprobada y el contexto compilado')) },
       { k: 'pkgtr', label: L('Package and transport request', 'Determinación de paquete y orden de transporte'),
         state: packageReq && transportReq ? 'done' : 'warn',
-        note: `${packageReq || L('no package', 'sin paquete')} · ${transportReq || L('a new request will be created', 'se creará una orden nueva')}` },
+        note: `${packageReq || L('no package', 'sin paquete')} · ${transportReq || L('a new request will be created', 'se creará una orden nueva')}${o.type === 'config' ? ` · ${L('customizing', 'customizing')}: ${configOps?.custTransportReq || L('created when needed', 'se crea al necesitarla')}` : ''}` },
       { k: 'deps', label: L('Predecessors', 'Chequeo de predecesores'),
         state: depsVerifying ? 'run' : !deps.length ? 'done' : depsPending.length ? 'warn' : 'done',
         note: !deps.length ? L('none', 'ninguno') : depsPending.length ? L(`not in place: ${depsPending.map(d => d.name).join(', ')}`, `no listos: ${depsPending.map(d => d.name).join(', ')}`) : deps.map(d => d.name).join(', ') },
@@ -9112,7 +9119,10 @@ Output ONLY the ABAP source code, no explanations.`;
             : sapConfig.mcp_type === 'abap-adt-both' ? 'mcp-abap-abap-adt-api (127 tools R+W) ← write server from abap-adt-both'
             : 'custom MCP';
           addLog(`${obj.name}: applying via ${applyVia ? `ADT bridge [${mcpTypeLabel}] | tunnel: ${freshMcpUrl} → ${sapConfig.host}` : `browser → ${sapConfig.host}`}`, 'applying');
-          const _writeSrc = (src) => sapWriteSourceDetail(applyCfg, obj.type, obj.name, src, obj.transport || runTransport || undefined, obj.package || packageReq || undefined, obj.description || undefined, writePolicy, sapCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined, adtPath: objAdt(obj)?.path, adtObjtype: objAdt(obj)?.objtype, adtName: objAdt(obj)?.name });
+          // Domains / data elements written from their reviewed definition (JSON): pass it so the bridge sets type, length
+          // and labels and SAP can activate them (otherwise only an empty skeleton is created).
+          const _ddicOf = (src) => { if (obj.type !== 'domain' && obj.type !== 'data_element') return {}; try { return { ddicProperties: parseDdicProps(src), overwriteDdic: true }; } catch { return {}; } };
+          const _writeSrc = (src) => sapWriteSourceDetail(applyCfg, obj.type, obj.name, src, obj.transport || runTransport || undefined, obj.package || packageReq || undefined, obj.description || undefined, writePolicy, sapCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined, adtPath: objAdt(obj)?.path, adtObjtype: objAdt(obj)?.objtype, adtName: objAdt(obj)?.name, ..._ddicOf(src) });
           if (!(await keepSapPrevVersion(obj, applyCfg, code))) { if (stopOnError) { addLog('Stopped on error.', 'error'); break; } continue; }
           let result = await _writeSrc(code);
           // Settings → SAP MCP ADT Policy → Implementation → "Auto-fix syntax errors": ask the
@@ -9153,8 +9163,11 @@ Output ONLY the ABAP source code, no explanations.`;
             recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
             if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${result?.activateError ? ` SAP: ${result.activateError}` : ''}`, 'warn');
             if (result.createOnly) {
-              addLog(`${obj.name}: ✓ skeleton created in SAP (pkg: ${usedPackage || '$TMP'}${usedTransport ? `, tr: ${usedTransport}` : ''}).`, 'done');
-              addLog(`${obj.name}: ⚠ Set data type, length and labels in SE11/SE91 — object has no properties yet.`, 'warn');
+              if (result.ddic?.set) addLog(`${obj.name}: ✓ created in SAP with its definition (pkg: ${usedPackage || '$TMP'}${usedTransport ? `, tr: ${usedTransport}` : ''}).`, 'done');
+              else {
+                addLog(`${obj.name}: ✓ skeleton created in SAP (pkg: ${usedPackage || '$TMP'}${usedTransport ? `, tr: ${usedTransport}` : ''}).`, 'done');
+                addLog(`${obj.name}: ⚠ Set data type, length and labels in SE11/SE91 — object has no properties yet${result.ddic?.error ? ` (${result.ddic.error})` : ''}.`, 'warn');
+              }
               if (result.activateError) addLog(`${obj.name}: activation warning: ${result.activateError}`, 'warn');
             } else {
               addLog(`${obj.name}: ✓ applied (HTTP ${result.status}${usedTransport ? `, tr: ${usedTransport}` : ''}${usedPackage ? `, pkg: ${usedPackage}` : ''}).`, 'done');
@@ -9502,7 +9515,9 @@ Output ONLY the ABAP source code, no explanations.`;
     const _bp = obj.type === 'behavior_pool' ? splitBehaviorPool(code) : null;
     if (_bp) code = _bp.main;
     const result = await sapWriteSourceDetail(applyCfg, obj.type, obj.name, code, obj.transport || transportReq || undefined, obj.package || packageReq || undefined, obj.description || undefined, applyPolicy, applyCaps, ssCtx.settings['sap_adt_object_map'] ?? {}, { ...implWriteOpts(ssCtx.settings, (n, why) => addLog(`${obj.name}: write failed (${why}) — retry ${n}…`, 'warn')), caseId: caseData.id, transportDescription: caseTransportDescription(caseData, ssCtx.settings), abapLanguageVersion: objLanguageVersion(obj, implPolicy(ssCtx.settings)) === 'standard' ? 'standard' : undefined, adtPath: objAdt(obj)?.path, adtObjtype: objAdt(obj)?.objtype, adtName: objAdt(obj)?.name,
-      ...(_rap ? { deferActivation: true } : {}), ...(_bp?.localTypes ? { classIncludes: { implementations: _bp.localTypes } } : {}) });
+      ...(_rap ? { deferActivation: true } : {}), ...(_bp?.localTypes ? { classIncludes: { implementations: _bp.localTypes } } : {}),
+      // Domains / data elements: their reviewed definition (JSON) sets type, length and labels so SAP can activate them.
+      ...((obj.type === 'domain' || obj.type === 'data_element') ? (() => { try { return { ddicProperties: parseDdicProps(code), overwriteDdic: true }; } catch { return {}; } })() : {}) });
     if (result.ok && _rap && result.steps?.activationDeferred) {
       const usedTransport = result.transport || obj.transport || transportReq || null;
       if (!obj.transport && !transportReq && result.transport && (!result.transportSource || result.transportSource === 'created')) onTransportCreated?.(result.transport);
@@ -9535,8 +9550,11 @@ Output ONLY the ABAP source code, no explanations.`;
       recordCaseTransport(caseId, usedTransport, obj.name, obj.type);
       if (_out.status !== 'done') addLog(`${obj.name}: status ${_out.status} — ${SAP_OUTCOME_HINT[_out.status]}${result?.activateError ? ` SAP: ${result.activateError}` : ''}`, 'warn');
       if (result.createOnly) {
-        addLog(`${obj.name}: ✓ skeleton created in SAP (pkg: ${usedPackage || '$TMP'}${usedTransport ? `, tr: ${usedTransport}` : ''}).`, 'done');
-        addLog(`${obj.name}: ⚠ Set data type, length and labels in SE11/SE91 — object has no properties yet.`, 'warn');
+        if (result.ddic?.set) addLog(`${obj.name}: ✓ created in SAP with its definition (pkg: ${usedPackage || '$TMP'}${usedTransport ? `, tr: ${usedTransport}` : ''}).`, 'done');
+        else {
+          addLog(`${obj.name}: ✓ skeleton created in SAP (pkg: ${usedPackage || '$TMP'}${usedTransport ? `, tr: ${usedTransport}` : ''}).`, 'done');
+          addLog(`${obj.name}: ⚠ Set data type, length and labels in SE11/SE91 — object has no properties yet${result.ddic?.error ? ` (${result.ddic.error})` : ''}.`, 'warn');
+        }
         if (result.activateError) addLog(`${obj.name}: activation warning: ${result.activateError}`, 'warn');
       } else {
         addLog(`${obj.name}: ✓ applied successfully (HTTP ${result.status}${usedTransport ? `, tr: ${usedTransport}` : ''}${usedPackage ? `, pkg: ${usedPackage}` : ''}).`, 'done');
@@ -10078,6 +10096,7 @@ Output ONLY the ABAP source code, no explanations.`;
                       {[
                         ['guide', 'Creation Guide'],
                         ...(canAdt ? [['adt', 'ADT Code']] : []),
+                        ...(isBadiCheckObject(specState) && sapConfig?.host ? [['autoconfig', L('Auto Config (verify)', 'Auto Config (verificar)')]] : []),
                       ].map(([k, lbl]) => (
                         <button key={k} onClick={() => setTab(k)}
                           className={`px-3 py-1.5 text-xs font-semibold border-b-2 -mb-px transition-colors
@@ -10102,6 +10121,43 @@ Output ONLY the ABAP source code, no explanations.`;
                           : !specState.generating && <p className="text-xs text-gray-500 dark:text-white/30">Click "Generate Steps" for AI-written creation instructions.</p>}
                       </div>
                     )}
+
+                    {abapTab === 'autoconfig' && isBadiCheckObject(specState) && sapConfig?.host && (() => {
+                      const plan = configOps.badiPlanOf(selectedObj);
+                      const probs = badiCheckPlanProblems(plan);
+                      const busy = specState.autoCfgBusy;
+                      const outcome = specState.autoCfgOutcome;
+                      return (
+                        <div className="space-y-2" data-testid="autocfg-badi">
+                          <div className="p-2 rounded-lg bg-blue-500/10 border border-blue-500/20 text-xs text-blue-700 dark:text-blue-300">
+                            {L("Classic BAdI implementations are created by hand in SE19 (SAP has no API to create them without its screens). Auto Config verifies them in SAP with the local helper class", 'Las implementaciones de BAdI clásicas se crean a mano en SE19 (SAP no tiene una API para crearlas sin sus pantallas). Auto Config las verifica en SAP con la clase auxiliar local')} {AUTOCFG_CLASS}: {L('active implementation, class, filter value, package and transport. It changes nothing.', 'implementación activa, clase, valor de filtro, paquete y orden. No cambia nada.')}
+                          </div>
+                          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                            {[[L('Implementation', 'Implementación'), plan.impl], ['BAdI', plan.exit], [L('Class', 'Clase'), `${plan.cls} (${plan.iface})`],
+                              [L('Filter value', 'Valor de filtro'), `${plan.filter} (${plan.filterTable})`], [L('Package', 'Paquete'), plan.pkg || '—'], [L('Transport', 'Orden'), plan.transport || '—']].map(([k, v]) => (
+                              <div key={k} className="flex gap-2"><span className="text-gray-500 w-28 flex-shrink-0">{k}</span><span className="font-mono text-gray-800 dark:text-white/80 break-all">{v}</span></div>
+                            ))}
+                          </div>
+                          {probs.length > 0 && <p className="text-xs text-red-600 dark:text-red-400">{probs.join(' · ')}</p>}
+                          <div className="flex items-center gap-2 pt-1">
+                            <button data-testid="autocfg-verify" disabled={!!busy || probs.length > 0}
+                              onClick={async () => {
+                                const text = await configOps.onBadiAutoConfig(selectedObj);
+                                if (/^VERIFIED /m.test(text ?? '')) updateObj(selectedObj.id, { status: 'done', manualDone: true, appliedAt: new Date().toISOString(), appliedTransport: plan.transport || null, appliedPackage: plan.pkg || null, error: null,
+                                  appliedNote: `Verified in SAP with Auto Config: ${plan.impl} active for ${plan.exit} (${plan.cls}, filter ${plan.filter}).` });
+                              }}
+                              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-500/30 hover:bg-blue-500/30 disabled:opacity-40">
+                              {busy ? <Loader2 size={11} className="animate-spin" /> : <Search size={11} />}{L('Verify in SAP', 'Verificar en SAP')}
+                            </button>
+                            {outcome && <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${outcome === 'exists' ? 'bg-green-500/15 text-green-700 dark:text-green-300' : 'bg-red-500/15 text-red-600 dark:text-red-400'}`}>
+                              {outcome === 'exists' ? L('Verified', 'Verificada') : L('Not ready', 'Pendiente')}</span>}
+                          </div>
+                          {(specState.autoCfgLog?.length > 0) && (
+                            <pre data-testid="autocfg-log" className="text-[10px] font-mono leading-relaxed whitespace-pre-wrap bg-gray-100 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-lg p-2.5 max-h-64 overflow-y-auto text-gray-800 dark:text-white/80">{specState.autoCfgLog.join('\n')}</pre>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {abapTab === 'adt' && canAdt && (
                       <div className="space-y-2">
@@ -10250,7 +10306,56 @@ Output ONLY the ABAP source code, no explanations.`;
                       );
                     })()}
                     {/* Auto Config */}
-                    {cfgTab === 'autoconfig' && sapConfig?.host && toolRule?.kind !== 'transaction' && (
+                    {/* Auto Config of rows of a maintenance view (SM30): class run by ADT with SAP's view maintenance */}
+                    {cfgTab === 'autoconfig' && sapConfig?.host && !toolRule && isViewRowsObject(specState) && (() => {
+                      const plan = withCustomizingRequest(viewRowsPlan(specState), { caseTransport: configOps.custTransportReq, description: configOps.custTransportDesc });
+                      const probs = viewRowsPlanProblems(plan);
+                      const trOk = /^[A-Z0-9]{3}K\d{6}$/.test(plan.transport) || !!plan.createText;
+                      const busy = specState.autoCfgBusy;
+                      const outcome = specState.autoCfgOutcome;
+                      return (
+                        <div className="space-y-2" data-testid="autocfg-view">
+                          <div className="p-2 rounded-lg bg-blue-500/10 border border-blue-500/20 text-xs text-blue-700 dark:text-blue-300">
+                            {L('The platform writes the local helper class', 'La plataforma escribe la clase auxiliar local')} {AUTOCFG_CLASS} ($TMP, {L('never transported', 'nunca se transporta')}) {L("and runs it with ADT. It changes the rows with SAP's view maintenance (the same as SM30: the view's checks, locks and the entries in the customizing request). It only changes existing rows. Simulate first: it reads the view and shows the differences without changing anything.", 'y la ejecuta por ADT. Cambia las filas con el mantenimiento de vistas de SAP (lo mismo que SM30: los controles de la vista, los bloqueos y las entradas en la orden de customizing). Solo cambia filas existentes. Simula primero: lee la vista y muestra las diferencias sin cambiar nada.')}
+                          </div>
+                          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                            {[[L('View (SM30)', 'Vista (SM30)'), plan.view], [L('Table', 'Tabla'), plan.table], [L('Rows', 'Filas'), `${plan.keyField}: ${plan.keys.join(', ')}`],
+                              [L('Values', 'Valores'), plan.set.map(x => `${x.field} = ${x.value === '' ? L('(empty)', '(vacío)') : x.value}`).join(' · ')],
+                              ...(plan.guard ? [[L('Check', 'Control'), `${L('PPF action', 'Acción PPF')} ${plan.guard.action} (${plan.guard.context}) / ${plan.guard.impl}`]] : [])].map(([k, v]) => (
+                              <div key={k} className="flex gap-2"><span className="text-gray-500 w-32 flex-shrink-0">{k}</span><span className="font-mono text-gray-800 dark:text-white/80 break-all">{v}</span></div>
+                            ))}
+                          </div>
+                          <label className="flex items-center gap-2 text-xs">
+                            <span className="text-gray-500 w-32 flex-shrink-0">{L('Customizing request', 'Orden de customizing')}</span>
+                            <input data-testid="autocfg-transport" value={specState.autoCfgTransport ?? ''} placeholder={configOps.custTransportReq || 'DS4K9…'}
+                              onChange={e => setManualSpecs(p => ({ ...p, [selectedObj.id]: { ...(p[selectedObj.id] ?? {}), autoCfgTransport: e.target.value.toUpperCase().trim(), autoCfgOutcome: null } }))}
+                              onBlur={() => saveSpecs(manualSpecs)}
+                              className="font-mono px-2 py-1 rounded border border-gray-300 dark:border-white/15 bg-white dark:bg-white/5 text-gray-800 dark:text-white/80 w-40" />
+                            <span className="text-[10px] text-gray-500">{specState.autoCfgTransport ? L('own request of this object', 'orden propia de este objeto')
+                              : configOps.custTransportReq ? L('the case\'s customizing request (setup)', 'la orden de customizing del caso (setup)')
+                              : `${L('none yet: the update finds or creates', 'aún no hay: la actualización busca o crea')} «${plan.createText}»`}</span>
+                          </label>
+                          {probs.length > 0 && <p className="text-xs text-red-600 dark:text-red-400">{probs.join(' · ')}</p>}
+                          <div className="flex items-center gap-2 pt-1">
+                            <button data-testid="autocfg-simulate" onClick={() => configOps.onViewRowsAutoConfig(selectedObj, true)} disabled={!!busy || probs.length > 0}
+                              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-500/30 hover:bg-blue-500/30 disabled:opacity-40">
+                              {busy === 'simulate' ? <Loader2 size={11} className="animate-spin" /> : <Search size={11} />}{L('Simulate', 'Simular')}
+                            </button>
+                            <button data-testid="autocfg-create" onClick={() => configOps.onViewRowsAutoConfig(selectedObj, false)} disabled={!!busy || probs.length > 0 || !trOk || outcome !== 'simulated'}
+                              title={outcome !== 'simulated' ? L('Simulate first', 'Simula primero') : ''}
+                              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-green-500/20 text-green-700 dark:text-green-300 border border-green-500/30 hover:bg-green-500/30 disabled:opacity-40">
+                              {busy === 'create' ? <Loader2 size={11} className="animate-spin" /> : <Play size={11} />}{L('Update in SAP', 'Actualizar en SAP')}
+                            </button>
+                            {outcome && <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${outcome === 'created' || outcome === 'exists' ? 'bg-green-500/15 text-green-700 dark:text-green-300' : outcome === 'simulated' ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300' : 'bg-red-500/15 text-red-600 dark:text-red-400'}`}>
+                              {({ created: L('Updated', 'Actualizada'), exists: L('Already has the values', 'Ya tiene los valores'), simulated: L('Simulation OK', 'Simulación OK'), error: 'Error', unknown: L('No result', 'Sin resultado') })[outcome]}</span>}
+                          </div>
+                          {(specState.autoCfgLog?.length > 0) && (
+                            <pre data-testid="autocfg-log" className="text-[10px] font-mono leading-relaxed whitespace-pre-wrap bg-gray-100 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-lg p-2.5 max-h-64 overflow-y-auto text-gray-800 dark:text-white/80">{specState.autoCfgLog.join('\n')}</pre>
+                          )}
+                        </div>
+                      );
+                    })()}
+                    {cfgTab === 'autoconfig' && sapConfig?.host && toolRule?.kind !== 'transaction' && !(!toolRule && isViewRowsObject(specState)) && (
                       <div className="space-y-2">
                         <div className="flex items-center gap-1.5 mb-2">
                           {[{n:1,label:'Generate',done:!!specState.configScript},{n:2,label:'Write to SAP',done:!!specState.appliedScript},{n:3,label:'Execute',done:!!specState.scriptExecuted}].map((s,i,arr) => (
@@ -11063,7 +11168,12 @@ Answer ONLY with JSON:
   const setAlt = (i, patch) => setC({ alternatives: draft.content.alternatives.map((a, k) => k === i ? { ...a, ...patch } : (patch.recommended ? { ...a, recommended: false } : a)) });
 
   async function saveDraft() {
-    const content = { ...draft.content, runs_count: runs.length, roadmap: roadmapStages(), investigation: investigation ?? draft.content.investigation ?? null,
+    // Process stages of the case (Process tab): the report groups its test scenarios by stage. Functional content only.
+    const proc = storedProcess(settings, caseId);
+    const process = proc?.stages?.length ? { lanes: (proc.lanes ?? []).map(l => ({ id: l.id, name: l.name })),
+      stages: proc.stages.map(st => ({ id: st.id, title: st.title, summary: st.summary, steps: st.steps ?? {}, requirements: st.requirements ?? [],
+        scenarios: st.scenarios ?? [], standard: st.standard ?? [], external: !!st.external })) } : null;
+    const content = { ...draft.content, process, runs_count: runs.length, roadmap: roadmapStages(), investigation: investigation ?? draft.content.investigation ?? null,
       // Settings → Technical tests report: categories of the pending items and limits of the attachments, read by the report page.
       pending_categories: reportPendingCategories(pol), limits: { files: Math.max(0, implNum(pol, 'tech_report_files_max', 0)), mb: Math.min(10, Math.max(1, implNum(pol, 'tech_report_file_mb', 1))) },
       run: last ? { id: last.id, at: last.at, env: last.env, client: last.client, model: last.model, verdict: last.verdict, runtime: last.runtime ?? null, notes: last.notes ?? null, expected: last.expected ?? [], steps: last.steps ?? [] } : null };
@@ -11500,6 +11610,25 @@ function SapImplementationTab({ caseData, auth, activities, updateActivity }) {
     return () => { alive = false; };
   }, [caseData?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [savingTransport, setSavingTransport] = useState(false);
+  // Customizing request of the case (type W): set here, else the one recorded for the case; empty = Auto Config finds
+  // a modifiable one with the case's transport description or creates it on the first customizing change.
+  const [custTransportReq, setCustTransportReq] = useState(settings['sap_impl_cust_transport']?.[caseData.id] ?? '');
+  useEffect(() => {
+    if (custTransportReq || !caseData?.id) return;
+    let alive = true;
+    (async () => {
+      try {
+        const { data } = await supabase.from('case_transport_requests').select('request_number, created_at')
+          .eq('case_id', caseData.id).eq('request_type', 'customizing').order('created_at', { ascending: true });
+        if (alive && data?.[0]?.request_number) setCustTransportReq(data[0].request_number);
+      } catch { /* none recorded */ }
+    })();
+    return () => { alive = false; };
+  }, [caseData?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function saveCustTransport(val) {
+    const cur = ssCtx.settings['sap_impl_cust_transport'] ?? {};
+    await ssCtx.setSetting('sap_impl_cust_transport', { ...cur, [caseData.id]: String(val ?? '').trim().toUpperCase() });
+  }
   const [packageReq, setPackageReq] = useState(settings['sap_impl_package']?.[caseData.id] ?? '');
   const [savingPackage, setSavingPackage] = useState(false);
   const [packageFromSpec, setPackageFromSpec] = useState(null); // package filled in from the approved spec
@@ -11518,6 +11647,7 @@ function SapImplementationTab({ caseData, auth, activities, updateActivity }) {
   useEffect(() => {
     if (settingsLoading) return;
     setTransportReq(settings['sap_impl_transport']?.[caseData.id] ?? '');
+    if (settings['sap_impl_cust_transport']?.[caseData.id]) setCustTransportReq(settings['sap_impl_cust_transport'][caseData.id]);
     setPackageReq(settings['sap_impl_package']?.[caseData.id] ?? '');
     const saved = settings['sap_impl_setup']?.[caseData.id] ?? {};
     if (saved.implMode         !== undefined) setImplModeRaw(saved.implMode);
@@ -11807,18 +11937,52 @@ Return ONLY the ABAP code — no explanation, no markdown fences.`;
     if (!sapConfig?.host) return;
     const plan = transactionPlan(obj, { guide: manualSpecs[obj.id]?.spec ?? '', pkg: packageReq, transport: transportReq });
     if (transactionPlanProblems(plan).length) return;
+    return runAutoConfigClass(obj, simulate, transactionClassSource(plan, { simulate, caseRef: caseData.case_ref ?? caseData.title ?? '' }));
+  }
+
+  // Auto Config of rows of a maintenance view (SM30), from the explicit plan in the object's spec (autoCfgView).
+  async function handleViewRowsAutoConfig(obj, simulate) {
+    if (!sapConfig?.host) return;
+    const plan = withCustomizingRequest(viewRowsPlan(manualSpecsRef.current[obj.id] ?? manualSpecs[obj.id]),
+      { caseTransport: custTransportReq, description: caseTransportDescription(caseData, ssCtx.settings) });
+    if (viewRowsPlanProblems(plan).length) return;
+    if (!plan.transport && !plan.createText) return;
+    const text = await runAutoConfigClass(obj, simulate, viewRowsClassSource(plan, { simulate, caseRef: caseData.case_ref ?? caseData.title ?? '' }));
+    // The request the class found or created becomes the case's customizing request (setup, Transport tab).
+    const cr = customizingRequestOf(text);
+    if (cr && !simulate) {
+      setCustTransportReq(cr.request);
+      await saveCustTransport(cr.request);
+      await recordCaseTransport(caseData.id, cr.request, plan.view, 'view', 'customizing', plan.createText || null);
+    } else if (cr && !custTransportReq) {
+      setCustTransportReq(cr.request);
+      await saveCustTransport(cr.request);
+      await recordCaseTransport(caseData.id, cr.request, null, null, 'customizing', plan.createText || null);
+    }
+    if (!simulate && !cr && plan.transport && autoConfigOutcome(text) === 'created') await recordCaseTransport(caseData.id, plan.transport, plan.view, 'view', 'customizing');
+  }
+
+  // Check of a classic BAdI implementation (SE19): read-only, from the plan in the object's spec (autoCfgBadi).
+  async function handleBadiAutoConfig(obj) {
+    if (!sapConfig?.host) return '';
+    const plan = badiCheckPlan(manualSpecsRef.current[obj.id] ?? manualSpecs[obj.id], { pkg: packageReq, transport: transportReq });
+    if (badiCheckPlanProblems(plan).length) return '';
+    return runAutoConfigClass(obj, true, badiCheckClassSource(plan, { caseRef: caseData.case_ref ?? caseData.title ?? '' }), { tab: '_abapTab' });
+  }
+
+  async function runAutoConfigClass(obj, simulate, src, { tab = '_cfgTab' } = {}) {
     const log = [];
     const put = (patch) => setManualSpecs(p => ({ ...p, [obj.id]: { ...(p[obj.id] ?? {}), ...patch } }));
     const add = (m) => { log.push(m); put({ autoCfgLog: [...log] }); };
     put({ autoCfgBusy: simulate ? 'simulate' : 'create', autoCfgLog: [], ...(simulate ? { autoCfgOutcome: null } : {}) });
     let outcome = 'error';
+    let text = '';
     try {
       const _isAdt = ['abap-adt', 'abap-adt-readonly', 'abap-adt-both'].includes(enrichedSapConfig?.mcp_type);
       let mcpBase = _isAdt ? (enrichedSapConfig.adt_mcp_url?.trim() || '') : (enrichedSapConfig.mcp_server_url?.trim() || ssCtx.settings['sap_mcp_server_url']?.trim() || '');
       mcpBase = mcpBase.replace(/\/mcp\/?$/, '').replace(/\/$/, '');
       if (mcpBase && !_isAdt) mcpBase = (await resolveVmUrl(mcpBase)) || mcpBase;
       const cfg = mcpBase ? { ...enrichedSapConfig, proxyUrl: `${mcpBase}/sap-proxy` } : enrichedSapConfig;
-      const src = transactionClassSource(plan, { simulate, caseRef: caseData.case_ref ?? caseData.title ?? '' });
       add(`→ ${L('Writing', 'Escribiendo')} ${AUTOCFG_CLASS} ($TMP)…`);
       const w = await sapWriteSourceDetail(cfg, 'class', AUTOCFG_CLASS, src, undefined, '$TMP', 'Arena Auto Config helper',
         { ...SAP_ADT_WRITE_POLICY_DEFAULTS, ...(ssCtx.settings['sap_adt_write_policy'] ?? {}), requirePackage: false },
@@ -11831,16 +11995,17 @@ Return ONLY the ABAP code — no explanation, no markdown fences.`;
       const run = await sapRunAutoConfigClass(cfg, { caseId: caseData.id });
       if (run.oldBridge) throw new Error(L('The ADT bridge does not run classes yet: update the bridge (vm-mcp-adt/server.js) on the VM and restart it.', 'El bridge ADT aún no ejecuta clases: actualiza el bridge (vm-mcp-adt/server.js) en la VM y reinícialo.'));
       if (!run.ok) throw new Error(`classrun ${run.status ? `HTTP ${run.status}` : run.step ?? ''}: ${String(run.output || run.error || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 300)}`);
-      const text = run.output ?? '';
+      text = run.output ?? '';
       for (const line of text.split(/\r?\n/).filter(Boolean)) add(line);
       outcome = autoConfigOutcome(text);
     } catch (e) {
       add(`✗ ${e.message}`);
     }
     const cur = manualSpecsRef.current[obj.id] ?? {};
-    const next = { ...manualSpecsRef.current, [obj.id]: { ...cur, autoCfgBusy: null, autoCfgOutcome: outcome, autoCfgLog: log, autoCfgAt: new Date().toISOString(), _cfgTab: 'autoconfig' } };
+    const next = { ...manualSpecsRef.current, [obj.id]: { ...cur, autoCfgBusy: null, autoCfgOutcome: outcome, autoCfgLog: log, autoCfgAt: new Date().toISOString(), [tab]: 'autoconfig' } };
     setManualSpecs(next);
     saveSpecs(next);
+    return text;
   }
 
   async function handleCheckSap(actId) {
@@ -12610,6 +12775,11 @@ FALLBACK:
           onGenerateAdtCode:        handleGenerateAdtCode,
           transactionPlanOf:        o => transactionPlan(o, { guide: manualSpecs[o.id]?.spec ?? '', pkg: packageReq, transport: transportReq }),
           onTransactionAutoConfig:  handleTransactionAutoConfig,
+          onViewRowsAutoConfig:     handleViewRowsAutoConfig,
+          onBadiAutoConfig:         handleBadiAutoConfig,
+          badiPlanOf:               o => badiCheckPlan(manualSpecs[o.id], { pkg: packageReq, transport: transportReq }),
+          custTransportReq,
+          custTransportDesc:        caseTransportDescription(caseData, settings),
         }}
       />
 
@@ -12678,6 +12848,24 @@ FALLBACK:
                 {' '}({trDesc.length || templateTransportDescription(caseData, settings).length}/60)
               </p>
             </div>
+          </div>
+
+          {/* Customizing request (type W) for the configuration objects: same description as the workbench request */}
+          <div className="grid grid-cols-1 sm:grid-cols-[12rem_1fr] gap-3 mt-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mb-1">{L('Customizing request', 'Orden de customizing')}</label>
+              <input data-testid="setup-cust-transport" value={custTransportReq}
+                onChange={e => setCustTransportReq(e.target.value.toUpperCase())}
+                onBlur={() => saveCustTransport(custTransportReq)}
+                placeholder={L('created when needed', 'se crea al necesitarla')}
+                className="w-full border border-gray-200 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400 font-mono" />
+            </div>
+            <p className="text-[11px] text-gray-400 dark:text-white/35 sm:mt-6">
+              {custTransportReq
+                ? L('Customizing changes of the case (Auto Config of SM30 views and the manual SPRO / SPPFCADM steps) go to this request.', 'Los cambios de customizing del caso (Auto Config de vistas SM30 y los pasos manuales de SPRO / SPPFCADM) van a esta orden.')
+                : L(`Empty: on the first customizing change, Auto Config uses a modifiable customizing request (type W) with the description «${caseTransportDescription(caseData, settings)}», or creates it in SAP with your user, and records it here.`,
+                    `Vacía: en el primer cambio de customizing, Auto Config usa una orden de customizing modificable (tipo W) con la descripción «${caseTransportDescription(caseData, settings)}», o la crea en SAP con tu usuario, y la registra aquí.`)}
+            </p>
           </div>
 
           <SectionLabel>{L('Notifications', 'Notificaciones')}</SectionLabel>

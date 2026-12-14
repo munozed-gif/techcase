@@ -1,8 +1,8 @@
 // Questions for the customer (src/lib/questions.js): the list the analysis finds, edited by the
 // consultants, answered by the customer on /questions/:token or recorded by hand.
 import { useState, useEffect, useRef, useLayoutEffect } from "react";
-import { HelpCircle, RefreshCw, Plus, Send, Copy, Check, Ban, Undo2, ChevronDown, Database } from "lucide-react";
-import { usePersistedOpen, SectionHeader } from "./SpecRequirements.jsx";
+import { HelpCircle, RefreshCw, Plus, Send, Copy, Check, Ban, Undo2, ChevronDown, ChevronRight, Database } from "lucide-react";
+import { SectionHeader } from "./SpecRequirements.jsx";
 import { RecipientsLine } from "./CleanCoreCheckPanel.jsx";
 import { Q_KINDS, Q_KIND_LABEL, qAreaKeys, qAreaName as qAreaNameBase, areaOf as areaOfBase, askableQuestions, liveQuestions, openQuestions } from "../lib/questions.js";
 
@@ -63,7 +63,7 @@ const STATUS_CLS = {
 };
 
 export function QuestionsPanel({ questions, onChange, onExtract, loading, error, warning, areas, canEdit, state, L, lang, who, links, onSendLink, onCopyLink, onRevokeLink, copiedId, onVerifySap, sapCheck, sendCard }) {
-  const [open, setOpen] = usePersistedOpen('genctx2_questions_open', false);
+  const [open, setOpen] = useState(false);   // folded by default
   // The send card opens inside this panel: expand it and bring the card into view.
   const sendRef = useRef(null);
   useEffect(() => {
@@ -95,10 +95,22 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
   const areaCls = a => AREA_CLS[a] ?? 'bg-gray-50 text-gray-700 border-gray-200';
   const shown = areaFilter ? list.filter(q => areaOf(q) === areaFilter) : list;
   const [flash, setFlash] = useState(null);
+  // Folded cards (all folded by default): 'pend', 'pend:<area>', 'pq:<id>', 'area:<area>', 'q:<id>'.
+  const [openK, setOpenK] = useState(() => new Set());
+  const isK = k => openK.has(k);
+  const tog = k => setOpenK(o => { const n = new Set(o); n.has(k) ? n.delete(k) : n.add(k); return n; });
+  const listRef = useRef(list); listRef.current = list;
+  const qOpen = q => isK(`q:${q.id}`) || answerFor === q.id || flash === q.id;
+  const preview = t => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return x.length > 140 ? `${x.slice(0, 140)}…` : x; };
+  const isDone = q => q.status === 'answered' || q.status === 'discarded';
+  const groupCls = (d, n) => (n && d === n ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-500/30 dark:bg-emerald-500/5'
+    : d ? 'border-amber-200 bg-amber-50/30 dark:border-amber-500/30 dark:bg-amber-500/5' : 'border-gray-200 dark:border-white/10');
   useEffect(() => {
     const onFocus = e => {
       const id = e.detail?.id;
       if (!id) return;
+      const fq = listRef.current.find(x => x.id === id);
+      setOpenK(o => { const n = new Set(o); n.add(`q:${id}`); if (fq) n.add(`area:${areaOfBase(fq, areas)}`); return n; });
       setOpen(true); setAreaFilter(null); setFlash(id);
       setTimeout(() => document.getElementById(`q-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 120);
       setTimeout(() => setFlash(f => (f === id ? null : f)), 2600);
@@ -131,58 +143,54 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
         </p>
       )}
       {warning && <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1">{warning}</p>}
-      {open && byArea.length > 0 && (
-        <div className="space-y-1">
-          <p className="text-[11px] text-gray-500">{L('By area (answered / total) — filter the list, or send each area its own link with its pending questions:', 'Por área (respondidas / total) — filtra la lista, o envía a cada área su propio enlace con sus preguntas pendientes:')}</p>
-          <div className="flex flex-wrap gap-1.5">
-            {byArea.map(x => (
-              <span key={x.area} className={`inline-flex items-center rounded-lg border text-[11px] overflow-hidden ${areaCls(x.area)} ${areaFilter === x.area ? 'ring-2 ring-blue-300' : ''}`}>
-                <button onClick={() => { setAreaFilter(f => (f === x.area ? null : x.area)); setOpen(true); }} className="px-2 py-1 font-semibold inline-flex items-center gap-1"
-                  title={L(`${x.total - x.n} of ${x.total} answered · ${x.n} pending`, `${x.total - x.n} de ${x.total} respondidas · ${x.n} pendientes`)}>
-                  {x.n === 0 && <Check size={11} />}{qAreaName(x.area, lang)} · {x.total - x.n}/{x.total}
-                </button>
-                {canEdit && x.n > 0 && (
-                  <button onClick={() => onSendLink(x.area)} title={L(`Send the ${x.n} unanswered ${qAreaName(x.area, lang)} questions`, `Enviar las ${x.n} preguntas sin responder de ${qAreaName(x.area, lang)}`)}
-                    className="px-1.5 py-1 border-l border-current/20 hover:bg-white/60 inline-flex items-center gap-1"><Send size={11} />{L(`Link (${x.n} pending)`, `Enlace (${x.n} pend.)`)}</button>
-                )}
-              </span>
-            ))}
-            {areaFilter && <button onClick={() => setAreaFilter(null)} className="text-[11px] underline text-gray-500">{L('Show all', 'Ver todas')}</button>}
-          </div>
-        </div>
-      )}
       {open && askable.length > 0 && (
         <div className="rounded-lg border border-gray-100 bg-gray-50/60 dark:bg-white/[0.04] dark:border-white/10 p-2.5 space-y-2.5">
-          <p className="text-[11px] font-semibold text-gray-600 dark:text-white/60 uppercase tracking-wide">{L(`Pending by area · ${askable.length} of ${liveQuestions(list).length}`, `Pendientes por área · ${askable.length} de ${liveQuestions(list).length}`)}</p>
-          {byArea.filter(x => x.n > 0).map(x => (
-            <div key={x.area} className="space-y-1">
+          <button type="button" onClick={() => tog('pend')} className="w-full flex items-center gap-1.5 text-left">
+            {isK('pend') ? <ChevronDown size={13} className="text-gray-400" /> : <ChevronRight size={13} className="text-gray-400" />}
+            <span className="text-[11px] font-semibold text-gray-600 dark:text-white/60 uppercase tracking-wide">{L(`Pending by area · ${askable.length} of ${liveQuestions(list).length}`, `Pendientes por área · ${askable.length} de ${liveQuestions(list).length}`)}</span>
+          </button>
+          {isK('pend') && byArea.filter(x => x.n > 0).map(x => (
+            <div key={x.area} className="rounded-lg border border-gray-200 dark:border-white/10 bg-white/60 dark:bg-white/[0.02] p-2 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => tog(`pend:${x.area}`)} className="text-gray-400">{isK(`pend:${x.area}`) ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</button>
                 <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${areaCls(x.area)}`}>{qAreaName(x.area, lang)}</span>
                 <span className="text-[11px] text-gray-500 dark:text-white/50">{L(`${x.total - x.n}/${x.total} answered · ${x.n} pending`, `${x.total - x.n}/${x.total} respondidas · ${x.n} pendientes`)}</span>
                 {canEdit && (
                   <button onClick={() => onSendLink(x.area)} className="ml-auto inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 hover:underline"><Send size={11} />{L('Link for this area', 'Enlace para esta área')}</button>
                 )}
               </div>
-              <ul className="space-y-1">
+              {isK(`pend:${x.area}`) && <ul className="space-y-1">
                 {askable.filter(q => areaOf(q) === x.area).map(q => (
-                  <li key={q.id} className="flex items-start gap-2 text-xs bg-white border border-gray-100 dark:bg-gray-900/70 dark:border-white/10 rounded-lg px-2 py-1.5">
-                    <span className="font-mono font-semibold text-gray-500 dark:text-white/50 flex-shrink-0">{q.id}</span>
-                    <span className={`px-1 py-0.5 rounded border text-[10px] font-semibold flex-shrink-0 ${STATUS_CLS[q.status] ?? STATUS_CLS.open}`}>{statusTxt(q.status)}</span>
-                    <span className="flex-1 text-gray-700 dark:text-white/85"><QRefText text={q.text} />{q.assumption ? <span className="block text-[11px] text-gray-500 dark:text-white/50 mt-0.5">{L('Assumption', 'Supuesto')}: <QRefText text={q.assumption} /></span> : null}</span>
-                    {canEdit && <span className="flex flex-col gap-1 flex-shrink-0">
-                      <button onClick={() => { setAreaFilter(x.area); startAnswer(q); }} className="px-1.5 py-0.5 text-[10px] rounded border border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-white/15 dark:text-white/70 dark:hover:bg-white/5">{L('Answer', 'Responder')}</button>
-                      {q.assumption?.trim() && <button onClick={() => { setAreaFilter(x.area); startConfirm(q); }} className="px-1.5 py-0.5 text-[10px] rounded border border-violet-200 text-violet-700 hover:bg-violet-50 dark:border-violet-400/40 dark:text-violet-300 dark:hover:bg-violet-500/10 whitespace-nowrap">{L('Confirm assumption', 'Confirmar supuesto')}</button>}
-                    </span>}
+                  <li key={q.id} className="text-xs bg-white border border-gray-100 dark:bg-gray-900/70 dark:border-white/10 rounded-lg overflow-hidden">
+                    <div className="flex flex-wrap items-center gap-2 px-2 py-1.5 border-b border-gray-100 dark:border-white/10 bg-gray-50/70 dark:bg-white/[0.03]">
+                      <button type="button" onClick={() => tog(`pq:${q.id}`)} className="inline-flex items-center gap-1 font-mono font-semibold text-gray-500 dark:text-white/50">
+                        {isK(`pq:${q.id}`) ? <ChevronDown size={12} /> : <ChevronRight size={12} />}{q.id}</button>
+                      <span className={`px-1 py-0.5 rounded border text-[10px] font-semibold ${STATUS_CLS[q.status] ?? STATUS_CLS.open}`}>{statusTxt(q.status)}</span>
+                      {canEdit && <span className="ml-auto flex flex-wrap gap-1">
+                        <button onClick={() => startAnswer(q)} className="px-1.5 py-0.5 text-[10px] rounded border border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-white/15 dark:text-white/70 dark:hover:bg-white/5">{L('Answer', 'Responder')}</button>
+                        {q.assumption?.trim() && <button onClick={() => startConfirm(q)} className="px-1.5 py-0.5 text-[10px] rounded border border-violet-200 text-violet-700 hover:bg-violet-50 dark:border-violet-400/40 dark:text-violet-300 dark:hover:bg-violet-500/10 whitespace-nowrap">{L('Confirm assumption', 'Confirmar supuesto')}</button>}
+                      </span>}
+                    </div>
+                    {!isK(`pq:${q.id}`) && <button type="button" onClick={() => tog(`pq:${q.id}`)} className="w-full text-left px-2.5 py-1.5 text-gray-500 dark:text-white/55 truncate">{preview(q.text)}</button>}
+                    {isK(`pq:${q.id}`) && <div className="px-2.5 py-2 text-gray-700 dark:text-white/85 leading-relaxed">
+                      <QRefText text={q.text} />
+                      {q.assumption ? <div className="mt-1.5 pt-1.5 border-t border-dashed border-gray-200 dark:border-white/10 text-[11px] text-gray-500 dark:text-white/55"><span className="font-semibold">{L('Assumption', 'Supuesto')}:</span> <QRefText text={q.assumption} /></div> : null}
+                    </div>}
                   </li>
                 ))}
-              </ul>
+              </ul>}
             </div>
           ))}
         </div>
       )}
       {open && (links ?? []).length > 0 && (
-        <div className="space-y-1">
-          {links.map(l => {
+        <div className="rounded-lg border border-gray-200 dark:border-white/10 p-2 space-y-1">
+          <button type="button" onClick={() => tog('links')} className="w-full flex items-center gap-1.5 text-left">
+            {isK('links') ? <ChevronDown size={13} className="text-gray-400" /> : <ChevronRight size={13} className="text-gray-400" />}
+            <span className="text-[11px] font-semibold text-gray-600 dark:text-white/60 uppercase tracking-wide">{L('Links sent', 'Enlaces enviados')} · {links.length}</span>
+            {links.some(l => l.status === 'pending') && <span className="ml-auto text-[11px] text-blue-700 dark:text-blue-300">{L(`${links.filter(l => l.status === 'pending').length} waiting for the customer`, `${links.filter(l => l.status === 'pending').length} esperando al cliente`)}</span>}
+          </button>
+          {isK('links') && links.map(l => {
             const n = Object.keys(l.answers ?? {}).length;
             return (
               <div key={l.id} className="flex flex-wrap items-center gap-2 text-[11px] px-2 py-1.5 rounded-lg bg-gray-50 border border-gray-100">
@@ -209,13 +217,24 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
           {!list.length && !loading && (
             <p className="text-xs text-gray-400 italic">{L('The analysis looks for contradictions between the documents, ambiguous rules and missing information. Answered questions override the documents when generating; open ones become explicit assumptions in the spec.', 'El análisis busca contradicciones entre documentos, reglas ambiguas e información faltante. Las respuestas prevalecen sobre los documentos al generar; las preguntas abiertas quedan como supuestos explícitos en la spec.')}</p>
           )}
-          <div className="space-y-1.5">
-            {shown.map(q => (
+          <div className="space-y-2">
+            {qAreaKeys(areas).filter(a => shown.some(q => areaOf(q) === a)).map(a => {
+              const qsA = shown.filter(q => areaOf(q) === a); const dA = qsA.filter(isDone).length;
+              const gOpen = isK(`area:${a}`) || qsA.some(q => q.id === answerFor || q.id === flash);
+              return (
+            <div key={a} className={`rounded-lg border ${groupCls(dA, qsA.length)}`}>
+              <button type="button" onClick={() => tog(`area:${a}`)} className="w-full flex items-center gap-2 px-2.5 py-2 text-left">
+                {gOpen ? <ChevronDown size={13} className="text-gray-400" /> : <ChevronRight size={13} className="text-gray-400" />}
+                <span className={`min-w-0 truncate px-1.5 py-0.5 rounded border text-[10px] font-semibold ${areaCls(a)}`}>{qAreaName(a, lang)}</span>
+                <span className={`ml-auto shrink-0 whitespace-nowrap text-[11px] font-semibold ${dA === qsA.length ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-500 dark:text-white/50'}`}>{dA}/{qsA.length} {L('closed', 'cerradas')}</span>
+              </button>
+              {gOpen && <div className="px-2 pb-2 space-y-1.5">
+            {qsA.map(q => (
               <div key={q.id} id={`q-${q.id}`} className={`p-2 rounded-lg border text-xs scroll-mt-24 transition-shadow ${q.status === 'discarded' ? 'bg-gray-50 border-gray-100 opacity-70' : 'border-gray-100'} ${flash === q.id ? 'ring-2 ring-violet-400 shadow-md' : ''}`}>
-                <div className="flex items-start gap-2">
-                  <span className="font-mono font-semibold text-gray-500 w-11 flex-shrink-0 pt-1">{q.id}</span>
-                  <div className="flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                <div className="space-y-1.5">
+                    <div className={`flex flex-wrap items-center gap-1.5 ${qOpen(q) ? 'pb-1.5 border-b border-gray-100 dark:border-white/10' : ''}`}>
+                      <button type="button" onClick={() => tog(`q:${q.id}`)} className="inline-flex items-center gap-1 font-mono font-semibold text-gray-500">
+                        {qOpen(q) ? <ChevronDown size={12} /> : <ChevronRight size={12} />}{q.id}</button>
                       <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${STATUS_CLS[q.status] ?? STATUS_CLS.open}`}>{statusTxt(q.status)}</span>
                       {canEdit && q.status === 'open'
                         ? <select value={q.kind} onChange={e => upd(q.id, { kind: e.target.value })} className="px-1 py-0.5 border border-gray-200 rounded bg-white text-[11px]">
@@ -229,7 +248,20 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
                           </select>
                         : <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${areaCls(areaOf(q))}`}>{qAreaName(areaOf(q), lang)}</span>}
                       {q.affects?.length > 0 && <span className="text-[11px] text-gray-500">{L('Affects', 'Afecta')}: <QRefText text={q.affects.join(', ')} /></span>}
+                  {canEdit && answerFor !== q.id && (
+                    <span className="ml-auto flex flex-wrap items-center gap-1">
+                      {(q.status === 'open' || q.status === 'acknowledged')
+                        ? <>
+                            <button onClick={() => startAnswer(q)} className="px-1.5 py-0.5 text-[10px] rounded border border-gray-200 text-gray-600 hover:bg-gray-50">{L('Answer', 'Responder')}</button>
+                            {q.assumption?.trim() && <button onClick={() => startConfirm(q)} title={L('Use the assumption as the answer (records who confirmed it)', 'Usar el supuesto como respuesta (registra quién lo confirmó)')}
+                              className="px-1.5 py-0.5 text-[10px] rounded border border-violet-200 text-violet-700 hover:bg-violet-50 whitespace-nowrap">{L('Confirm assumption', 'Confirmar supuesto')}</button>}
+                          </>
+                        : <button title={L('Reopen', 'Reabrir')} onClick={() => upd(q.id, { status: 'open', answer: null, reason: null })} className="p-1 text-gray-400 hover:text-blue-600"><Undo2 size={13} /></button>}
+                    </span>
+                  )}
                     </div>
+                    {!qOpen(q) && <button type="button" onClick={() => tog(`q:${q.id}`)} className={`w-full text-left text-gray-500 dark:text-white/55 truncate ${q.status === 'discarded' ? 'line-through' : ''}`}>{preview(q.text) || L('(no text)', '(sin texto)')}</button>}
+                    {qOpen(q) && (<>
                     {canEdit && q.status === 'open'
                       ? <>
                           <AutoTextarea value={q.text} onChange={e => upd(q.id, { text: e.target.value })} className="w-full px-2 py-1 border border-gray-200 rounded text-xs" />
@@ -288,24 +320,17 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
                         )}
                       </div>
                     )}
-                  </div>
-                  {canEdit && answerFor !== q.id && (
-                    <div className="flex flex-col gap-1 flex-shrink-0">
-                      {(q.status === 'open' || q.status === 'acknowledged')
-                        ? <>
-                            <button onClick={() => startAnswer(q)} className="px-1.5 py-0.5 text-[10px] rounded border border-gray-200 text-gray-600 hover:bg-gray-50">{L('Answer', 'Responder')}</button>
-                            {q.assumption?.trim() && <button onClick={() => startConfirm(q)} title={L('Use the assumption as the answer (records who confirmed it)', 'Usar el supuesto como respuesta (registra quién lo confirmó)')}
-                              className="px-1.5 py-0.5 text-[10px] rounded border border-violet-200 text-violet-700 hover:bg-violet-50 whitespace-nowrap">{L('Confirm assumption', 'Confirmar supuesto')}</button>}
-                          </>
-                        : <button title={L('Reopen', 'Reabrir')} onClick={() => upd(q.id, { status: 'open', answer: null, reason: null })} className="p-1 text-gray-400 hover:text-blue-600"><Undo2 size={13} /></button>}
-                    </div>
-                  )}
+                    </>)}
                 </div>
               </div>
             ))}
+              </div>}
+            </div>
+              );
+            })}
           </div>
           {canEdit && (
-            <button onClick={() => onChange([...list, { id: nextId(), kind: 'ambiguity', area: areaFilter ?? 'functional', text: '', sources: '', affects: [], assumption: '', status: 'open', manual: true, ...stamp() }])}
+            <button onClick={() => { const nid = nextId(); const na = areaFilter ?? 'functional'; setOpenK(o => new Set(o).add(`q:${nid}`).add(`area:${na}`)); onChange([...list, { id: nid, kind: 'ambiguity', area: na, text: '', sources: '', affects: [], assumption: '', status: 'open', manual: true, ...stamp() }]); }}
               className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50"><Plus size={13} />{L('Add question', 'Agregar pregunta')}</button>
           )}
         </>

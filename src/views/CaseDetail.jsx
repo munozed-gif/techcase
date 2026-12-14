@@ -33,6 +33,8 @@ import { useLifecycleTemplates } from "../hooks/useLifecycleHooks.js";
 import { usePlanConfig, useSystemSettings, useVisibilitySettings, usePermissions } from "../hooks/useSystemSettings.jsx";
 import { pickPlanSpec, devPlanSettings, planObjects, alignWithObjects, planDesignHours, scaleDesign, planTestActivities, applySpecArena, SPEC_NAMES, devPlanItemsForStore } from "../lib/devPlanBase.js";
 import { openHtml } from "../lib/openDoc.js";
+import ProcessBlueprintTab from "../components/ProcessBlueprintTab.jsx";
+import { Workflow as WorkflowIcon } from "lucide-react";
 import { notify, notifyManagers, notifyCaseParticipants, callClaude, logEvent, sendEmailToUser } from "../lib/utils.js";
 import { Badge, ROLE_LABELS, Spinner, TrustBadge } from "../components/ProfileComponents.jsx";
 import { EmptyState, Modal, Input, Textarea, Select } from "../components/ui.jsx";
@@ -2668,6 +2670,8 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
     ...(caseData.is_head_hunter && (auth.isAdmin || auth.isManager || auth.isClient || auth.isHeadhunter) ? [{ id: "hh_proposals", label: t("case.tab_hh_proposals"), icon: Crosshair, count: auth.isHeadhunter ? null : (hhProposals.filter(p => p.status === "pending").length || null) }] : []),
     ...(perms.can("view_lifecycle") && (auth.isAdmin || caseOverrideAllowed) ? [{ id: "lifecycle", label: t("case.tab_lifecycle"), icon: TrendingUp, count: null }] : []),
     { id: "spec",           label: t("case.tab_spec"),         icon: FileText, count: null },
+    // Functional process blueprint (internal team only).
+    ...(canSeeImplTab && !auth.isClient ? [{ id: "process", label: lang === "es" ? "Proceso" : "Process", icon: WorkflowIcon, count: null }] : []),
     // Settings → Roles: seeing the tab, or being allowed to act in it.
     ...(canSeeImplTab ? [{ id: "implementation", label: t("sap.impl_tab_title"), icon: Code2, count: null }] : []),
     ...(canSeeTransportTab ? [{ id: "transport", label: t("sap.tab_transport"), icon: Truck, count: null }] : []),
@@ -2675,7 +2679,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
   ];
   const tabs = (() => {
     const filtered0 = (stageRules.visible_tabs
-      ? allTabs.filter(t => stageRules.visible_tabs.includes(t.id))
+      ? allTabs.filter(t => stageRules.visible_tabs.includes(t.id) || (t.id === "process" && (stageRules.visible_tabs.includes("spec") || stageRules.visible_tabs.includes("implementation"))))
       : allTabs).filter(t => t.id !== 'documents' || perms.can('view_docs'));
     // Costs: Arena administrators and managers only, on every stage.
     const filtered = perms.can("view_case_costs")
@@ -2714,6 +2718,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
           const inFiles = caseFilesForSpec.some(f => (f.file_name ?? f.name ?? "").toLowerCase().includes("spec"));
           r[tab.id] = (inDocs || inFiles) ? "complete" : "none"; break;
         }
+        case "process":        r[tab.id] = ssCtxCD.settings?.sap_process_blueprint?.[caseData.id] ? "in_progress" : "none"; break;
         case "implementation": r[tab.id] = caseData.implementation_status === "complete" ? "complete" : caseData.implementation_status ? "in_progress" : "none"; break;
         default:               r[tab.id] = "none";
       }
@@ -2731,7 +2736,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
   // If the active tab was hidden by stage rules, fall back to first visible tab
   useEffect(() => {
     if (!stageRules.visible_tabs) return;
-    if (!stageRules.visible_tabs.includes(activeTab)) {
+    if (!tabs.some(t => t.id === activeTab) && !stageRules.visible_tabs.includes(activeTab)) {
       const fallback = stageRules.visible_tabs[0];
       if (fallback && fallback !== activeTab) setActiveTab(fallback);
     }
@@ -6156,6 +6161,10 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                     {/* Spec Tab */}
                     {tab.id === "spec" && (
         <SpecificationTab caseData={caseData} auth={auth} documents={documents} addDocument={addDocument} deleteDocument={deleteDocument} refetchDocuments={refetchDocuments} onUpdate={onUpdate} stageCommits={!!currentStage?.rules?.commits_service} commitConfigured={(lifecycleStages ?? []).some(st => st.rules?.commits_service)} />
+      )}
+
+                    {tab.id === "process" && canSeeImplTab && !auth.isClient && (
+        <ProcessBlueprintTab caseData={caseData} auth={auth} lang={lang} model={analysisModel} />
       )}
 
                     {tab.id === "implementation" && canSeeImplTab && (

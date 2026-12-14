@@ -9,6 +9,19 @@ const ACTION_TONE = {
   Reuse: "bg-green-50 text-green-700 dark:bg-green-900/30 dark:text-green-300", Remove: "bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300",
 };
 
+// Collapsible section of the investigation (folded by default).
+function FoldBox({ open, onToggle, title, warn, children }) {
+  return (
+    <div className={`rounded-lg border text-[11px] ${warn ? "border-amber-200 dark:border-amber-500/30" : "border-gray-100 dark:border-gray-700"}`}>
+      <button type="button" onClick={onToggle} className="w-full flex items-center gap-1.5 px-2 py-1.5 text-left font-semibold hover:bg-gray-50 dark:hover:bg-white/5">
+        {warn && <AlertTriangle size={11} className="text-amber-500" />}{title}
+        <ChevronDown size={12} className={`ml-auto text-gray-400 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && <div className="px-2.5 pb-2 pt-1.5 border-t border-gray-100 dark:border-gray-700">{children}</div>}
+    </div>
+  );
+}
+
 // Saving what the case confirmed as knowledge of the module (Settings → Hints per module), so the next cases find it.
 function SaveHintForm({ dec, es, hints, caseTitle, onSave, onClose }) {
   const L = (en, sp) => (es ? sp : en);
@@ -54,12 +67,14 @@ function SaveHintForm({ dec, es, hints, caseTitle, onSave, onClose }) {
 export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hints = [], caseTitle = "", onSaveHint, onRuntime }) {
   const L = (en, sp) => (es ? sp : en);
   const [instructions, setInstructions] = useState("");
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);   // folded by default
   const [hintForm, setHintForm] = useState(false);
   const [hintSaved, setHintSaved] = useState(false);
   const [rtForm, setRtForm] = useState(false);
   const [rtNote, setRtNote] = useState("");
   const [rtBusy, setRtBusy] = useState(false);
+  const [openObj, setOpenObj] = useState(() => new Set());   // investigation objects / sections whose detail is open (folded by default)
+  const togObj = k => setOpenObj(o => { const n = new Set(o); n.has(k) ? n.delete(k) : n.add(k); return n; });
   if (!dec) return null;
   const inv = dec.investigation;
   const actionLabel = a => ({ New: L("New", "Nuevo"), Modify: L("Modify", "Modificar"), Reuse: L("Reuse", "Reutilizar"), Remove: L("Remove", "Eliminar") })[a] ?? a;
@@ -85,26 +100,61 @@ export function SpecDecisionCard({ dec, es, busy, err, onInvestigate, locked, hi
             <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/40 p-2 space-y-1.5">
               <p className="font-semibold text-gray-800 dark:text-gray-100 flex items-center gap-1"><CheckCircle2 size={12} className="text-green-500" />{L("Investigation of the chosen alternative", "Investigación de la alternativa elegida")}
                 <span className="font-normal text-gray-400">· {new Date(inv.at).toLocaleString(es ? "es" : "en", { dateStyle: "short", timeStyle: "short" })}{inv.env ? ` · ${inv.env}` : ""}</span></p>
-              <p>{inv.summary}</p>
-              {inv.extension_point && <p><span className="font-semibold">{L("Extension point", "Punto de ampliación")}:</span> {inv.extension_point}
-                {inv.runtime ? <> · {L("executed by the standard", "lo ejecuta el estándar")}: <span className="text-green-600 font-semibold">{L("yes, confirmed at runtime", "sí, confirmado en ejecución")}</span></>
-                  : inv.called && <> · {L("executed by the standard", "lo ejecuta el estándar")}: <span className={inv.called === "yes" ? "text-green-600" : inv.called === "no" ? "text-red-600" : "text-amber-600"}>{inv.called === "yes" ? L("yes", "sí") : inv.called === "no" ? "no" : L("not verified", "sin verificar")}</span></>}
-                {inv.clean_core && <> · Clean Core: {inv.clean_core}</>}</p>}
+              <FoldBox open={openObj.has("result")} onToggle={() => togObj("result")} title={L("Investigation result", "Resultado de la investigación")}>
+                <div className="space-y-1.5 leading-relaxed">
+                  <p>{inv.summary}</p>
+                  {inv.extension_point && <p><span className="font-semibold">{L("Extension point", "Punto de ampliación")}:</span> {inv.extension_point}
+                    {inv.runtime ? <> · {L("executed by the standard", "lo ejecuta el estándar")}: <span className="text-green-600 font-semibold">{L("yes, confirmed at runtime", "sí, confirmado en ejecución")}</span></>
+                      : inv.called && <> · {L("executed by the standard", "lo ejecuta el estándar")}: <span className={inv.called === "yes" ? "text-green-600" : inv.called === "no" ? "text-red-600" : "text-amber-600"}>{inv.called === "yes" ? L("yes", "sí") : inv.called === "no" ? "no" : L("not verified", "sin verificar")}</span></>}
+                    {inv.clean_core && <> · Clean Core: {inv.clean_core}</>}</p>}
+                  {inv.runtime && <p className="text-green-700 dark:text-green-400"><span className="font-semibold">{L("Runtime confirmation", "Confirmación en ejecución")}</span> ({new Date(inv.runtime.at).toLocaleDateString(es ? "es" : "en")}{inv.runtime.by ? `, ${inv.runtime.by}` : ""}): {inv.runtime.note}</p>}
+                  {inv.instructions && <p className="text-gray-400">{L("Instructions used", "Indicaciones usadas")}: {inv.instructions}</p>}
+                </div>
+              </FoldBox>
               {inv.objects?.length > 0 && (
-                <table className="w-full text-[11px]">
-                  <tbody>{inv.objects.map((o, i) => (
-                    <tr key={i} className="border-t border-gray-100 dark:border-gray-700 align-top">
-                      <td className="py-1 pr-2"><span className={`px-1.5 py-0.5 rounded-full font-semibold ${ACTION_TONE[o.action] ?? "bg-gray-100 text-gray-600"}`}>{actionLabel(o.action)}</span></td>
-                      <td className="py-1 pr-2 font-mono text-gray-800 dark:text-gray-100">{o.name}<span className="block font-sans text-gray-400">{o.type}</span></td>
-                      <td className="py-1">{o.purpose}{o.evidence && <span className="block text-gray-400">{o.evidence}</span>}</td>
-                    </tr>))}</tbody>
-                </table>
+                <FoldBox open={openObj.has("objects")} onToggle={() => togObj("objects")}
+                  title={<>{L("Objects", "Objetos")} <span className="font-normal text-gray-400">· {inv.objects.length}</span></>}>
+                <div className="space-y-1">
+                  {inv.objects.length > 1 && (
+                    <button type="button" onClick={() => setOpenObj(o => { const all = inv.objects.every((_, i) => o.has(i)); const n = new Set(o); inv.objects.forEach((_, i) => all ? n.delete(i) : n.add(i)); return n; })}
+                      className="text-[11px] font-semibold text-blue-600 dark:text-blue-300 hover:underline">{inv.objects.every((_, i) => openObj.has(i)) ? L("Collapse all", "Contraer todo") : L("Expand all", "Expandir todo")}</button>
+                  )}
+                  {inv.objects.map((o, i) => {
+                    const open = openObj.has(i); const has = !!(o.purpose || o.evidence);
+                    return (
+                      <div key={i} className="rounded-lg border border-gray-100 dark:border-gray-700 text-[11px]">
+                        <button type="button" onClick={() => has && setOpenObj(s => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); return n; })}
+                          className={`w-full flex items-start gap-2 px-2 py-1.5 text-left ${has ? "hover:bg-gray-50 dark:hover:bg-white/5" : "cursor-default"}`}>
+                          <span className={`shrink-0 px-1.5 py-0.5 rounded-full font-semibold ${ACTION_TONE[o.action] ?? "bg-gray-100 text-gray-600"}`}>{actionLabel(o.action)}</span>
+                          <span className="flex-1 min-w-0 pt-0.5">
+                            <span className="block font-mono text-gray-800 dark:text-gray-100 [overflow-wrap:anywhere]">{o.name}</span>
+                            {o.type && <span className="block text-gray-400">{o.type}</span>}
+                          </span>
+                          {has && <ChevronDown size={12} className={`shrink-0 mt-1 text-gray-400 transition-transform ${open ? "rotate-180" : ""}`} />}
+                        </button>
+                        {open && has && (
+                          <div className="px-2.5 pb-2 pt-1.5 border-t border-gray-100 dark:border-gray-700 leading-relaxed">
+                            {o.purpose && <p className="text-gray-700 dark:text-gray-200">{o.purpose}</p>}
+                            {o.evidence && <p className="mt-1 text-gray-400 break-words">{o.evidence}</p>}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                </FoldBox>
               )}
-              {inv.inputs && <p><span className="font-semibold">{L("Input data", "Datos de entrada")}:</span> {inv.inputs}</p>}
-              {inv.risks?.length > 0 && <div><p className="font-semibold flex items-center gap-1"><AlertTriangle size={11} className="text-amber-500" />{L("Open points", "Puntos abiertos")}</p>
-                <ul className="list-disc pl-4">{inv.risks.map((r, i) => <li key={i}>{r}</li>)}</ul></div>}
-              {inv.instructions && <p className="text-gray-400">{L("Instructions used", "Indicaciones usadas")}: {inv.instructions}</p>}
-              {inv.runtime && <p className="text-green-700 dark:text-green-400"><span className="font-semibold">{L("Runtime confirmation", "Confirmación en ejecución")}</span> ({new Date(inv.runtime.at).toLocaleDateString(es ? "es" : "en")}{inv.runtime.by ? `, ${inv.runtime.by}` : ""}): {inv.runtime.note}</p>}
+              {inv.inputs && (
+                <FoldBox open={openObj.has("inputs")} onToggle={() => togObj("inputs")} title={L("Master data", "Datos maestros")}>
+                  <p className="leading-relaxed">{inv.inputs}</p>
+                </FoldBox>
+              )}
+              {inv.risks?.length > 0 && (
+                <FoldBox open={openObj.has("risks")} onToggle={() => togObj("risks")} warn
+                  title={<>{L("Open points", "Puntos abiertos")} <span className="font-normal text-gray-400">· {inv.risks.length}</span></>}>
+                  <ul className="list-disc pl-4 space-y-1 leading-relaxed">{inv.risks.map((r, i) => <li key={i}>{r}</li>)}</ul>
+                </FoldBox>
+              )}
               {onRuntime && !locked && !rtForm && (
                 <button type="button" onClick={() => { setRtForm(true); setRtNote(inv.runtime?.note ?? ""); }} className="text-green-700 dark:text-green-400 font-semibold flex items-center gap-1">
                   <CheckCircle2 size={12} />{inv.runtime ? L("Edit the runtime confirmation", "Editar la confirmación en ejecución") : L("Record a runtime confirmation", "Registrar confirmación en ejecución")}</button>

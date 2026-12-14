@@ -33,6 +33,7 @@ import { specHoursFromNotes } from "../lib/proposals.js";
 import { detectDocLang } from "../lib/docLang.js";
 import { SignoffPanel } from "./SpecSignoff.jsx";
 import { SpecDecisionCard } from "./SpecDecisionCard.jsx";
+import { storedProcess } from "../lib/processBlueprint.js";
 import { moduleHintsText, uiLayerRule, DEFAULT_MODULE_HINTS } from "../lib/moduleHints.js";
 import { loadSpecDecision, decisionContextBlock, decisionInvestigationPrompt, parseDecisionInvestigation, decisionHashPart, DECISION_INVESTIGATION_KEY } from "../lib/specDecision.js";
 import {
@@ -1373,7 +1374,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   const [globalReview, setGlobalReview] = useState(null);
   const [reviewLoading, setReviewLoading] = useState(false);
   const [reviewError, setReviewError] = useState(null);
-  const [reviewOpen, setReviewOpen] = useState(true);
+  const [reviewOpen, setReviewOpen] = useState(false);   // folded by default
   const [qLoading, setQLoading] = useState(false);
   const [qError, setQError] = useState(null);
   const [qLinks, setQLinks] = useState([]);                 // spec_question_links of the case
@@ -1639,10 +1640,10 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
   const DOC_CHARS_PER_FILE = pol.doc_limits.per_file_chars;
   const DOC_CHARS_TOTAL    = pol.doc_limits.total_chars;
   const IMAGE_EXTS = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
-  // Files this platform generated earlier (specs, prototypes, dev plans): never sent to the AI as
+  // Files this platform generated earlier (specs, prototypes, dev plans, test plans, process documents): never sent to the AI as
   // input — a regeneration must start from the customer's documents only, not from its last output.
   const isGeneratedDoc = doc =>
-    /^(Spec[A-D]_|SpecAprobada_|Prototype_|DevPlan_|FuncSpec_|AsBuilt_|Proposal_)/i.test(doc?.file_name ?? '') ||
+    /^(Spec[A-D]_|SpecAprobada_|Prototype_|DevPlan_|FuncSpec_|AsBuilt_|Proposal_|TestPlan_|Proceso_|Process_)/i.test(doc?.file_name ?? '') ||
     /^\[(Prototype|Spec|DevPlan|FuncSpec)/i.test(doc?.description ?? '');
 
   // Image → base64 JPEG/PNG for the AI, scaled to at most 1568 px (the model's useful size) so a
@@ -3116,12 +3117,15 @@ ${md.slice(0, pol.review_spec_chars)}`;
     if (!list.length) throw new Error(L('No unanswered questions to send.', 'No hay preguntas sin responder para enviar.'));
     const { data, error } = await supabase.from('spec_question_links').insert({
       case_id: caseData.id, case_title: caseData.title ?? '',
-      questions: list.map(q => ({ id: q.id, kind: q.kind, area: areaOf(q, pol.question_areas), text: q.text, sources: q.sources, assumption: q.assumption })),
+      questions: list.map(q => ({ id: q.id, kind: q.kind, area: areaOf(q, pol.question_areas), text: q.text, sources: q.sources, assumption: q.assumption, affects: q.affects ?? [] })),
       // lang: the language of the user who sends the link (the page is shown in it).
       platform: { name: ssCtx.settings['platform_name'] || 'Arena Solution Platform', tagline: ssCtx.settings['platform_tagline'] || 'SAP Solutions', lang, area: area ?? null,
         ...(area ? { area_label: [qAreaName(area, 'en', pol.question_areas), qAreaName(area, 'es', pol.question_areas)] } : {}),
         // Names of the categories (one card per category on the page).
-        area_labels: Object.fromEntries([...new Set(list.map(q => areaOf(q, pol.question_areas)))].map(a => [a, [qAreaName(a, 'en', pol.question_areas), qAreaName(a, 'es', pol.question_areas)]])) },
+        area_labels: Object.fromEntries([...new Set(list.map(q => areaOf(q, pol.question_areas)))].map(a => [a, [qAreaName(a, 'en', pol.question_areas), qAreaName(a, 'es', pol.question_areas)]])),
+        // Process blueprint stages (snapshot): the page shows which stage of the process each question affects.
+        process: (() => { const pr = storedProcess(ssCtx.settings, caseData.id);
+          return pr?.stages?.length ? { stages: pr.stages.map(st => ({ id: st.id, title: st.title, summary: st.summary, requirements: st.requirements ?? [], questions: st.questions ?? [] })) } : null; })() },
     }).select().single();
     if (error) throw error;
     supabase.rpc('spec_questions_notify', { p_link: data.id }).then(() => {}, () => {});   // in-app notice to the customer users
@@ -7087,7 +7091,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
     const inputDocs = (documents ?? []).filter(doc => {
       const name = doc.file_name ?? '';
       const desc = doc.description ?? '';
-      return !/^(SpecA_|SpecB_|SpecC_|SpecD_|SpecAprobada_|Prototype_|DevPlan_|FuncSpec_)/i.test(name) &&
+      return !/^(SpecA_|SpecB_|SpecC_|SpecD_|SpecAprobada_|Prototype_|DevPlan_|FuncSpec_|AsBuilt_|Proposal_|TestPlan_|Proceso_|Process_)/i.test(name) &&
              !/^\[(Prototype|Spec|DevPlan|FuncSpec)/i.test(desc);
     });
 
@@ -7223,7 +7227,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
                           : 'bg-gray-50 border-gray-100 text-gray-400';
                         return (
                           <button key={x.scrollTo ?? x.node} disabled={x.state === 'locked'}
-                            onClick={() => { setActiveNode(x.node); if (x.scrollTo) { setReviewOpen(true); setTimeout(() => document.getElementById(x.scrollTo)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); } }}
+                            onClick={() => { setActiveNode(x.node); if (x.scrollTo) { setTimeout(() => document.getElementById(x.scrollTo)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); } }}
                             className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs border transition-all disabled:opacity-50 ${cls} ${activeNode === x.node && !x.scrollTo ? 'ring-2 ring-blue-300' : ''}`}>
                             <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${x.dot}`} />
                             <span className="truncate font-medium">{x.label}</span>
