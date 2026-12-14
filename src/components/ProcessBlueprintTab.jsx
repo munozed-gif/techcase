@@ -2,7 +2,7 @@
 // requirements, objects, activities and test scenarios of each stage and their live progress.
 // Internal team only (gated in CaseDetail).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, Circle, Edit3, Eye, FileDown, Plus, Printer, RefreshCw, Sparkles, Trash2, Workflow, X, XCircle, MinusCircle, PauseCircle } from "lucide-react";
+import { AlertTriangle, ChevronDown, ArrowDown, ArrowUp, CheckCircle2, Circle, Edit3, Eye, FileDown, Plus, Printer, RefreshCw, Sparkles, Trash2, Workflow, X, XCircle, MinusCircle, PauseCircle } from "lucide-react";
 import { buildMarkdownHtmlDoc } from "../lib/markdownDoc.js";
 import { openDocument } from "../lib/openDoc.js";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
@@ -89,11 +89,17 @@ function Chip({ children, tone = "gray", title }) {
   return <span title={title} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium ${c}`}>{children}</span>;
 }
 
-function Section({ title, children, count }) {
+function Section({ title, children, count, done }) {
+  const [open, setOpen] = useState(true);
   return (
-    <div className="rounded-xl border border-gray-200 dark:border-white/10 bg-gray-50/60 dark:bg-white/[0.03] p-3">
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-2 pb-1.5 border-b border-gray-200 dark:border-white/10">{title}{count != null ? ` (${count})` : ""}</div>
-      {children}
+    <div className={`rounded-xl border p-3 ${done ? "border-emerald-300 bg-emerald-50 dark:border-emerald-700 dark:bg-emerald-900/20" : "border-gray-200 dark:border-white/10 bg-gray-50/60 dark:bg-white/[0.03]"}`}>
+      <button type="button" onClick={() => setOpen(o => !o)}
+        className={`w-full flex items-center gap-1.5 text-left text-[11px] font-semibold uppercase tracking-wide ${done ? "text-emerald-700 dark:text-emerald-300" : "text-gray-500 dark:text-gray-400"} ${open ? `mb-2 pb-1.5 border-b ${done ? "border-emerald-200 dark:border-emerald-800" : "border-gray-200 dark:border-white/10"}` : ""}`}>
+        {done && <CheckCircle2 size={13} className="shrink-0" />}
+        <span className="flex-1">{title}{count != null ? ` (${count})` : ""}</span>
+        <ChevronDown size={14} className={`shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && children}
     </div>
   );
 }
@@ -163,6 +169,13 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
 
   const stage = sel != null ? stages[sel] : null;
   const sp = stage && inp ? prog[sel] : null;
+  // Green cards: every object built, every activity completed, every test satisfactory; the requirements
+  // of the stage are done when its objects are built and its tests passed.
+  const objDone = !!sp && sp.objs.length > 0 && sp.objs.every(isObjDone);
+  const actDone = !!sp && sp.acts.length > 0 && sp.acts.every(isActDone);
+  const tst = sel != null ? tests[sel] : null;
+  const testDone = !!tst && tst.total > 0 && tst.ok === tst.total;
+  const reqDone = !!sp && (stage?.requirements?.length ?? 0) > 0 && (sp.objs.length === 0 || objDone) && (!tst?.total || testDone) && (sp.objs.length > 0 || tst?.total > 0);
 
   return (
     <div className="space-y-4">
@@ -262,13 +275,13 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
             <button onClick={() => setSel(null)} className="text-gray-400 hover:text-gray-600"><X size={16} /></button>
           </div>
           <div className="grid grid-cols-1 gap-4">
-            <Section title={es ? "Requerimientos" : "Requirements"} count={stage.requirements.length}>
+            <Section title={es ? "Requerimientos" : "Requirements"} count={stage.requirements.length} done={reqDone}>
               <ul className="space-y-1">{stage.requirements.map(id => {
                 const r = inp.requirements.find(x => x.id === id);
                 return <li key={id} className="text-xs text-gray-700 dark:text-gray-200"><span className="font-mono font-semibold">{id}</span> {r?.text}</li>;
               })}</ul>
             </Section>
-            <Section title={es ? "Objetos" : "Objects"} count={sp.objs.length + stage.standard.length}>
+            <Section title={es ? "Objetos" : "Objects"} count={sp.objs.length + stage.standard.length} done={objDone}>
               <div className="space-y-2">
                 {stage.standard.length > 0 && <div className="flex flex-wrap gap-1">{stage.standard.map(s => <Chip key={s} title={es ? "Estándar SAP" : "SAP standard"}>{s}</Chip>)}</div>}
                 <ul className="space-y-1">{sp.objs.map(o => (
@@ -281,7 +294,7 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
                 ))}</ul>
               </div>
             </Section>
-            {!functional && <Section title={es ? "Actividades" : "Activities"} count={sp.acts.length}>
+            {!functional && <Section title={es ? "Actividades" : "Activities"} count={sp.acts.length} done={actDone}>
               <ul className="space-y-1">{sp.acts.map(a => (
                 <li key={a.id} className="flex items-center gap-1.5 text-xs">
                   {isActDone(a) ? <CheckCircle2 size={13} className="text-emerald-500 shrink-0" /> : <Circle size={13} className="text-gray-300 shrink-0" />}
@@ -290,7 +303,7 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
                 </li>
               ))}</ul>
             </Section>}
-            <Section title={es ? "Pruebas funcionales de la etapa" : "Functional tests of the stage"} count={tests[sel]?.total}>
+            <Section title={es ? "Pruebas funcionales de la etapa" : "Functional tests of the stage"} count={tests[sel]?.total} done={testDone}>
               <ul className="space-y-1.5">{(tests[sel]?.rows ?? []).map(r => <TestRow key={r.source + r.id} row={r} es={es} busy={busy} onSave={recordResult} />)}</ul>
               {!tests[sel]?.total && <div className="text-xs text-gray-400">{es ? "Sin escenarios en esta etapa." : "No scenarios in this stage."}</div>}
             </Section>
