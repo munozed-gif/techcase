@@ -126,7 +126,7 @@ Rules:
 - 4 to 10 stages in business order, from the trigger of the process to its end (including the return / response flows).
 - Each stage is one functional step a functional consultant recognises. Name it with business words, not object names.
 - "lanes": the lane ids that take part in the stage; "steps": what happens in each lane in that stage (one short sentence each).
-- Link the facts of the sources only: "requirements" = REQ ids, "objects" = exact object names from the list, "activities" = task numbers from the list, "scenarios" = scenario ids from the matrix. Every requirement, object and scenario should appear in at least one stage; leave out what does not belong to the flow (e.g. housekeeping objects).
+- Link the facts of the sources only: "requirements" = REQ ids, "objects" = exact object names from the list, "activities" = task numbers from the list, "scenarios" = scenario ids from the test scenarios and the scenario test plan (the plan is the checklist of the technical tests report: place each of its scenarios in the stage it tests). Every requirement, object and scenario should appear in at least one stage; leave out what does not belong to the flow (e.g. housekeeping objects).
 - "standard": standard SAP elements used in the stage (transactions, apps, PPF, BOPF / business objects, standard tables, services) — only those the specification names or implies.
 - "questions": open questions of the list that affect the stage (ids).
 - "external": true when the stage happens mostly outside SAP.
@@ -146,6 +146,9 @@ ${inp.activities.map(a => `#${a.task_no} [${a.phase ?? ""}] ${a.title}`).join("\
 
 TEST SCENARIOS:
 ${inp.scenarios.map(s => `${s.id} ${s.title} → ${s.expected} (${s.refs})`).join("\n") || "(none)"}
+
+SCENARIO TEST PLAN (${inp.planScenarios.length}):
+${inp.planScenarios.map(s => `${s.id} ${s.title} → ${s.expected} [${s.requirements.join(", ")}]`).join("\n") || "(none)"}
 
 OPEN QUESTIONS:
 ${inp.questions.map(q => `${q.id} ${q.text}`).join("\n") || "(none)"}
@@ -181,7 +184,7 @@ export function normalizeStages(stages, inp, lanes) {
   const reqIds = new Set(inp.requirements.map(r => r.id));
   const objNames = new Map(inp.objects.map(o => [o.name.toUpperCase(), o.name]));
   const taskNos = new Set(inp.activities.map(a => a.task_no));
-  const scnIds = new Set(inp.scenarios.map(s => s.id));
+  const scnIds = new Set([...inp.scenarios, ...(inp.planScenarios ?? [])].map(s => String(s.id).toUpperCase()));
   const qIds = new Set(inp.questions.map(q => q.id));
   return arr(stages).filter(s => s && s.title).map((s, i) => {
     const steps = {};
