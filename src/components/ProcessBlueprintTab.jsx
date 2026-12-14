@@ -10,7 +10,7 @@ import { callClaude } from "../lib/utils.js";
 import {
   storedProcess, loadProcessInputs, generateProcessBlueprint, saveProcessBlueprint, processCoverage,
   stageProgress, isObjDone, isActDone, DEFAULT_LANES,
-  saveScenarioResult, planScenariosByStage, requirementStatus, stageTests, generateProcessDocument, RESULT_KEYS, RESULT_LABEL,
+  planScenariosByStage, requirementStatus, stageTests, generateProcessDocument, RESULT_LABEL,
 } from "../lib/processBlueprint.js";
 
 const RESULT_TONE = {
@@ -21,18 +21,19 @@ const ResultIcon = ({ r }) => r === "ok" ? <CheckCircle2 size={13} className="te
   : r === "blocked" ? <PauseCircle size={13} className="text-amber-500 shrink-0" />
   : r === "na" ? <MinusCircle size={13} className="text-gray-400 shrink-0" /> : <Circle size={13} className="text-gray-300 shrink-0" />;
 
-function TestRow({ row, es, onSave, busy }) {
+// Read-only: results are recorded only on the technical tests report (by the functional consultant / customer).
+function TestRow({ row, es }) {
   const RL = RESULT_LABEL(es);
-  const [comment, setComment] = useState(row.comment ?? "");
   const [open, setOpen] = useState(false);
-  useEffect(() => { setComment(row.comment ?? ""); }, [row.comment]);
   return (
     <li className="rounded-lg border border-gray-100 dark:border-white/10 p-2">
       <div className="flex items-start gap-1.5 text-xs cursor-pointer" onClick={() => setOpen(o => !o)}>
         <ResultIcon r={row.result} />
         <span className="font-mono font-semibold shrink-0">{row.id}</span>
         <span className="text-gray-700 dark:text-gray-200 flex-1">{row.title}</span>
-        {row.result && <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${RESULT_TONE[row.result]}`}>{RL[row.result]}</span>}
+        {row.result
+          ? <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${RESULT_TONE[row.result] ?? RESULT_TONE.na}`}>{RL[row.result] ?? row.result}</span>
+          : <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-500 dark:bg-white/10 dark:text-gray-400">{es ? "Sin resultado" : "No result"}</span>}
       </div>
       {open && (
         <div className="mt-2 pl-5 space-y-1.5 text-[11px] text-gray-600 dark:text-gray-300">
@@ -40,20 +41,11 @@ function TestRow({ row, es, onSave, busy }) {
           {(row.steps ?? []).length > 0 && <ol className="list-decimal pl-4">{row.steps.map((st, i) => <li key={i}>{st}</li>)}</ol>}
           <div><b>{es ? "Resultado esperado" : "Expected"}:</b> {row.expected}</div>
           {row.dataStatus && <div className="text-amber-700 dark:text-amber-300"><b>{es ? "Estado de los datos" : "Data status"}:</b> {row.dataStatus}</div>}
-          {row.at && <div className="text-gray-400">{row.name} · {new Date(row.at).toLocaleString()}</div>}
-          {row.source === "spec" ? (
-            <div className="space-y-1.5 pt-1">
-              <textarea rows={2} value={comment} onChange={e => setComment(e.target.value)} placeholder={es ? "Observaciones (documentos usados, incidencias…)" : "Observations (documents used, issues…)"}
-                className="w-full rounded-md border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-800 px-2 py-1 text-xs" />
-              <div className="flex flex-wrap gap-1">
-                {RESULT_KEYS.map(k => (
-                  <button key={k} disabled={busy} onClick={() => onSave(row.id, k, comment)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-medium border ${row.result === k ? RESULT_TONE[k] + " border-transparent" : "border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5"}`}>{RL[k]}</button>
-                ))}
-                {row.result && <button disabled={busy} onClick={() => onSave(row.id, null, "")} className="px-2 py-1 rounded-md text-[11px] text-gray-500 hover:underline">{es ? "Quitar resultado" : "Clear result"}</button>}
-              </div>
-            </div>
-          ) : <div className="italic text-gray-400">{es ? "Escenario del plan de pruebas: el resultado se registra en el informe de pruebas." : "Test plan scenario: the result is recorded on the test report."}</div>}
+          {row.result
+            ? <div className="text-gray-500">{es ? "Registrado en el informe de pruebas" : "Recorded on the test report"}{row.name ? ` ${es ? "por" : "by"} ${row.name}` : ""}{row.at ? ` · ${new Date(row.at).toLocaleDateString()}` : ""}{row.comment ? ` — ${row.comment}` : ""}</div>
+            : <div className="italic text-gray-400">{row.source === "spec" && !row.inPlan
+                ? (es ? "Aún no está en el plan de pruebas por escenarios: al generarlo pasa al informe de pruebas, donde el funcional registra el resultado." : "Not in the scenario test plan yet: once generated it goes to the test report, where the functional records the result.")
+                : (es ? "El resultado se registra en el informe de pruebas." : "The result is recorded on the test report.")}</div>}
         </div>
       )}
     </li>
@@ -166,11 +158,7 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
     catch (e) { setErr(e.message); } finally { setBusy(false); }
   }
 
-  async function recordResult(id, result, comment) {
-    setBusy(true); setErr(null);
-    try { await saveScenarioResult({ caseId: caseData.id, settings, setSettingEntry, scenarioId: id, result, comment, by: auth?.user?.id, byName: auth?.profile?.full_name ?? "" }); }
-    catch (e) { setErr(e.message); } finally { setBusy(false); }
-  }
+
 
   async function makeDoc(save) {
     setBusy(true); setErr(null); setDocMsg(null);
@@ -337,7 +325,7 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
             </Section>}
             <Section title={es ? "Pruebas funcionales de la etapa" : "Functional tests of the stage"} count={tests[sel]?.total} tone={tone(tst?.total, testDone, tst?.fail)}
               summary={tst?.total ? `${tst.ok} ${es ? "de" : "of"} ${tst.total} ${es ? "satisfactorias" : "passed"}${tst.fail ? ` · ${tst.fail} ${es ? "con falla" : "failed"}` : ""}` : null}>
-              <ul className="space-y-1.5">{(tests[sel]?.rows ?? []).map(r => <TestRow key={r.source + r.id} row={r} es={es} busy={busy} onSave={recordResult} />)}</ul>
+              <ul className="space-y-1.5">{(tests[sel]?.rows ?? []).map(r => <TestRow key={r.source + r.id} row={r} es={es} />)}</ul>
               {!tests[sel]?.total && <div className="text-xs text-gray-400">{es ? "Sin escenarios en esta etapa." : "No scenarios in this stage."}</div>}
             </Section>
           </div>

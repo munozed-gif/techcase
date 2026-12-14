@@ -7,6 +7,7 @@
 // activities (one per scenario) are built from that answer.
 import { supabase } from "./supabase.js";
 import { docLanguageFor } from "./specHours.js";
+import { parseScenarioRows } from "./specScenarios.js";
 
 // Settings → SAP MCP ADT Policy → Technical tests (sap_impl_policy).
 export const TEST_PLAN_DEFAULTS = { test_plan_max_scenarios: 60, test_plan_max_tokens: 24000, test_plan_spec_chars: 30000 };
@@ -78,6 +79,7 @@ AS-BUILT PREVAILS: the specification and its requirements may still describe an 
 FUNCTIONAL ONLY: what the functional consultant / key user checks in the business screens and data. Leave out technical checks (code, classes, enhancement mechanism, ABAP language version, package, naming, Code Inspector, appends, transport requests): they belong to the technical tests. ${phaseKey === "user_test" ? "Tests in the QA system after the transport belong here." : "Repeating the tests in QA after the transport belongs to the user tests, not here."} Requirements about people, dates, approvals, estimates, change requests or documentation are not tested: mark them "not_testable".
 SCOPE: when the specification reduced the scope (e.g. a requirement text says "(actualizado por …; antes: …)" or "fuera de alcance"), the requirements of the removed scope are not tested: mark them "out_of_scope" in the coverage.
 Do NOT test what the specification puts out of scope. Never invent requirements; each scenario names the requirement ids it covers. Use the concrete test data that the sources give (document numbers, locations, values); when a scenario needs data that is not given, describe the data to look for (e.g. "a freight unit whose last stop has no transportation zone").
+${(() => { const m = parseScenarioRows(inp.specText); return m.length ? `SCENARIO MATRIX OF THE SPECIFICATION: keep every functional scenario of it as a scenario with the SAME id (${m[0].id}…); the process blueprint and the traceability use these ids. New scenarios you add use ids ESC-01, ESC-02…\n${m.map(x => `- ${x.id}: ${x.title} → expected: ${x.expected}${x.data ? ` (data: ${x.data})` : ""}`).join("\n")}\n` : ""; })()}
 ${inp.checklist.length && !inp.checklist.some(t => String(t.id ?? "").startsWith("ESC")) ? `The customer already received this TEST CHECKLIST in the technical tests report: keep each point that is a functional check as a scenario (same intent and expected result) and put its id in "checklist_ref"; points that are only data checks or technical checks become preconditions instead; add the other scenarios the scope needs.\n${inp.checklist.map(t => `- ${t.id}: ${t.item}${t.expected ? ` → expected: ${t.expected}` : ""}`).join("\n")}\n` : ""}
 CASE: ${caseData.title ?? ""}${caseData.area_sap ? ` · SAP area ${caseData.area_sap}` : ""}
 ${caseData.description ? `Description: ${String(caseData.description).slice(0, 1500)}\n` : ""}

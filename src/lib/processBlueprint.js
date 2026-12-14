@@ -12,26 +12,14 @@
 import { supabase } from "./supabase.js";
 import { docLanguageFor } from "./specHours.js";
 import { storedTestPlan, saveCaseDocument } from "./functionalTestPlan.js";
+import { parseScenarioRows } from "./specScenarios.js";
 
 export const PROCESS_KEY = "sap_process_blueprint";
 
 const parseNotes = v => { try { return typeof v === "string" ? JSON.parse(v) : (v ?? {}); } catch { return {}; } };
 const clip = (s, n) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
-// Rows of the "| TP-01 | scenario | data | expected | refs |" tables of a markdown specification.
-export function parseScenarioRows(md) {
-  const out = [], seen = new Set();
-  for (const line of String(md ?? "").split("\n")) {
-    const m = line.match(/^\s*\|\s*\**((?:TP|ESC|CP)-?\d+[a-z]?)\**\s*\|(.*)\|\s*$/i);
-    if (!m) continue;
-    const id = m[1].toUpperCase();
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const cells = m[2].split("|").map(c => c.trim());
-    out.push({ id, title: clip(cells[0], 200), data: clip(cells[1], 300), expected: clip(cells[2], 300), refs: clip(cells[3], 200) });
-  }
-  return out;
-}
+export { parseScenarioRows };
 
 // REQ → blueprint objects, from the traceability of the approved spec: reqCoverage[spec].items[].where names the
 // objects by their number in the "Objetos técnicos" table ("objetos 10, 11") or by name.
@@ -104,8 +92,9 @@ export async function loadProcessInputs(caseId, settings, uiLang) {
   const planScenarios = (tp?.plan?.scenarios ?? []).filter(x => x?.id && x.title).map(x => ({
     id: String(x.id), title: clip(x.title, 200), expected: clip(x.expected, 400), test_data: clip(x.test_data, 300),
     requirements: (x.requirements ?? []).map(String), steps: (x.steps ?? []).map(t => clip(t, 200)).slice(0, 12) }));
+  // The technical tests report is the ONLY record of test results (the functional / customer records them there).
   let report = null;
-  if (planScenarios.length) {
+  {
     const { data: reps } = await supabase.from("tech_test_reports").select("status, test_results, created_at").eq("case_id", caseId)
       .neq("status", "revoked").order("created_at", { ascending: false }).limit(10);
     const rep = (reps ?? []).find(r => r.test_results?.items?.length) ?? null;
@@ -272,20 +261,14 @@ export const RESULT_LABEL = es => (es
   ? { ok: "Satisfactorio", fail: "No satisfactorio", blocked: "Bloqueado", na: "No probado" }
   : { ok: "Satisfactory", fail: "Not satisfactory", blocked: "Blocked", na: "Not tested" });
 
-// Records the result of a scenario of the specification matrix (CP-xx / TP-xx) run from the Process tab.
-export async function saveScenarioResult({ caseId, settings, setSettingEntry, scenarioId, result, comment, by, byName }) {
-  const prev = storedProcess(settings, caseId) ?? {};
-  const results = { ...(prev.results ?? {}) };
-  if (!result) delete results[scenarioId];
-  else results[scenarioId] = { result, comment: String(comment ?? "").slice(0, 1000), by: by ?? null, name: byName ?? "", at: new Date().toISOString() };
-  await setSettingEntry(PROCESS_KEY, caseId, { ...prev, results });
-  return results;
-}
 
 // Scenarios of the scenario test plan placed in the stage that shares the most requirements with them.
 export function planScenariosByStage(stages, inp) {
   const out = (stages ?? []).map(() => []);
+  // Plan scenarios that keep a spec matrix id (CP-xx) are shown on that scenario's own row, not twice.
+  const specIds = new Set((stages ?? []).flatMap(st => st.scenarios ?? []));
   for (const sc of inp?.planScenarios ?? []) {
+    if (specIds.has(sc.id)) continue;
     let best = -1, bestN = 0;
     (stages ?? []).forEach((st, i) => {
       const n = sc.requirements.filter(r => (st.requirements ?? []).includes(r)).length;
@@ -296,13 +279,16 @@ export function planScenariosByStage(stages, inp) {
   return out;
 }
 
-// Test status of a stage: spec scenarios with results recorded here, plan scenarios with the report results.
+// Test status of a stage, READ-ONLY: the results come from the technical tests report (the only record).
+// Spec matrix scenarios (CP-xx) take the result of the report point with the same id (the plan keeps these ids).
 export function stageTests(stage, stored, planScns, inp) {
   const rows = [
     ...(stage.scenarios ?? []).map(id => {
       const s = inp?.scenarios?.find(x => x.id === id);
-      const r = stored?.results?.[id];
-      return { id, source: "spec", title: s?.title ?? "", data: s?.data ?? "", expected: s?.expected ?? "", dataStatus: s?.refs ?? "", result: r?.result ?? null, comment: r?.comment ?? "", name: r?.name ?? "", at: r?.at ?? null };
+      const ps = inp?.planScenarios?.find(x => x.id === id);
+      const r = inp?.report?.items?.[id];
+      return { id, source: "spec", inPlan: !!ps, title: s?.title ?? ps?.title ?? "", data: s?.data || ps?.test_data || "", expected: s?.expected || ps?.expected || "", steps: ps?.steps ?? [],
+        dataStatus: s?.refs ?? "", result: r?.result ?? null, comment: r?.comment ?? "", name: r ? inp.report.name : "", at: r ? inp.report.at : null };
     }),
     ...(planScns ?? []).map(s => {
       const r = inp?.report?.items?.[s.id];
