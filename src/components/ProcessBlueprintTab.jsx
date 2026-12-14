@@ -67,6 +67,7 @@ const LANE_TONE = [
   "bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800",
   "bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800",
 ];
+const LANE_TINT = ["rgba(14,165,233,0.14)", "rgba(59,130,246,0.14)", "rgba(139,92,246,0.14)", "rgba(245,158,11,0.14)", "rgba(16,185,129,0.14)"];
 const isCustom = n => /^(Z|Y|\/Z|\/Y)/i.test(String(n ?? ""));
 const list = s => String(s ?? "").split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
 
@@ -230,7 +231,7 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
           <table className="border-separate border-spacing-0 min-w-full">
             <thead>
               <tr>
-                <th className="sticky left-0 z-10 bg-white dark:bg-gray-900 w-36 min-w-[9rem] p-2 text-left text-[11px] font-semibold text-gray-500 border-b border-gray-200 dark:border-white/10">{es ? "Carril / etapa" : "Lane / stage"}</th>
+                <th className="sticky left-0 z-20 bg-white dark:bg-gray-900 shadow-[4px_0_6px_-4px_rgba(0,0,0,0.25)] w-36 min-w-[9rem] p-2 text-left text-[11px] font-semibold text-gray-500 border-b border-gray-200 dark:border-white/10">{es ? "Carril / etapa" : "Lane / stage"}</th>
                 {stages.map((s, i) => (
                   <th key={s.id + i} onClick={() => setSel(sel === i ? null : i)}
                     className={`min-w-[13rem] max-w-[16rem] p-2 text-left align-top cursor-pointer border-b border-l border-gray-200 dark:border-white/10 ${sel === i ? "bg-blue-50 dark:bg-blue-900/30" : "hover:bg-gray-50 dark:hover:bg-white/5"}`}>
@@ -251,7 +252,11 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
             <tbody>
               {lanes.map((l, li) => (
                 <tr key={l.id}>
-                  <td className={`sticky left-0 z-10 p-2 text-xs font-semibold text-gray-800 dark:text-gray-100 border-b border-gray-200 dark:border-white/10 ${LANE_TONE[li % LANE_TONE.length]} border-r`}>{l.name}</td>
+                  <td style={{ backgroundImage: `linear-gradient(${LANE_TINT[li % LANE_TINT.length]}, ${LANE_TINT[li % LANE_TINT.length]})` }}
+                    className="sticky left-0 z-20 p-2 w-36 min-w-[9rem] text-xs font-semibold text-gray-800 dark:text-gray-100 bg-white dark:bg-gray-900 border-b border-r border-gray-200 dark:border-white/10 shadow-[4px_0_6px_-4px_rgba(0,0,0,0.25)]">
+                    {/* Opaque base colour + translucent lane tint, so the stages scroll under it without showing through. */}
+                    {l.name}
+                  </td>
                   {stages.map((s, i) => {
                     const txt = s.steps?.[l.id];
                     return (
