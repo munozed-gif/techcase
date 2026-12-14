@@ -165,14 +165,19 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
               </div>
               <ul className="space-y-1">
                 {askable.filter(q => areaOf(q) === x.area).map(q => (
-                  <li key={q.id} className="flex items-start gap-2 text-xs bg-white border border-gray-100 dark:bg-gray-900/70 dark:border-white/10 rounded-lg px-2 py-1.5">
-                    <span className="font-mono font-semibold text-gray-500 dark:text-white/50 flex-shrink-0">{q.id}</span>
-                    <span className={`px-1 py-0.5 rounded border text-[10px] font-semibold flex-shrink-0 ${STATUS_CLS[q.status] ?? STATUS_CLS.open}`}>{statusTxt(q.status)}</span>
-                    <span className="flex-1 text-gray-700 dark:text-white/85"><QRefText text={q.text} />{q.assumption ? <span className="block text-[11px] text-gray-500 dark:text-white/50 mt-0.5">{L('Assumption', 'Supuesto')}: <QRefText text={q.assumption} /></span> : null}</span>
-                    {canEdit && <span className="flex flex-col gap-1 flex-shrink-0">
-                      <button onClick={() => { setAreaFilter(x.area); startAnswer(q); }} className="px-1.5 py-0.5 text-[10px] rounded border border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-white/15 dark:text-white/70 dark:hover:bg-white/5">{L('Answer', 'Responder')}</button>
-                      {q.assumption?.trim() && <button onClick={() => { setAreaFilter(x.area); startConfirm(q); }} className="px-1.5 py-0.5 text-[10px] rounded border border-violet-200 text-violet-700 hover:bg-violet-50 dark:border-violet-400/40 dark:text-violet-300 dark:hover:bg-violet-500/10 whitespace-nowrap">{L('Confirm assumption', 'Confirmar supuesto')}</button>}
-                    </span>}
+                  <li key={q.id} className="text-xs bg-white border border-gray-100 dark:bg-gray-900/70 dark:border-white/10 rounded-lg overflow-hidden">
+                    <div className="flex flex-wrap items-center gap-2 px-2 py-1.5 border-b border-gray-100 dark:border-white/10 bg-gray-50/70 dark:bg-white/[0.03]">
+                      <span className="font-mono font-semibold text-gray-500 dark:text-white/50">{q.id}</span>
+                      <span className={`px-1 py-0.5 rounded border text-[10px] font-semibold ${STATUS_CLS[q.status] ?? STATUS_CLS.open}`}>{statusTxt(q.status)}</span>
+                      {canEdit && <span className="ml-auto flex flex-wrap gap-1">
+                        <button onClick={() => { setAreaFilter(x.area); startAnswer(q); }} className="px-1.5 py-0.5 text-[10px] rounded border border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-white/15 dark:text-white/70 dark:hover:bg-white/5">{L('Answer', 'Responder')}</button>
+                        {q.assumption?.trim() && <button onClick={() => { setAreaFilter(x.area); startConfirm(q); }} className="px-1.5 py-0.5 text-[10px] rounded border border-violet-200 text-violet-700 hover:bg-violet-50 dark:border-violet-400/40 dark:text-violet-300 dark:hover:bg-violet-500/10 whitespace-nowrap">{L('Confirm assumption', 'Confirmar supuesto')}</button>}
+                      </span>}
+                    </div>
+                    <div className="px-2.5 py-2 text-gray-700 dark:text-white/85 leading-relaxed">
+                      <QRefText text={q.text} />
+                      {q.assumption ? <div className="mt-1.5 pt-1.5 border-t border-dashed border-gray-200 dark:border-white/10 text-[11px] text-gray-500 dark:text-white/55"><span className="font-semibold">{L('Assumption', 'Supuesto')}:</span> <QRefText text={q.assumption} /></div> : null}
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -212,10 +217,9 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
           <div className="space-y-1.5">
             {shown.map(q => (
               <div key={q.id} id={`q-${q.id}`} className={`p-2 rounded-lg border text-xs scroll-mt-24 transition-shadow ${q.status === 'discarded' ? 'bg-gray-50 border-gray-100 opacity-70' : 'border-gray-100'} ${flash === q.id ? 'ring-2 ring-violet-400 shadow-md' : ''}`}>
-                <div className="flex items-start gap-2">
-                  <span className="font-mono font-semibold text-gray-500 w-11 flex-shrink-0 pt-1">{q.id}</span>
-                  <div className="flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 pb-1.5 border-b border-gray-100 dark:border-white/10">
+                      <span className="font-mono font-semibold text-gray-500">{q.id}</span>
                       <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${STATUS_CLS[q.status] ?? STATUS_CLS.open}`}>{statusTxt(q.status)}</span>
                       {canEdit && q.status === 'open'
                         ? <select value={q.kind} onChange={e => upd(q.id, { kind: e.target.value })} className="px-1 py-0.5 border border-gray-200 rounded bg-white text-[11px]">
@@ -229,6 +233,17 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
                           </select>
                         : <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${areaCls(areaOf(q))}`}>{qAreaName(areaOf(q), lang)}</span>}
                       {q.affects?.length > 0 && <span className="text-[11px] text-gray-500">{L('Affects', 'Afecta')}: <QRefText text={q.affects.join(', ')} /></span>}
+                  {canEdit && answerFor !== q.id && (
+                    <span className="ml-auto flex flex-wrap items-center gap-1">
+                      {(q.status === 'open' || q.status === 'acknowledged')
+                        ? <>
+                            <button onClick={() => startAnswer(q)} className="px-1.5 py-0.5 text-[10px] rounded border border-gray-200 text-gray-600 hover:bg-gray-50">{L('Answer', 'Responder')}</button>
+                            {q.assumption?.trim() && <button onClick={() => startConfirm(q)} title={L('Use the assumption as the answer (records who confirmed it)', 'Usar el supuesto como respuesta (registra quién lo confirmó)')}
+                              className="px-1.5 py-0.5 text-[10px] rounded border border-violet-200 text-violet-700 hover:bg-violet-50 whitespace-nowrap">{L('Confirm assumption', 'Confirmar supuesto')}</button>}
+                          </>
+                        : <button title={L('Reopen', 'Reabrir')} onClick={() => upd(q.id, { status: 'open', answer: null, reason: null })} className="p-1 text-gray-400 hover:text-blue-600"><Undo2 size={13} /></button>}
+                    </span>
+                  )}
                     </div>
                     {canEdit && q.status === 'open'
                       ? <>
@@ -288,18 +303,6 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
                         )}
                       </div>
                     )}
-                  </div>
-                  {canEdit && answerFor !== q.id && (
-                    <div className="flex flex-col gap-1 flex-shrink-0">
-                      {(q.status === 'open' || q.status === 'acknowledged')
-                        ? <>
-                            <button onClick={() => startAnswer(q)} className="px-1.5 py-0.5 text-[10px] rounded border border-gray-200 text-gray-600 hover:bg-gray-50">{L('Answer', 'Responder')}</button>
-                            {q.assumption?.trim() && <button onClick={() => startConfirm(q)} title={L('Use the assumption as the answer (records who confirmed it)', 'Usar el supuesto como respuesta (registra quién lo confirmó)')}
-                              className="px-1.5 py-0.5 text-[10px] rounded border border-violet-200 text-violet-700 hover:bg-violet-50 whitespace-nowrap">{L('Confirm assumption', 'Confirmar supuesto')}</button>}
-                          </>
-                        : <button title={L('Reopen', 'Reabrir')} onClick={() => upd(q.id, { status: 'open', answer: null, reason: null })} className="p-1 text-gray-400 hover:text-blue-600"><Undo2 size={13} /></button>}
-                    </div>
-                  )}
                 </div>
               </div>
             ))}
