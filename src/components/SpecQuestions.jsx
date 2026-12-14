@@ -2,7 +2,7 @@
 // consultants, answered by the customer on /questions/:token or recorded by hand.
 import { useState, useEffect, useRef, useLayoutEffect } from "react";
 import { HelpCircle, RefreshCw, Plus, Send, Copy, Check, Ban, Undo2, ChevronDown, ChevronRight, Database } from "lucide-react";
-import { usePersistedOpen, SectionHeader } from "./SpecRequirements.jsx";
+import { SectionHeader } from "./SpecRequirements.jsx";
 import { RecipientsLine } from "./CleanCoreCheckPanel.jsx";
 import { Q_KINDS, Q_KIND_LABEL, qAreaKeys, qAreaName as qAreaNameBase, areaOf as areaOfBase, askableQuestions, liveQuestions, openQuestions } from "../lib/questions.js";
 
@@ -63,7 +63,7 @@ const STATUS_CLS = {
 };
 
 export function QuestionsPanel({ questions, onChange, onExtract, loading, error, warning, areas, canEdit, state, L, lang, who, links, onSendLink, onCopyLink, onRevokeLink, copiedId, onVerifySap, sapCheck, sendCard }) {
-  const [open, setOpen] = usePersistedOpen('genctx2_questions_open', false);
+  const [open, setOpen] = useState(false);   // folded by default
   // The send card opens inside this panel: expand it and bring the card into view.
   const sendRef = useRef(null);
   useEffect(() => {
@@ -143,26 +143,6 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
         </p>
       )}
       {warning && <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1">{warning}</p>}
-      {open && byArea.length > 0 && (
-        <div className="space-y-1">
-          <p className="text-[11px] text-gray-500">{L('By area (answered / total) — filter the list, or send each area its own link with its pending questions:', 'Por área (respondidas / total) — filtra la lista, o envía a cada área su propio enlace con sus preguntas pendientes:')}</p>
-          <div className="flex flex-wrap gap-1.5">
-            {byArea.map(x => (
-              <span key={x.area} className={`inline-flex items-center rounded-lg border text-[11px] overflow-hidden ${areaCls(x.area)} ${areaFilter === x.area ? 'ring-2 ring-blue-300' : ''}`}>
-                <button onClick={() => { setAreaFilter(f => (f === x.area ? null : x.area)); setOpen(true); }} className="px-2 py-1 font-semibold inline-flex items-center gap-1"
-                  title={L(`${x.total - x.n} of ${x.total} answered · ${x.n} pending`, `${x.total - x.n} de ${x.total} respondidas · ${x.n} pendientes`)}>
-                  {x.n === 0 && <Check size={11} />}{qAreaName(x.area, lang)} · {x.total - x.n}/{x.total}
-                </button>
-                {canEdit && x.n > 0 && (
-                  <button onClick={() => onSendLink(x.area)} title={L(`Send the ${x.n} unanswered ${qAreaName(x.area, lang)} questions`, `Enviar las ${x.n} preguntas sin responder de ${qAreaName(x.area, lang)}`)}
-                    className="px-1.5 py-1 border-l border-current/20 hover:bg-white/60 inline-flex items-center gap-1"><Send size={11} />{L(`Link (${x.n} pending)`, `Enlace (${x.n} pend.)`)}</button>
-                )}
-              </span>
-            ))}
-            {areaFilter && <button onClick={() => setAreaFilter(null)} className="text-[11px] underline text-gray-500">{L('Show all', 'Ver todas')}</button>}
-          </div>
-        </div>
-      )}
       {open && askable.length > 0 && (
         <div className="rounded-lg border border-gray-100 bg-gray-50/60 dark:bg-white/[0.04] dark:border-white/10 p-2.5 space-y-2.5">
           <button type="button" onClick={() => tog('pend')} className="w-full flex items-center gap-1.5 text-left">
@@ -187,8 +167,8 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
                         {isK(`pq:${q.id}`) ? <ChevronDown size={12} /> : <ChevronRight size={12} />}{q.id}</button>
                       <span className={`px-1 py-0.5 rounded border text-[10px] font-semibold ${STATUS_CLS[q.status] ?? STATUS_CLS.open}`}>{statusTxt(q.status)}</span>
                       {canEdit && <span className="ml-auto flex flex-wrap gap-1">
-                        <button onClick={() => { setAreaFilter(x.area); startAnswer(q); }} className="px-1.5 py-0.5 text-[10px] rounded border border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-white/15 dark:text-white/70 dark:hover:bg-white/5">{L('Answer', 'Responder')}</button>
-                        {q.assumption?.trim() && <button onClick={() => { setAreaFilter(x.area); startConfirm(q); }} className="px-1.5 py-0.5 text-[10px] rounded border border-violet-200 text-violet-700 hover:bg-violet-50 dark:border-violet-400/40 dark:text-violet-300 dark:hover:bg-violet-500/10 whitespace-nowrap">{L('Confirm assumption', 'Confirmar supuesto')}</button>}
+                        <button onClick={() => startAnswer(q)} className="px-1.5 py-0.5 text-[10px] rounded border border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-white/15 dark:text-white/70 dark:hover:bg-white/5">{L('Answer', 'Responder')}</button>
+                        {q.assumption?.trim() && <button onClick={() => startConfirm(q)} className="px-1.5 py-0.5 text-[10px] rounded border border-violet-200 text-violet-700 hover:bg-violet-50 dark:border-violet-400/40 dark:text-violet-300 dark:hover:bg-violet-500/10 whitespace-nowrap">{L('Confirm assumption', 'Confirmar supuesto')}</button>}
                       </span>}
                     </div>
                     {!isK(`pq:${q.id}`) && <button type="button" onClick={() => tog(`pq:${q.id}`)} className="w-full text-left px-2.5 py-1.5 text-gray-500 dark:text-white/55 truncate">{preview(q.text)}</button>}
@@ -204,8 +184,13 @@ export function QuestionsPanel({ questions, onChange, onExtract, loading, error,
         </div>
       )}
       {open && (links ?? []).length > 0 && (
-        <div className="space-y-1">
-          {links.map(l => {
+        <div className="rounded-lg border border-gray-200 dark:border-white/10 p-2 space-y-1">
+          <button type="button" onClick={() => tog('links')} className="w-full flex items-center gap-1.5 text-left">
+            {isK('links') ? <ChevronDown size={13} className="text-gray-400" /> : <ChevronRight size={13} className="text-gray-400" />}
+            <span className="text-[11px] font-semibold text-gray-600 dark:text-white/60 uppercase tracking-wide">{L('Links sent', 'Enlaces enviados')} · {links.length}</span>
+            {links.some(l => l.status === 'pending') && <span className="ml-auto text-[11px] text-blue-700 dark:text-blue-300">{L(`${links.filter(l => l.status === 'pending').length} waiting for the customer`, `${links.filter(l => l.status === 'pending').length} esperando al cliente`)}</span>}
+          </button>
+          {isK('links') && links.map(l => {
             const n = Object.keys(l.answers ?? {}).length;
             return (
               <div key={l.id} className="flex flex-wrap items-center gap-2 text-[11px] px-2 py-1.5 rounded-lg bg-gray-50 border border-gray-100">
