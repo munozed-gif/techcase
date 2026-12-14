@@ -139,8 +139,10 @@ export default function ProcessBlueprintTab({ caseData, auth, lang, model }) {
   const stages = stored?.stages ?? [];
   const cov = useMemo(() => (inp && stages.length ? processCoverage(stages, inp) : null), [inp, stages]);
   const prog = useMemo(() => (inp ? stages.map(s => stageProgress(s, inp)) : []), [inp, stages]);
-  // A stage is ready (green) when everything needed to run that step is done: all its objects built and activities completed.
-  const ready = prog.map(p => !!p && p.total > 0 && p.done === p.total);
+  // A stage is ready (green) when everything needed to run that step is done: all its objects built, its activities
+  // completed and every requirement of the stage covered (the objects traced to it in the spec built).
+  const ready = prog.map((p, i) => !!p && p.total > 0 && p.done === p.total
+    && (stages[i]?.requirements ?? []).every(id => requirementStatus(id, stages[i], inp).covered));
   const byStage = useMemo(() => planScenariosByStage(stages, inp), [stages, inp]);
   const tests = useMemo(() => (inp ? stages.map((s, i) => stageTests(s, stored, byStage[i], inp)) : []), [inp, stages, stored, byStage]);
   const tTot = useMemo(() => {
