@@ -481,12 +481,20 @@ function CustomerUsers({ customer, canManage, partnerName }) {
 
 function CustomersTab({ partner, canManage, onChanged, auth }) {
   const [rows, setRows] = useState(null);
-  const [sapFor, setSapFor] = useState(null);
-  const [slaFor, setSlaFor] = useState(null);
-  const { lang: slaLang } = useT();
   const [editing, setEditing] = useState(null);   // customer row or {} for new
-  const [openId, setOpenId] = useState(null);
-  const [statusId, setStatusId] = useState(null);   // customer whose status (all its projects) is open
+  const { lang } = useT();
+  const L = (en, es) => (lang === "es" ? es : en);
+  // Customer cards and their sections (users, SAP, status, SLA) start folded; what is open is kept for the session.
+  const readSet = k => { try { return new Set(JSON.parse(sessionStorage.getItem(k) ?? "[]")); } catch { return new Set(); } };
+  const [openCust, setOpenCust] = useState(() => readSet("partner_customers_open"));
+  const [openSec, setOpenSec] = useState(() => readSet("partner_customer_sections_open"));
+  const flip = (setter, k) => id => setter(prev => {
+    const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id);
+    try { sessionStorage.setItem(k, JSON.stringify([...n])); } catch {}
+    return n;
+  });
+  const toggleCust = flip(setOpenCust, "partner_customers_open");
+  const toggleSec = flip(setOpenSec, "partner_customer_sections_open");
   const [nonce, setNonce] = useState(0);
   const [projectsBy, setProjectsBy] = useState({});
 
@@ -516,53 +524,76 @@ function CustomersTab({ partner, canManage, onChanged, auth }) {
       {canManage && (
         <div className="flex justify-end">
           <button onClick={() => setEditing({})} className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl px-4 py-2 text-sm">
-            <Plus size={15} />New customer
+            <Plus size={15} />{L("New customer", "Nuevo cliente")}
           </button>
         </div>
       )}
       {!active.length && <EmptyState Icon={Building2} title="No customers yet" subtitle="Add the companies you work for, then create their projects." />}
-      {active.map(c => (
-        <div key={c.id} className="bg-white rounded-2xl border border-gray-200">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-4">
-            <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center flex-shrink-0"><Building2 size={18} /></div>
-            {/* the name keeps at least 10rem; on a phone the actions wrap to the next line */}
-            <div className="flex-1 min-w-[10rem]">
-              <div className="font-semibold text-gray-900 truncate">{c.name}</div>
-              <div className="text-xs text-gray-500 truncate">
-                {[c.industry, c.country, c.contact_name, `${projectsBy[c.id] ?? 0} project(s)`].filter(Boolean).join(" · ")}
+      {active.map(c => {
+        const open = openCust.has(c.id);
+        const nProj = projectsBy[c.id] ?? 0;
+        const sections = [
+          { id: "users", Icon: Users, label: L("Users", "Usuarios"),
+            body: () => <CustomerUsers customer={c} canManage={canManage} partnerName={partner.name} /> },
+          { id: "sap", Icon: Server, label: L("SAP systems", "Sistemas SAP"),
+            body: () => (
+              <div>
+                <p className="text-xs text-gray-500 mb-3">
+                  {L(`Development / sandbox systems of this customer. Your plan allows ${fmtLimit(partner.limits?.maxSapEnvs, "count").toLowerCase()} SAP environment(s) per customer${partner.limits?.projectVpn ? "" : "; per-project VPNs need the Pro plan"}.`,
+                     `Sistemas de desarrollo / sandbox de este cliente. Tu plan permite ${fmtLimit(partner.limits?.maxSapEnvs, "count").toLowerCase()} ambiente(s) SAP por cliente${partner.limits?.projectVpn ? "" : "; las VPN por proyecto requieren el plan Pro"}.`)}
+                </p>
+                <SapIntegrationPanel clientId={c.id} auth={auth} editable={canManage} />
               </div>
+            ) },
+          { id: "status", Icon: BarChart2, label: L("Status", "Estatus"),
+            hint: nProj ? null : L("No projects", "Sin proyectos"),
+            body: () => nProj ? <CustomerStatusPanel customer={c} partnerId={partner.id} auth={auth} />
+                              : <p className="text-sm text-gray-400">{L("This customer has no projects yet.", "Este cliente aún no tiene proyectos.")}</p> },
+          { id: "sla", Icon: Shield, label: "SLA", hint: c.sla ? L("Own SLA", "SLA propio") : null,
+            body: () => <CustomerSlaModal inline customer={c} lang={lang} canManage={canManage} onSaved={() => setNonce(n => n + 1)} /> },
+        ];
+        return (
+          <div key={c.id} className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+            <div className="flex items-center gap-3 px-4 py-3">
+              <button type="button" onClick={() => toggleCust(c.id)} className="flex-1 min-w-0 flex items-center gap-3 text-left">
+                <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center flex-shrink-0"><Building2 size={18} /></div>
+                <div className="flex-1 min-w-0">
+                  <div className="font-semibold text-gray-900 truncate">{c.name}</div>
+                  <div className="text-xs text-gray-500 truncate">
+                    {[c.industry, c.country, c.contact_name, `${nProj} ${nProj === 1 ? L("project", "proyecto") : L("projects", "proyectos")}`].filter(Boolean).join(" · ")}
+                  </div>
+                </div>
+                {open ? <ChevronUp size={18} className="text-gray-400 flex-shrink-0" /> : <ChevronDown size={18} className="text-gray-400 flex-shrink-0" />}
+              </button>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-            <button onClick={() => setOpenId(openId === c.id ? null : c.id)} className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1">
-              <Users size={13} />Users
-            </button>
-            <button onClick={() => setSapFor(c)} className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1">
-              <Server size={13} /><span className="whitespace-nowrap">SAP systems</span>
-            </button>
-            <button onClick={() => setStatusId(statusId === c.id ? null : c.id)} disabled={!projectsBy[c.id]}
-              title={projectsBy[c.id] ? undefined : (slaLang === "es" ? "Sin proyectos" : "No projects")}
-              className={`text-xs font-semibold flex items-center gap-1 ${projectsBy[c.id] ? "text-blue-600 hover:underline" : "text-gray-300 cursor-default"}`}>
-              <BarChart2 size={13} />{slaLang === "es" ? "Estatus" : "Status"}
-            </button>
-            <button onClick={() => setSlaFor(c)} className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1">
-              <Shield size={13} />SLA{c.sla ? " ★" : ""}
-            </button>
-            {canManage && <button onClick={() => setEditing(c)} className="p-1.5 text-gray-400 hover:text-gray-700"><Pencil size={14} /></button>}
-            {canManage && <button onClick={() => setArchived(c, true)} className="text-xs text-gray-400 hover:text-red-600">Archive</button>}
-            </div>
+            {open && (
+              <div className="border-t border-gray-100 p-3 space-y-2">
+                {sections.map(sec => {
+                  const key = `${c.id}:${sec.id}`;
+                  const secOpen = openSec.has(key);
+                  return (
+                    <div key={sec.id} className="rounded-xl border border-gray-200 bg-gray-50/60 overflow-hidden">
+                      <button type="button" onClick={() => toggleSec(key)} className="w-full flex items-center gap-2 px-4 py-2.5 text-left hover:bg-gray-100/60">
+                        <sec.Icon size={15} className="text-blue-600" />
+                        <span className="text-sm font-semibold text-gray-800 flex-1">{sec.label}</span>
+                        {sec.hint && <span className="text-[11px] text-gray-400">{sec.hint}</span>}
+                        {secOpen ? <ChevronUp size={16} className="text-gray-400" /> : <ChevronDown size={16} className="text-gray-400" />}
+                      </button>
+                      {secOpen && <div className="px-4 pb-4 pt-2 border-t border-gray-100 bg-white">{sec.body()}</div>}
+                    </div>
+                  );
+                })}
+                {canManage && (
+                  <div className="flex justify-end items-center gap-4 pt-1 px-1">
+                    <button onClick={() => setEditing(c)} className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-800"><Pencil size={13} />{L("Edit customer", "Editar cliente")}</button>
+                    <button onClick={() => setArchived(c, true)} className="text-xs text-gray-400 hover:text-red-600">{L("Archive", "Archivar")}</button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          {statusId === c.id && (
-            <div className="px-5 pb-4 border-t border-gray-100 pt-3">
-              <CustomerStatusPanel customer={c} partnerId={partner.id} auth={auth} />
-            </div>
-          )}
-          {openId === c.id && (
-            <div className="px-5 pb-4 border-t border-gray-100 pt-3">
-              <CustomerUsers customer={c} canManage={canManage} partnerName={partner.name} />
-            </div>
-          )}
-        </div>
-      ))}
+        );
+      })}
       {archived.length > 0 && (
         <details className="text-sm">
           <summary className="cursor-pointer text-gray-500">Archived customers ({archived.length})</summary>
@@ -576,18 +607,6 @@ function CustomersTab({ partner, canManage, onChanged, auth }) {
           </div>
         </details>
       )}
-      {slaFor && <CustomerSlaModal customer={slaFor} lang={slaLang} canManage={canManage} onClose={() => setSlaFor(null)} onSaved={() => { setSlaFor(null); setNonce(n => n + 1); }} />}
-      <Modal open={!!sapFor} onClose={() => setSapFor(null)} title={sapFor ? `SAP systems — ${sapFor.name}` : ""} wide>
-        {sapFor && (
-          <div>
-            <p className="text-xs text-gray-500 mb-3">
-              Development / sandbox systems of this customer. Your plan allows {fmtLimit(partner.limits?.maxSapEnvs, "count").toLowerCase()} SAP environment(s) per customer
-              {partner.limits?.projectVpn ? "" : "; per-project VPNs need the Pro plan"}.
-            </p>
-            <SapIntegrationPanel clientId={sapFor.id} auth={auth} editable={canManage} />
-          </div>
-        )}
-      </Modal>
       <Modal open={!!editing} onClose={() => setEditing(null)} title={editing?.id ? "Edit customer" : "New customer"} wide>
         {editing && <CustomerForm partnerId={partner.id} initial={editing.id ? editing : null}
           onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); setNonce(n => n + 1); onChanged(); }} />}
