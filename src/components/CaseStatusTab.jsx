@@ -1,14 +1,15 @@
 // Case → Status: (1) the milestones that matter to the customer, outside the activity plan, in the compiled-context
 // pipeline look; (2) the overall progress with one line per phase of the plan (moved here from the case header and the
-// Activities tab); (3) the hours report for the customer: formal document and the link by e-mail (/case-hours/:token),
-// with the same send card as the questions and the other reports.
+// Activities tab); (3) the case status report for the customer: formal document and the link by e-mail
+// (/case-hours/:token), with the same send card as the questions and the other reports. The customer sees the hours of
+// the approved proposal and only the billable hours logged.
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronRight, Clock, Copy, ExternalLink, FileText, Link2, Loader2, Mail, RefreshCw, XCircle } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { openHtml } from "../lib/openDoc.js";
 import { QuestionsSendCard } from "./QuestionsSendCard.jsx";
 import { RecipientsLine } from "./CleanCoreCheckPanel.jsx";
-import { loadCaseStatusData, caseMilestones, phaseProgress, caseHoursDocumentHtml, caseHoursEmail } from "../lib/caseStatus.js";
+import { loadCaseStatusData, caseMilestones, phaseProgress, caseHoursDocumentHtml, caseHoursEmail, customerHours } from "../lib/caseStatus.js";
 
 const fmtD = (d, es) => { try { return new Date(d).toLocaleDateString(es ? "es" : "en", { day: "numeric", month: "short", year: "numeric" }); } catch { return d; } };
 
@@ -35,6 +36,9 @@ export function CaseStatusTab({ caseData, auth, lang, activities, allActivities,
   const milestones = useMemo(() => caseMilestones({ caseData, data, activities, blueprint, transports, testPlan, lang, stageLabel }),
     [caseData, data, activities, blueprint, transports, testPlan, lang, stageLabel]);
   const progress = useMemo(() => phaseProgress({ activities, allActivities, timeEntries, phases, labelOf: phaseLabel }), [activities, allActivities, timeEntries, phases, phaseLabel]);
+  // Hours the customer sees: those of the approved proposal (else the plan's estimate), against the billable hours.
+  const approvedHours = data?.approvedHours ?? null;
+  const custEst = customerHours(progress, approvedHours);
 
   // Activities with their billable hours logged (for the document).
   const actRows = (allActivities ?? activities).map(a => ({ ...a, logged: timeEntries.filter(e => e.activity_id === a.id && e.is_billable !== false).reduce((s, e) => s + (Number(e.hours) || 0), 0) }));
@@ -47,7 +51,7 @@ export function CaseStatusTab({ caseData, auth, lang, activities, allActivities,
     setBusy("doc");
     try {
       const ctx = await context();
-      openHtml(caseHoursDocumentHtml({ caseData, milestones, progress, activities: actRows, lang, note, preparedBy: auth.profile?.full_name, ...ctx }));
+      openHtml(caseHoursDocumentHtml({ caseData, milestones, progress, activities: actRows, lang, note, preparedBy: auth.profile?.full_name, approvedHours, ...ctx }));
     } finally { setBusy(null); }
   }
   // What the customer link shows of the case as of now: the milestones and the progress (the page recomputes the hours
@@ -187,7 +191,7 @@ export function CaseStatusTab({ caseData, auth, lang, activities, allActivities,
       <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-white/10 rounded-xl p-4 space-y-3">
         <div className="flex items-center gap-2">
           <Clock size={16} className="text-blue-600" />
-          <p className="text-sm font-semibold text-gray-800 dark:text-white">{L("Hours report for the customer", "Informe de horas para el cliente")}</p>
+          <p className="text-sm font-semibold text-gray-800 dark:text-white">{L("Case status for the customer", "Estatus del caso para el cliente")}</p>
         </div>
         <textarea rows={2} value={note} onChange={e => setNote(e.target.value)} placeholder={L("Message for the customer (optional)", "Mensaje para el cliente (opcional)")}
           className="w-full rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-gray-900 p-2 text-sm" />
@@ -205,11 +209,11 @@ export function CaseStatusTab({ caseData, auth, lang, activities, allActivities,
           <QuestionsSendCard key={send.key} target={{ area: null, link: null, count: 0 }} caseData={caseData} L={L} lang={lang} areas={[]} settings={settings}
             senderName={auth.profile?.full_name ?? ""} ensureLink={createLink} onClose={() => setSend(null)} onDone={loadLinks}
             variant={{ table: "case_hours_links", path: "case-hours", rpc: "case_hours_send", Icon: Clock,
-              buildEmail: () => caseHoursEmail({ caseData, progress, milestones, lang, note, senderName: auth.profile?.full_name, platformName: settings?.platform_name }),
-              title: L("Send the hours report", "Enviar el informe de horas"),
-              subtitle: L(`Progress ${progress.overall}% · ${progress.hours} h of ${progress.estHours} h`, `Avance ${progress.overall} % · ${progress.hours} h de ${progress.estHours} h`),
-              note: L("The page shows the hours as they are at each visit (live); the milestones as they are now. Valid for 60 days.",
-                "La página muestra las horas como estén en cada visita (en vivo) y los hitos como están ahora. Vigente 60 días.") }} />
+              buildEmail: () => caseHoursEmail({ caseData, progress, milestones, lang, note, senderName: auth.profile?.full_name, platformName: settings?.platform_name, approvedHours }),
+              title: L("Send the case status", "Enviar el estatus del caso"),
+              subtitle: L(`Progress ${progress.overall}% · ${progress.hours} h of ${custEst} h${approvedHours ? " approved" : ""}`, `Avance ${progress.overall} % · ${progress.hours} h de ${custEst} h${approvedHours ? " aprobadas" : ""}`),
+              note: L("The page shows the hours, the questions and the process as they are at each visit (live); the milestones as they are now. Valid for 60 days.",
+                "La página muestra las horas, las preguntas y el proceso como estén en cada visita (en vivo) y los hitos como están ahora. Vigente 60 días.") }} />
         )}
         {links.length > 0 && (
           <div className="space-y-1">
@@ -231,7 +235,7 @@ export function CaseStatusTab({ caseData, auth, lang, activities, allActivities,
             ))}
           </div>
         )}
-        <p className="text-[11px] text-gray-400">{L("Only billable hours go to the customer. Tests run by the customer show their result, without hours.", "Al cliente solo van las horas facturables. Las pruebas que ejecuta el cliente muestran su resultado, sin horas.")}</p>
+        <p className="text-[11px] text-gray-400">{L("The customer sees the hours of the approved proposal and only the billable hours logged, without amounts. Tests run by the customer show their result, without hours.", "El cliente ve las horas de la propuesta aprobada y solo las horas facturables registradas, sin montos. Las pruebas que ejecuta el cliente muestran su resultado, sin horas.")}</p>
       </div>
     </div>
   );
