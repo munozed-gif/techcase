@@ -401,8 +401,10 @@ function CustomerUsers({ customer, canManage, partnerName }) {
                         ))}
                       </div>
                     : <span className="text-xs text-gray-400">{L("This customer has no projects yet.", "Este cliente aún no tiene proyectos.")}</span>}
-                  <p className="text-[11px] text-gray-400 mt-1">{L("They only see these projects and their cases (plus cases they created or work on).",
-                    "Solo ve estos proyectos y sus casos (además de los casos que creó o en los que participa).")}</p>
+                  <p className="text-[11px] text-gray-400 mt-1">{p.role === "project_manager"
+                    ? L("They only see these projects and all their cases.", "Solo ve estos proyectos y todos sus casos.")
+                    : L("They see these projects, but only the cases they take part in (created, reviewer, key user or assigned).",
+                        "Ve estos proyectos, pero solo los casos en los que participa (los que creó, revisa, o donde es usuario clave o está asignado).")}</p>
                 </div>
               )}
             </div>
@@ -450,7 +452,9 @@ function CustomerUsers({ customer, canManage, partnerName }) {
             {seesAll(preview.role)
               ? <p className="text-xs text-gray-500">{L("As the customer's admin, they will see every project of the customer.", "Como admin del cliente, verá todos los proyectos del cliente.")}</p>
               : <div className="text-xs">
-                  <p className="text-gray-500 mb-1">{L("Projects they will see (only these and their cases):", "Proyectos que verá (solo estos y sus casos):")}</p>
+                  <p className="text-gray-500 mb-1">{preview.role === "project_manager"
+                    ? L("Projects they will see (only these and all their cases):", "Proyectos que verá (solo estos y todos sus casos):")
+                    : L("Projects they will see (of their cases, only those they take part in):", "Proyectos que verá (de sus casos, solo aquellos en los que participe):")}</p>
                   {projects.length
                     ? <div className="flex flex-wrap gap-x-4 gap-y-1">
                         {projects.map(pr => (
