@@ -260,7 +260,34 @@ function CustomerUsers({ customer, canManage, partnerName }) {
   }, []);
   const inviteEmail = preview ? buildCustomerInviteEmail({ lang: inviteLang, to: preview.to, name: preview.name, role: preview.role,
     customerName: customer.name, partnerName, inviter, note }) : null;
-  const openInvite = (to, toRole, toName) => { setMsg(null); setNote(""); setPreview({ to, role: toRole, name: toName }); };
+  const openInvite = (to, toRole, toName) => { setMsg(null); setNote(""); setInviteProjects([...(access[to.trim().toLowerCase()] ?? [])]); setPreview({ to, role: toRole, name: toName }); };
+  // Projects each person may see (customer_project_access, by e-mail). The customer's admin sees them all.
+  const [projects, setProjects] = useState([]);
+  const [access, setAccess] = useState({}); // email → Set(project_id)
+  const [projFor, setProjFor] = useState(null); // e-mail whose project list is open
+  const [inviteProjects, setInviteProjects] = useState([]);
+  const seesAll = r => r === "admin" || r === "account_owner";
+  useEffect(() => {
+    (async () => {
+      const [{ data: pr }, { data: ac }] = await Promise.all([
+        supabase.from("projects").select("id, name, status").eq("customer_id", customer.id).order("name"),
+        supabase.from("customer_project_access").select("project_id, email").eq("customer_id", customer.id),
+      ]);
+      setProjects(pr ?? []);
+      const by = {};
+      (ac ?? []).forEach(a => { (by[a.email] ??= new Set()).add(a.project_id); });
+      setAccess(by);
+    })();
+  }, [customer.id, nonce]);
+  async function setProjectAccess(to, projectId, on) {
+    const e = to.trim().toLowerCase();
+    const { error } = on
+      ? await supabase.from("customer_project_access").insert({ customer_id: customer.id, project_id: projectId, email: e })
+      : await supabase.from("customer_project_access").delete().eq("project_id", projectId).eq("email", e);
+    if (error && error.code !== "23505") { setMsg({ kind: "error", text: errText(error) }); return false; }
+    setAccess(prev => { const n = { ...prev }; const set = new Set(n[e] ?? []); on ? set.add(projectId) : set.delete(projectId); n[e] = set; return n; });
+    return true;
+  }
   const roleLabel = r => r === "account_owner" ? L("Customer account owner", "Dueño de la cuenta del cliente") : (CUSTOMER_ROLES.find(x => x.value === r)?.label ?? r);
 
   useEffect(() => {
@@ -277,6 +304,11 @@ function CustomerUsers({ customer, canManage, partnerName }) {
       if (toName) await saveCustomerContacts(customer.id, [{ name: toName, email: to, role: toRole }]).catch(() => {});
       const { data, error } = await supabase.rpc("invite_customer_member", { p_customer: customer.id, p_email: to, p_role: toRole });
       if (error) { setMsg({ kind: "error", text: errText(error) }); return; }
+      if (!seesAll(toRole)) {
+        const have = access[to.trim().toLowerCase()] ?? new Set();
+        for (const id of inviteProjects) if (!have.has(id)) await setProjectAccess(to, id, true);
+        for (const id of have) if (!inviteProjects.includes(id)) await setProjectAccess(to, id, false);
+      }
       let mailed = false;
       if (data !== "linked") {
         try {
@@ -339,6 +371,11 @@ function CustomerUsers({ customer, canManage, partnerName }) {
                       {CUSTOMER_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
                     </select>
                   : <span className="text-xs text-gray-500">{roleLabel(p.role)}</span>}
+                {seesAll(p.role)
+                  ? <span className="text-[11px] text-gray-400">{L("Sees every project", "Ve todos los proyectos")}</span>
+                  : <button type="button" onClick={() => setProjFor(projFor === p.email ? null : p.email)} disabled={!canManage && !(access[p.email.toLowerCase()]?.size)}
+                      className="text-xs text-gray-600 dark:text-white/60 hover:underline disabled:no-underline">
+                      {L("Projects", "Proyectos")} ({access[p.email.toLowerCase()]?.size ?? 0})</button>}
                 {canManage && !p.has_access && p.invite_status !== "pending" && (
                   <button onClick={() => openInvite(p.email, p.role === "account_owner" ? "key_user" : p.role, p.full_name)} disabled={!!busy}
                     className="inline-flex items-center gap-1 text-xs text-blue-600 hover:underline disabled:opacity-50"><UserPlus size={12} />{L("Invite", "Invitar")}</button>
@@ -350,6 +387,23 @@ function CustomerUsers({ customer, canManage, partnerName }) {
                   <button onClick={() => removeContact(p.contact_id)} title={L("Remove from contacts", "Quitar de los contactos")} className="text-gray-400 hover:text-red-500"><X size={13} /></button>
                 )}
               </span>
+              {projFor === p.email && !seesAll(p.role) && (
+                <div className="basis-full pl-1 pt-1">
+                  {projects.length
+                    ? <div className="flex flex-wrap gap-x-4 gap-y-1">
+                        {projects.map(pr => (
+                          <label key={pr.id} className="inline-flex items-center gap-1.5 text-xs">
+                            <input type="checkbox" disabled={!canManage} checked={!!access[p.email.toLowerCase()]?.has(pr.id)}
+                              onChange={e => setProjectAccess(p.email, pr.id, e.target.checked)} />
+                            {pr.name}
+                          </label>
+                        ))}
+                      </div>
+                    : <span className="text-xs text-gray-400">{L("This customer has no projects yet.", "Este cliente aún no tiene proyectos.")}</span>}
+                  <p className="text-[11px] text-gray-400 mt-1">{L("They only see these projects and their cases (plus cases they created or work on).",
+                    "Solo ve estos proyectos y sus casos (además de los casos que creó o en los que participa).")}</p>
+                </div>
+              )}
             </div>
           );
         })}
@@ -392,6 +446,22 @@ function CustomerUsers({ customer, canManage, partnerName }) {
             <textarea value={note} onChange={e => setNote(e.target.value)} rows={2}
               placeholder={L("Personal note (optional): it goes in the e-mail, under the introduction", "Nota personal (opcional): va en el correo, debajo de la presentación")}
               className="w-full border border-gray-200 dark:border-white/15 rounded-lg px-3 py-2 text-sm bg-white dark:bg-gray-800" />
+            {seesAll(preview.role)
+              ? <p className="text-xs text-gray-500">{L("As the customer's admin, they will see every project of the customer.", "Como admin del cliente, verá todos los proyectos del cliente.")}</p>
+              : <div className="text-xs">
+                  <p className="text-gray-500 mb-1">{L("Projects they will see (only these and their cases):", "Proyectos que verá (solo estos y sus casos):")}</p>
+                  {projects.length
+                    ? <div className="flex flex-wrap gap-x-4 gap-y-1">
+                        {projects.map(pr => (
+                          <label key={pr.id} className="inline-flex items-center gap-1.5">
+                            <input type="checkbox" checked={inviteProjects.includes(pr.id)}
+                              onChange={e => setInviteProjects(v => e.target.checked ? [...v, pr.id] : v.filter(x => x !== pr.id))} />
+                            {pr.name}
+                          </label>
+                        ))}
+                      </div>
+                    : <span className="text-gray-400">{L("This customer has no projects yet; assign them later from the list.", "Este cliente aún no tiene proyectos; asígnalos después desde la lista.")}</span>}
+                </div>}
             <p className="text-xs text-gray-500">{L("Subject", "Asunto")}: <span className="text-gray-800 dark:text-white/85">{inviteEmail.subject}</span></p>
             <iframe title="invite-preview" srcDoc={inviteEmail.html} sandbox="" className="w-full h-[520px] rounded-xl border border-gray-200 dark:border-white/10 bg-[#0B0F1A]" />
             <p className="text-[11px] text-gray-400">{L("If this person already has an account, they get access right away and no e-mail is sent.", "Si esta persona ya tiene cuenta, obtiene acceso de inmediato y no se envía el correo.")}</p>
