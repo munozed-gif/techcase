@@ -1852,7 +1852,7 @@ function SpecificationTab({ caseData, auth, documents, addDocument, deleteDocume
       const docs = (documents ?? []).filter(d => !isGeneratedDoc(d));
       const [proj, sib] = await Promise.all([
         caseData.project_id ? supabase.from('projects').select('id, name, customer_id, client_id').eq('id', caseData.project_id).maybeSingle() : Promise.resolve({ data: null }),
-        caseData.project_id ? supabase.from('cases').select('id, title, case_ref, status').eq('project_id', caseData.project_id).neq('id', caseData.id) : Promise.resolve({ data: [] }),
+        caseData.project_id ? supabase.from('cases').select('id, title, case_ref, status, parent_case_id').eq('project_id', caseData.project_id).neq('id', caseData.id) : Promise.resolve({ data: [] }),
       ]);
       const heads = {};
       await Promise.all(docs.filter(d => /\.(docx?|pdf|xlsx?|txt|md|csv)$/i.test(d.file_name ?? '')).map(async d => {

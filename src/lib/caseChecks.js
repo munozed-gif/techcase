@@ -71,6 +71,8 @@ export function runCaseChecks({ caseData, documents, project, siblings, heads, c
   }
   for (const s of siblings ?? []) {
     if (s.id === caseData.id || CLOSED.test(s.status ?? '')) continue;
+    // A sub-case shares its parent's code and title on purpose (e.g. "TM-015 Parte 2"): not a duplicate.
+    if (s.id === caseData.parent_case_id || s.parent_case_id === caseData.id) continue;
     const sc = caseCode(s);
     const dup = (own && sc && sameCode(own, sc)) || titleSimilarity(s.title, caseData.title) >= 0.85;
     if (dup) out.push({ key: `duplicate:${s.id}`, kind: 'duplicate', severity: 'block', otherCase: s });
