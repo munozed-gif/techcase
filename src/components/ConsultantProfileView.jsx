@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { AiKeysPanel } from "./AiKeysPanel.jsx";
 import {
   Activity, BarChart2, Briefcase, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
   CreditCard, Globe, GraduationCap, Heart, Key, Mail, Pencil, Plus, Star, Trash2, Trophy, UserMinus, Users, X, Zap,
@@ -1498,11 +1499,11 @@ function ConsultantProfileView({ userId, onBack }) {
                     <Zap size={16} className={aiIsPro ? "text-violet-500" : "text-blue-500"} />
                     <span className="font-semibold text-sm text-gray-900 dark:text-white">{t('profile.ai_usage_title')}</span>
                     {aiIsPro && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-100 text-violet-700 border border-violet-200">PRO</span>}
-                    {aiHasKey && !aiIsPro && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-100 text-green-700 border border-green-200">BYOK</span>}
+                    
                   </div>
                   <span className="text-xs text-gray-400">{aiUsage?.month ?? '—'}</span>
                 </div>
-                {(aiIsPro || aiHasKey) ? (
+                {aiIsPro ? (
                   <p className="text-sm text-gray-500">{t('profile.ai_unlimited')}</p>
                 ) : (
                   <>
@@ -1520,53 +1521,13 @@ function ConsultantProfileView({ userId, onBack }) {
                   </>
                 )}
               </div>
-              {/* BYOK */}
+              {/* Own Anthropic keys (external consultants only; the server decides) */}
               <div>
                 <div className="flex items-center gap-2 mb-2">
                   <Key size={14} className="text-gray-400" />
                   <h4 className="text-sm font-semibold text-gray-900 dark:text-white">{t('profile.ai_byok_title')}</h4>
                 </div>
-                <p className="text-xs text-gray-500 mb-3">{t('profile.ai_byok_hint')}</p>
-                {aiHasKey ? (
-                  <div className="flex items-center gap-3 p-3 bg-green-50 rounded-xl border border-green-200">
-                    <span className="text-xs text-green-700 flex-1">✓ {t('profile.ai_key_saved')}</span>
-                    <button onClick={async () => {
-                      const { data: { session: s } } = await supabase.auth.getSession();
-                      await fetch('/api/save-api-key', { method: 'DELETE', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${s?.access_token ?? ''}` }, body: JSON.stringify({ user_id: auth.user.id }) });
-                      setAiHasKey(false);
-                    }} className="text-xs text-red-500 hover:text-red-700">{t('action.remove')}</button>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    <input type="password" value={aiKeyInput}
-                      onChange={e => { setAiKeyInput(e.target.value); setAiKeyError(''); setAiKeyOk(false); }}
-                      placeholder="sk-ant-api03-..."
-                      className="w-full text-sm border border-gray-200 rounded-xl px-3 py-2 bg-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-400" />
-                    {aiKeyError && <p className="text-xs text-red-500">{aiKeyError}</p>}
-                    {aiKeyOk && <p className="text-xs text-green-600">{t('profile.ai_key_saved')}</p>}
-                    <button
-                      onClick={async () => {
-                        if (!aiKeyInput.trim()) return;
-                        setAiKeySaving(true); setAiKeyError(''); setAiKeyOk(false);
-                        try {
-                          const { data: { session: s } } = await supabase.auth.getSession();
-                          const res = await fetch('/api/save-api-key', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${s?.access_token ?? ''}` },
-                            body: JSON.stringify({ user_id: auth.user.id, api_key: aiKeyInput.trim() }),
-                          });
-                          const d = await res.json();
-                          if (!res.ok) throw new Error(d.error ?? 'Failed to save');
-                          setAiHasKey(true); setAiKeyInput(''); setAiKeyOk(true);
-                        } catch (e) { setAiKeyError(e.message); }
-                        finally { setAiKeySaving(false); }
-                      }}
-                      disabled={aiKeySaving || !aiKeyInput.trim()}
-                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-medium rounded-xl transition-colors">
-                      {aiKeySaving ? t('action.saving') : t('profile.ai_save_key')}
-                    </button>
-                  </div>
-                )}
+                <AiKeysPanel scope="user" />
               </div>
             </div>
           )}

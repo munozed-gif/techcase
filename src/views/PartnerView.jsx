@@ -4,7 +4,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   BarChart2, Building2, Check, CheckCircle2, Clock, CreditCard, Crown, Handshake, Layers, Mail, Pencil,
-  Plus, RefreshCw, Rocket, Send, Server, Shield, ShieldAlert, UserPlus, Users, X, XCircle, Camera, Trash2, IdCard,
+  Plus, RefreshCw, Rocket, Send, Server, Shield, ShieldAlert, UserPlus, Users, X, XCircle, Camera, Trash2, IdCard, ChevronDown, ChevronUp,
+  Sparkles,
 } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { CountrySelect, EmptyState, Input, Modal, Select, Textarea } from "../components/ui.jsx";
@@ -12,7 +13,9 @@ import { Spinner } from "../components/ProfileComponents.jsx";
 import { usePartnerContext, PARTNER_LIMIT_LABELS, fmtLimit } from "../hooks/usePartnerContext.js";
 import { usePlanConfig, useSystemSettings } from "../hooks/useSystemSettings.jsx";
 import { SapIntegrationPanel } from "../components/SapPanels.jsx";
-import { buildEmailHtml, sendEmail } from "../lib/utils.js";
+import { sendEmail } from "../lib/utils.js";
+import { AiKeysPanel } from "../components/AiKeysPanel.jsx";
+import { buildCustomerInviteEmail } from "../lib/customerInviteEmail.js";
 import { COMMON_CURRENCIES } from "../lib/costs.js";
 import { ValidationRulesEditor } from "../components/ValidationRulesPanel.jsx";
 import { ServicePlansEditor } from "../components/ServicePlansEditor.jsx";
@@ -244,6 +247,49 @@ function CustomerUsers({ customer, canManage, partnerName }) {
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(null);
   const [nonce, setNonce] = useState(0);
+  // Invitation preview before sending: the person, the language of the e-mail and an optional personal note.
+  const [preview, setPreview] = useState(null); // { to, role, name } | null
+  const [inviteLang, setInviteLang] = useState(lang === "en" ? "en" : "es");
+  const [note, setNote] = useState("");
+  const [inviter, setInviter] = useState({ name: "", email: "" });
+  useEffect(() => {
+    (async () => {
+      const { data: { user } = {} } = await supabase.auth.getUser();
+      if (!user) return;
+      const { data } = await supabase.from("users").select("full_name, email").eq("id", user.id).maybeSingle();
+      setInviter({ name: data?.full_name ?? user.user_metadata?.full_name ?? "", email: data?.email ?? user.email ?? "" });
+    })();
+  }, []);
+  const inviteEmail = preview ? buildCustomerInviteEmail({ lang: inviteLang, to: preview.to, name: preview.name, role: preview.role,
+    customerName: customer.name, partnerName, inviter, note }) : null;
+  const openInvite = (to, toRole, toName) => { setMsg(null); setNote(""); setInviteProjects([...(access[to.trim().toLowerCase()] ?? [])]); setPreview({ to, role: toRole, name: toName }); };
+  // Projects each person may see (customer_project_access, by e-mail). The customer's admin sees them all.
+  const [projects, setProjects] = useState([]);
+  const [access, setAccess] = useState({}); // email → Set(project_id)
+  const [projFor, setProjFor] = useState(null); // e-mail whose project list is open
+  const [inviteProjects, setInviteProjects] = useState([]);
+  const seesAll = r => r === "admin" || r === "account_owner";
+  useEffect(() => {
+    (async () => {
+      const [{ data: pr }, { data: ac }] = await Promise.all([
+        supabase.from("projects").select("id, name, status").eq("customer_id", customer.id).order("name"),
+        supabase.from("customer_project_access").select("project_id, email").eq("customer_id", customer.id),
+      ]);
+      setProjects(pr ?? []);
+      const by = {};
+      (ac ?? []).forEach(a => { (by[a.email] ??= new Set()).add(a.project_id); });
+      setAccess(by);
+    })();
+  }, [customer.id, nonce]);
+  async function setProjectAccess(to, projectId, on) {
+    const e = to.trim().toLowerCase();
+    const { error } = on
+      ? await supabase.from("customer_project_access").insert({ customer_id: customer.id, project_id: projectId, email: e })
+      : await supabase.from("customer_project_access").delete().eq("project_id", projectId).eq("email", e);
+    if (error && error.code !== "23505") { setMsg({ kind: "error", text: errText(error) }); return false; }
+    setAccess(prev => { const n = { ...prev }; const set = new Set(n[e] ?? []); on ? set.add(projectId) : set.delete(projectId); n[e] = set; return n; });
+    return true;
+  }
   const roleLabel = r => r === "account_owner" ? L("Customer account owner", "Dueño de la cuenta del cliente") : (CUSTOMER_ROLES.find(x => x.value === r)?.label ?? r);
 
   useEffect(() => {
@@ -260,17 +306,16 @@ function CustomerUsers({ customer, canManage, partnerName }) {
       if (toName) await saveCustomerContacts(customer.id, [{ name: toName, email: to, role: toRole }]).catch(() => {});
       const { data, error } = await supabase.rpc("invite_customer_member", { p_customer: customer.id, p_email: to, p_role: toRole });
       if (error) { setMsg({ kind: "error", text: errText(error) }); return; }
+      if (!seesAll(toRole)) {
+        const have = access[to.trim().toLowerCase()] ?? new Set();
+        for (const id of inviteProjects) if (!have.has(id)) await setProjectAccess(to, id, true);
+        for (const id of have) if (!inviteProjects.includes(id)) await setProjectAccess(to, id, false);
+      }
       let mailed = false;
       if (data !== "linked") {
         try {
-          const url = window.location.origin;
-          await sendEmail(to, `You're invited to ${customer.name} on the platform`, buildEmailHtml({
-            title: `Join ${customer.name}`,
-            preheader: `${partnerName ?? "Your consultant"} invited you to follow ${customer.name}'s projects`,
-            bodyHtml: `<p>${partnerName ?? "Your consultant"} invited you to follow the projects and cases of <b>${customer.name}</b>.</p>
-                       <p>Sign up with this email address (${to}); once your account is approved you'll see ${customer.name} automatically.</p>`,
-            ctaText: "Create your account", ctaUrl: url,
-          }));
+          const m = buildCustomerInviteEmail({ lang: inviteLang, to, name: toName, role: toRole, customerName: customer.name, partnerName, inviter, note });
+          await sendEmail(to, m.subject, m.html);
           mailed = true;
         } catch { /* the invitation stays valid without the email */ }
       }
@@ -278,7 +323,7 @@ function CustomerUsers({ customer, canManage, partnerName }) {
         ? L(`${to} already has an account — they now have access to ${customer.name}.`, `${to} ya tiene cuenta — ahora tiene acceso a ${customer.name}.`)
         : L(`Invitation saved${mailed ? " and emailed" : ""}. When ${to} signs up with that email, they get access to ${customer.name}.`,
             `Invitación guardada${mailed ? " y enviada por correo" : ""}. Cuando ${to} se registre con ese correo, tendrá acceso a ${customer.name}.`) });
-      setName(""); setEmail(""); setNonce(n => n + 1);
+      setName(""); setEmail(""); setPreview(null); setNonce(n => n + 1);
     } finally { setBusy(null); }
   }
   async function addContact() {
@@ -317,19 +362,25 @@ function CustomerUsers({ customer, canManage, partnerName }) {
           const owner = p.role === "account_owner";
           const editableRole = canManage && !owner && ((p.has_access && p.user_id) || p.contact_id);
           return (
-            <div key={p.email} className="flex flex-wrap items-center justify-between px-3 py-2 text-sm gap-2">
-              <span className="min-w-0 flex-1">
-                <span className="truncate">{p.full_name || p.email}</span> <span className="text-gray-400">· {p.email}</span>
-                <span className="ml-2"><CustomerPersonBadges p={p} L={L} /></span>
-              </span>
-              <span className="flex items-center gap-2">
+            <div key={p.email} className="flex flex-wrap items-center justify-between px-3 py-2.5 text-sm gap-x-3 gap-y-1.5">
+              <div className="min-w-0 flex-1 basis-56">
+                <div className="truncate font-medium">{p.full_name || p.email}</div>
+                {p.full_name && <div className="truncate text-xs text-gray-400">{p.email}</div>}
+                <div className="mt-1"><CustomerPersonBadges p={p} L={L} /></div>
+              </div>
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 {editableRole
                   ? <select value={p.role} onChange={e => changeRole(p, e.target.value)} className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
                       {CUSTOMER_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
                     </select>
                   : <span className="text-xs text-gray-500">{roleLabel(p.role)}</span>}
+                {seesAll(p.role)
+                  ? <span className="text-[11px] text-gray-400">{L("Sees every project", "Ve todos los proyectos")}</span>
+                  : <button type="button" onClick={() => setProjFor(projFor === p.email ? null : p.email)} disabled={!canManage && !(access[p.email.toLowerCase()]?.size)}
+                      className="text-xs text-gray-600 dark:text-white/60 hover:underline disabled:no-underline">
+                      {L("Projects", "Proyectos")} ({access[p.email.toLowerCase()]?.size ?? 0})</button>}
                 {canManage && !p.has_access && p.invite_status !== "pending" && (
-                  <button onClick={() => invite(p.email, p.role === "account_owner" ? "key_user" : p.role, p.full_name)} disabled={!!busy}
+                  <button onClick={() => openInvite(p.email, p.role === "account_owner" ? "key_user" : p.role, p.full_name)} disabled={!!busy}
                     className="inline-flex items-center gap-1 text-xs text-blue-600 hover:underline disabled:opacity-50"><UserPlus size={12} />{L("Invite", "Invitar")}</button>
                 )}
                 {canManage && p.invite_status === "pending" && !p.has_access && (
@@ -339,6 +390,25 @@ function CustomerUsers({ customer, canManage, partnerName }) {
                   <button onClick={() => removeContact(p.contact_id)} title={L("Remove from contacts", "Quitar de los contactos")} className="text-gray-400 hover:text-red-500"><X size={13} /></button>
                 )}
               </span>
+              {projFor === p.email && !seesAll(p.role) && (
+                <div className="basis-full pl-1 pt-1">
+                  {projects.length
+                    ? <div className="flex flex-wrap gap-x-4 gap-y-1">
+                        {projects.map(pr => (
+                          <label key={pr.id} className="inline-flex items-center gap-1.5 text-xs">
+                            <input type="checkbox" disabled={!canManage} checked={!!access[p.email.toLowerCase()]?.has(pr.id)}
+                              onChange={e => setProjectAccess(p.email, pr.id, e.target.checked)} />
+                            {pr.name}
+                          </label>
+                        ))}
+                      </div>
+                    : <span className="text-xs text-gray-400">{L("This customer has no projects yet.", "Este cliente aún no tiene proyectos.")}</span>}
+                  <p className="text-[11px] text-gray-400 mt-1">{p.role === "project_manager"
+                    ? L("They only see these projects and all their cases.", "Solo ve estos proyectos y todos sus casos.")
+                    : L("They see these projects, but only the cases they take part in (created, reviewer, key user or assigned).",
+                        "Ve estos proyectos, pero solo los casos en los que participa (los que creó, revisa, o donde es usuario clave o está asignado).")}</p>
+                </div>
+              )}
             </div>
           );
         })}
@@ -357,7 +427,7 @@ function CustomerUsers({ customer, canManage, partnerName }) {
           <Plus size={14} />{L("Add contact", "Agregar contacto")}
         </button>
         {canManage && (
-          <button onClick={() => invite(email.trim(), role, name.trim())} disabled={!okEmail || !!busy}
+          <button onClick={() => openInvite(email.trim(), role, name.trim())} disabled={!okEmail || !!busy}
             className="inline-flex items-center gap-1 px-3 py-2 text-sm rounded-lg bg-blue-600 text-white font-semibold disabled:opacity-50">
             <UserPlus size={14} />{L("Invite", "Invitar")}
           </button>
@@ -365,18 +435,72 @@ function CustomerUsers({ customer, canManage, partnerName }) {
       </div>
       <p className="text-[11px] text-gray-400">{L("Contacts are offered as recipients in every e-mail of the platform (questions, reports...) even without an account. Invite them when they should sign in.",
         "Los contactos se ofrecen como destinatarios en todos los correos de la plataforma (preguntas, informes...) aunque no tengan cuenta. Invítalos cuando deban entrar a la plataforma.")}</p>
+
+      <Modal open={!!preview} onClose={() => !busy && setPreview(null)} title={L(`Invite ${preview?.name || preview?.to || ""}`, `Invitar a ${preview?.name || preview?.to || ""}`)} wide>
+        {preview && inviteEmail && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <span className="text-gray-500">{L("To", "Para")}: <b className="text-gray-800 dark:text-white/85">{preview.to}</b> · {roleLabel(preview.role)}</span>
+              <span className="ml-auto inline-flex rounded-lg border border-gray-200 dark:border-white/15 overflow-hidden text-xs">
+                {[["es", "Español"], ["en", "English"]].map(([k, lbl]) => (
+                  <button key={k} type="button" onClick={() => setInviteLang(k)}
+                    className={`px-3 py-1.5 font-semibold ${inviteLang === k ? "bg-blue-600 text-white" : "text-gray-600 dark:text-white/60"}`}>{lbl}</button>
+                ))}
+              </span>
+            </div>
+            <textarea value={note} onChange={e => setNote(e.target.value)} rows={2}
+              placeholder={L("Personal note (optional): it goes in the e-mail, under the introduction", "Nota personal (opcional): va en el correo, debajo de la presentación")}
+              className="w-full border border-gray-200 dark:border-white/15 rounded-lg px-3 py-2 text-sm bg-white dark:bg-gray-800" />
+            {seesAll(preview.role)
+              ? <p className="text-xs text-gray-500">{L("As the customer's admin, they will see every project of the customer.", "Como admin del cliente, verá todos los proyectos del cliente.")}</p>
+              : <div className="text-xs">
+                  <p className="text-gray-500 mb-1">{preview.role === "project_manager"
+                    ? L("Projects they will see (only these and all their cases):", "Proyectos que verá (solo estos y todos sus casos):")
+                    : L("Projects they will see (of their cases, only those they take part in):", "Proyectos que verá (de sus casos, solo aquellos en los que participe):")}</p>
+                  {projects.length
+                    ? <div className="flex flex-wrap gap-x-4 gap-y-1">
+                        {projects.map(pr => (
+                          <label key={pr.id} className="inline-flex items-center gap-1.5">
+                            <input type="checkbox" checked={inviteProjects.includes(pr.id)}
+                              onChange={e => setInviteProjects(v => e.target.checked ? [...v, pr.id] : v.filter(x => x !== pr.id))} />
+                            {pr.name}
+                          </label>
+                        ))}
+                      </div>
+                    : <span className="text-gray-400">{L("This customer has no projects yet; assign them later from the list.", "Este cliente aún no tiene proyectos; asígnalos después desde la lista.")}</span>}
+                </div>}
+            <p className="text-xs text-gray-500">{L("Subject", "Asunto")}: <span className="text-gray-800 dark:text-white/85">{inviteEmail.subject}</span></p>
+            <iframe title="invite-preview" srcDoc={inviteEmail.html} sandbox="" className="w-full h-[520px] rounded-xl border border-gray-200 dark:border-white/10 bg-[#0B0F1A]" />
+            <p className="text-[11px] text-gray-400">{L("If this person already has an account, they get access right away and no e-mail is sent.", "Si esta persona ya tiene cuenta, obtiene acceso de inmediato y no se envía el correo.")}</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setPreview(null)} disabled={!!busy} className="px-4 py-2 text-sm rounded-xl border border-gray-200 dark:border-white/15">{L("Cancel", "Cancelar")}</button>
+              <button type="button" onClick={() => invite(preview.to, preview.role, preview.name)} disabled={!!busy}
+                className="inline-flex items-center gap-1 px-4 py-2 text-sm rounded-xl bg-blue-600 text-white font-semibold disabled:opacity-50">
+                <Send size={14} />{busy ? L("Sending…", "Enviando…") : L("Send invitation", "Enviar invitación")}</button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
 
 function CustomersTab({ partner, canManage, onChanged, auth }) {
   const [rows, setRows] = useState(null);
-  const [sapFor, setSapFor] = useState(null);
-  const [slaFor, setSlaFor] = useState(null);
-  const { lang: slaLang } = useT();
   const [editing, setEditing] = useState(null);   // customer row or {} for new
-  const [openId, setOpenId] = useState(null);
-  const [statusId, setStatusId] = useState(null);   // customer whose status (all its projects) is open
+  const { lang } = useT();
+  const L = (en, es) => (lang === "es" ? es : en);
+  // Customer cards and their sections (users, SAP, status, SLA) start folded; what is open is kept for the session.
+  const readSet = k => { try { return new Set(JSON.parse(sessionStorage.getItem(k) ?? "[]")); } catch { return new Set(); } };
+  const [openCust, setOpenCust] = useState(() => readSet("partner_customers_open"));
+  const [openSec, setOpenSec] = useState(() => readSet("partner_customer_sections_open"));
+  const flip = (setter, k) => id => setter(prev => {
+    const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id);
+    try { sessionStorage.setItem(k, JSON.stringify([...n])); } catch {}
+    return n;
+  });
+  const toggleCust = flip(setOpenCust, "partner_customers_open");
+  const toggleSec = flip(setOpenSec, "partner_customer_sections_open");
   const [nonce, setNonce] = useState(0);
   const [projectsBy, setProjectsBy] = useState({});
 
@@ -406,53 +530,76 @@ function CustomersTab({ partner, canManage, onChanged, auth }) {
       {canManage && (
         <div className="flex justify-end">
           <button onClick={() => setEditing({})} className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl px-4 py-2 text-sm">
-            <Plus size={15} />New customer
+            <Plus size={15} />{L("New customer", "Nuevo cliente")}
           </button>
         </div>
       )}
       {!active.length && <EmptyState Icon={Building2} title="No customers yet" subtitle="Add the companies you work for, then create their projects." />}
-      {active.map(c => (
-        <div key={c.id} className="bg-white rounded-2xl border border-gray-200">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-4">
-            <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center flex-shrink-0"><Building2 size={18} /></div>
-            {/* the name keeps at least 10rem; on a phone the actions wrap to the next line */}
-            <div className="flex-1 min-w-[10rem]">
-              <div className="font-semibold text-gray-900 truncate">{c.name}</div>
-              <div className="text-xs text-gray-500 truncate">
-                {[c.industry, c.country, c.contact_name, `${projectsBy[c.id] ?? 0} project(s)`].filter(Boolean).join(" · ")}
+      {active.map(c => {
+        const open = openCust.has(c.id);
+        const nProj = projectsBy[c.id] ?? 0;
+        const sections = [
+          { id: "users", Icon: Users, label: L("Users", "Usuarios"),
+            body: () => <CustomerUsers customer={c} canManage={canManage} partnerName={partner.name} /> },
+          { id: "sap", Icon: Server, label: L("SAP systems", "Sistemas SAP"),
+            body: () => (
+              <div>
+                <p className="text-xs text-gray-500 mb-3">
+                  {L(`Development / sandbox systems of this customer. Your plan allows ${fmtLimit(partner.limits?.maxSapEnvs, "count").toLowerCase()} SAP environment(s) per customer${partner.limits?.projectVpn ? "" : "; per-project VPNs need the Pro plan"}.`,
+                     `Sistemas de desarrollo / sandbox de este cliente. Tu plan permite ${fmtLimit(partner.limits?.maxSapEnvs, "count").toLowerCase()} ambiente(s) SAP por cliente${partner.limits?.projectVpn ? "" : "; las VPN por proyecto requieren el plan Pro"}.`)}
+                </p>
+                <SapIntegrationPanel clientId={c.id} auth={auth} editable={canManage} />
               </div>
+            ) },
+          { id: "status", Icon: BarChart2, label: L("Status", "Estatus"),
+            hint: nProj ? null : L("No projects", "Sin proyectos"),
+            body: () => nProj ? <CustomerStatusPanel customer={c} partnerId={partner.id} auth={auth} />
+                              : <p className="text-sm text-gray-400">{L("This customer has no projects yet.", "Este cliente aún no tiene proyectos.")}</p> },
+          { id: "sla", Icon: Shield, label: "SLA", hint: c.sla ? L("Own SLA", "SLA propio") : null,
+            body: () => <CustomerSlaModal inline customer={c} lang={lang} canManage={canManage} onSaved={() => setNonce(n => n + 1)} /> },
+        ];
+        return (
+          <div key={c.id} className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+            <div className="flex items-center gap-3 px-4 py-3">
+              <button type="button" onClick={() => toggleCust(c.id)} className="flex-1 min-w-0 flex items-center gap-3 text-left">
+                <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center flex-shrink-0"><Building2 size={18} /></div>
+                <div className="flex-1 min-w-0">
+                  <div className="font-semibold text-gray-900 truncate">{c.name}</div>
+                  <div className="text-xs text-gray-500 truncate">
+                    {[c.industry, c.country, c.contact_name, `${nProj} ${nProj === 1 ? L("project", "proyecto") : L("projects", "proyectos")}`].filter(Boolean).join(" · ")}
+                  </div>
+                </div>
+                {open ? <ChevronUp size={18} className="text-gray-400 flex-shrink-0" /> : <ChevronDown size={18} className="text-gray-400 flex-shrink-0" />}
+              </button>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-            <button onClick={() => setOpenId(openId === c.id ? null : c.id)} className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1">
-              <Users size={13} />Users
-            </button>
-            <button onClick={() => setSapFor(c)} className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1">
-              <Server size={13} /><span className="whitespace-nowrap">SAP systems</span>
-            </button>
-            <button onClick={() => setStatusId(statusId === c.id ? null : c.id)} disabled={!projectsBy[c.id]}
-              title={projectsBy[c.id] ? undefined : (slaLang === "es" ? "Sin proyectos" : "No projects")}
-              className={`text-xs font-semibold flex items-center gap-1 ${projectsBy[c.id] ? "text-blue-600 hover:underline" : "text-gray-300 cursor-default"}`}>
-              <BarChart2 size={13} />{slaLang === "es" ? "Estatus" : "Status"}
-            </button>
-            <button onClick={() => setSlaFor(c)} className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1">
-              <Shield size={13} />SLA{c.sla ? " ★" : ""}
-            </button>
-            {canManage && <button onClick={() => setEditing(c)} className="p-1.5 text-gray-400 hover:text-gray-700"><Pencil size={14} /></button>}
-            {canManage && <button onClick={() => setArchived(c, true)} className="text-xs text-gray-400 hover:text-red-600">Archive</button>}
-            </div>
+            {open && (
+              <div className="border-t border-gray-100 p-3 space-y-2">
+                {sections.map(sec => {
+                  const key = `${c.id}:${sec.id}`;
+                  const secOpen = openSec.has(key);
+                  return (
+                    <div key={sec.id} className="rounded-xl border border-gray-200 bg-gray-50 overflow-hidden">
+                      <button type="button" onClick={() => toggleSec(key)} className="w-full flex items-center gap-2 px-4 py-2.5 text-left hover:bg-gray-100">
+                        <sec.Icon size={15} className="text-blue-600" />
+                        <span className="text-sm font-semibold text-gray-800 flex-1">{sec.label}</span>
+                        {sec.hint && <span className="text-[11px] text-gray-400">{sec.hint}</span>}
+                        {secOpen ? <ChevronUp size={16} className="text-gray-400" /> : <ChevronDown size={16} className="text-gray-400" />}
+                      </button>
+                      {secOpen && <div className="px-4 pb-4 pt-2 border-t border-gray-100 bg-white">{sec.body()}</div>}
+                    </div>
+                  );
+                })}
+                {canManage && (
+                  <div className="flex justify-end items-center gap-4 pt-1 px-1">
+                    <button onClick={() => setEditing(c)} className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-800"><Pencil size={13} />{L("Edit customer", "Editar cliente")}</button>
+                    <button onClick={() => setArchived(c, true)} className="text-xs text-gray-400 hover:text-red-600">{L("Archive", "Archivar")}</button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          {statusId === c.id && (
-            <div className="px-5 pb-4 border-t border-gray-100 pt-3">
-              <CustomerStatusPanel customer={c} partnerId={partner.id} auth={auth} />
-            </div>
-          )}
-          {openId === c.id && (
-            <div className="px-5 pb-4 border-t border-gray-100 pt-3">
-              <CustomerUsers customer={c} canManage={canManage} partnerName={partner.name} />
-            </div>
-          )}
-        </div>
-      ))}
+        );
+      })}
       {archived.length > 0 && (
         <details className="text-sm">
           <summary className="cursor-pointer text-gray-500">Archived customers ({archived.length})</summary>
@@ -466,18 +613,6 @@ function CustomersTab({ partner, canManage, onChanged, auth }) {
           </div>
         </details>
       )}
-      {slaFor && <CustomerSlaModal customer={slaFor} lang={slaLang} canManage={canManage} onClose={() => setSlaFor(null)} onSaved={() => { setSlaFor(null); setNonce(n => n + 1); }} />}
-      <Modal open={!!sapFor} onClose={() => setSapFor(null)} title={sapFor ? `SAP systems — ${sapFor.name}` : ""} wide>
-        {sapFor && (
-          <div>
-            <p className="text-xs text-gray-500 mb-3">
-              Development / sandbox systems of this customer. Your plan allows {fmtLimit(partner.limits?.maxSapEnvs, "count").toLowerCase()} SAP environment(s) per customer
-              {partner.limits?.projectVpn ? "" : "; per-project VPNs need the Pro plan"}.
-            </p>
-            <SapIntegrationPanel clientId={sapFor.id} auth={auth} editable={canManage} />
-          </div>
-        )}
-      </Modal>
       <Modal open={!!editing} onClose={() => setEditing(null)} title={editing?.id ? "Edit customer" : "New customer"} wide>
         {editing && <CustomerForm partnerId={partner.id} initial={editing.id ? editing : null}
           onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); setNonce(n => n + 1); onChanged(); }} />}
@@ -487,34 +622,80 @@ function CustomersTab({ partner, canManage, onChanged, auth }) {
 }
 
 // ─── Projects ───────────────────────────────────────────────────────────────
+// One folded card per customer with its projects inside. Which customers are open is remembered for the session,
+// so coming back from a project shows the list as it was left.
+const PROJ_OPEN_KEY = "partner_projects_open";
 function ProjectsTab({ partner, onNavigate }) {
+  const { lang } = useT();
+  const L = (en, es) => (lang === "es" ? es : en);
   const [rows, setRows] = useState(null);
+  const [openIds, setOpenIds] = useState(() => {
+    try { return new Set(JSON.parse(sessionStorage.getItem(PROJ_OPEN_KEY) ?? "[]")); } catch { return new Set(); }
+  });
   useEffect(() => {
     supabase.from("projects").select("id, name, status, customer_id, created_at, customer:customer_id(name), cases(id, status)")
       .eq("partner_id", partner.id).order("created_at", { ascending: false })
       .then(({ data }) => setRows(data ?? []));
   }, [partner.id]);
+  const groups = useMemo(() => {
+    const by = new Map();
+    (rows ?? []).forEach(p => {
+      const k = p.customer_id ?? "_internal";
+      if (!by.has(k)) by.set(k, { id: k, name: p.customer?.name ?? L("Internal (no customer)", "Interno (sin cliente)"), projects: [] });
+      by.get(k).projects.push(p);
+    });
+    return [...by.values()].sort((a, b) => (a.id === "_internal") - (b.id === "_internal") || a.name.localeCompare(b.name));
+  }, [rows, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toggle = id => setOpenIds(prev => {
+    const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id);
+    try { sessionStorage.setItem(PROJ_OPEN_KEY, JSON.stringify([...n])); } catch {}
+    return n;
+  });
+  const openCount = cs => (cs ?? []).filter(c => !OPEN_CASE_EXCLUDED.includes(c.status)).length;
   if (!rows) return <Spinner />;
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <div className="flex justify-end">
         <button onClick={() => onNavigate?.("projects")} className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl px-4 py-2 text-sm">
-          <Plus size={15} />New project
+          <Plus size={15} />{L("New project", "Nuevo proyecto")}
         </button>
       </div>
-      {!rows.length && <EmptyState Icon={Layers} title="No projects yet" subtitle="Create one from Projects → New project and pick one of your customers." />}
-      {rows.map(p => {
-        const open = (p.cases ?? []).filter(c => !OPEN_CASE_EXCLUDED.includes(c.status)).length;
+      {!rows.length && <EmptyState Icon={Layers} title={L("No projects yet", "Aún no hay proyectos")} subtitle={L("Create one from Projects → New project and pick one of your customers.", "Crea uno desde Proyectos → Nuevo proyecto y elige uno de tus clientes.")} />}
+      {groups.map(g => {
+        const open = openIds.has(g.id);
+        const openCases = g.projects.reduce((n, p) => n + openCount(p.cases), 0);
+        const allCases = g.projects.reduce((n, p) => n + (p.cases ?? []).length, 0);
         return (
-          <button key={p.id} onClick={() => onNavigate?.("projects", { projectId: p.id })}
-            className="w-full text-left flex items-center gap-3 bg-white rounded-xl border border-gray-200 px-4 py-3 hover:border-blue-300">
-            <Layers size={16} className="text-blue-600" />
-            <div className="flex-1 min-w-0">
-              <div className="font-semibold text-gray-900 truncate">{p.name}</div>
-              <div className="text-xs text-gray-500">{p.customer?.name ?? "Internal (no customer)"} · {open} open / {(p.cases ?? []).length} cases</div>
-            </div>
-            <span className="text-xs text-gray-500 capitalize">{String(p.status ?? "").replace(/_/g, " ")}</span>
-          </button>
+          <div key={g.id} className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+            <button type="button" onClick={() => toggle(g.id)} className="w-full text-left flex items-center gap-3 px-4 py-3 hover:bg-gray-50">
+              <Building2 size={18} className="text-blue-600 flex-shrink-0" />
+              <div className="flex-1 min-w-0">
+                <div className="font-bold text-gray-900 truncate">{g.name}</div>
+                <div className="text-xs text-gray-500">
+                  {g.projects.length} {g.projects.length === 1 ? L("project", "proyecto") : L("projects", "proyectos")} · {openCases} {L("open", "abiertos")} / {allCases} {L("cases", "casos")}
+                </div>
+              </div>
+              {open ? <ChevronUp size={18} className="text-gray-400" /> : <ChevronDown size={18} className="text-gray-400" />}
+            </button>
+            {open && (
+              <div className="border-t border-gray-100 p-3 grid gap-2 sm:grid-cols-2">
+                {g.projects.map(p => {
+                  const oc = openCount(p.cases);
+                  return (
+                    <button key={p.id} onClick={() => onNavigate?.("projects", { projectId: p.id })}
+                      className="text-left flex items-center gap-3 bg-gray-50 rounded-xl border border-gray-200 px-4 py-3 hover:border-blue-300 hover:bg-gray-100">
+                      <Layers size={16} className="text-blue-600 flex-shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <div className="font-semibold text-gray-900 truncate">{p.name}</div>
+                        <div className="text-xs text-gray-500">{oc} {L("open", "abiertos")} / {(p.cases ?? []).length} {L("cases", "casos")}</div>
+                      </div>
+                      <span className="text-xs text-gray-500 capitalize">{String(p.status ?? "").replace(/_/g, " ")}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         );
       })}
     </div>
@@ -554,14 +735,32 @@ function ValidationsTab({ partner, canManage }) {
 }
 
 // ─── Members ────────────────────────────────────────────────────────────────
+// Partner team roles: only inside this partner (they never change the person's platform role).
+const PARTNER_ROLES = [
+  { value: "admin",           en: "Partner admin",   es: "Admin del partner", hint: ["Everything of the partner", "Todo el partner"] },
+  { value: "area_leader",     en: "Area leader",     es: "Líder de área",     hint: ["Assigned customers / projects, all their cases", "Clientes / proyectos asignados, todos sus casos"] },
+  { value: "project_manager", en: "Project manager", es: "Project manager",   hint: ["Assigned customers / projects, all their cases", "Clientes / proyectos asignados, todos sus casos"] },
+  { value: "consultant",      en: "Consultant",      es: "Consultor",         hint: ["Assigned projects, only the cases they work on", "Proyectos asignados, solo los casos donde participa"] },
+  { value: "viewer",          en: "Viewer",          es: "Observador",        hint: ["Assigned customers / projects, read only", "Clientes / proyectos asignados, solo lectura"] },
+];
+const FULL_PARTNER_ROLES = ["owner", "admin"];
+
 function MembersTab({ partner, canManage, isOwner, myId, onChanged }) {
+  const { lang } = useT();
+  const L = (en, es) => (lang === "es" ? es : en);
+  const roleName = r => r === "owner" ? "Owner" : (PARTNER_ROLES.find(x => x.value === r)?.[lang === "es" ? "es" : "en"] ?? r);
   const [rows, setRows] = useState(null);
   const [users, setUsers] = useState({});
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState("member");
+  const [role, setRole] = useState("consultant");
   const [msg, setMsg] = useState(null);
   const [nonce, setNonce] = useState(0);
   const [sellers, setSellers] = useState({});
+  // What each person may see: whole customers and / or single projects (partner_member_access).
+  const [customers, setCustomers] = useState([]);
+  const [projects, setProjects] = useState([]);
+  const [access, setAccess] = useState({}); // user_id → { customers: Set, projects: Set }
+  const [accessFor, setAccessFor] = useState(null);
 
   useEffect(() => {
     supabase.from("sellers").select("user_id, status, partner_id").eq("partner_id", partner.id)
@@ -574,9 +773,21 @@ function MembersTab({ partner, canManage, isOwner, myId, onChanged }) {
 
   useEffect(() => {
     (async () => {
-      const { data } = await supabase.rpc("partner_people", { p_partner: partner.id });
+      const [{ data }, { data: cu }, { data: pr }, { data: ac }] = await Promise.all([
+        supabase.rpc("partner_people", { p_partner: partner.id }),
+        supabase.from("customers").select("id, name").eq("partner_id", partner.id).eq("archived", false).order("name"),
+        supabase.from("projects").select("id, name, customer_id").eq("partner_id", partner.id).order("name"),
+        supabase.from("partner_member_access").select("user_id, customer_id, project_id").eq("partner_id", partner.id),
+      ]);
       setRows(data ?? []);
       setUsers(Object.fromEntries((data ?? []).map(r => [r.user_id, r])));
+      setCustomers(cu ?? []); setProjects(pr ?? []);
+      const by = {};
+      (ac ?? []).forEach(a => {
+        const x = (by[a.user_id] ??= { customers: new Set(), projects: new Set() });
+        if (a.customer_id) x.customers.add(a.customer_id); else x.projects.add(a.project_id);
+      });
+      setAccess(by);
     })();
   }, [partner.id, nonce]);
 
@@ -584,52 +795,127 @@ function MembersTab({ partner, canManage, isOwner, myId, onChanged }) {
     setMsg(null);
     const { error } = await supabase.rpc("add_partner_member", { p_partner: partner.id, p_email: email, p_role: role });
     if (error) { setMsg({ kind: "error", text: errText(error) }); return; }
-    setMsg({ kind: "ok", text: `${email} added to ${partner.name}.` });
+    setMsg({ kind: "ok", text: FULL_PARTNER_ROLES.includes(role)
+      ? L(`${email} added to ${partner.name}.`, `${email} agregado a ${partner.name}.`)
+      : L(`${email} added to ${partner.name}. Now assign the customers / projects they may see (Access).`,
+          `${email} agregado a ${partner.name}. Ahora asígnale los clientes / proyectos que puede ver (Acceso).`) });
     setEmail(""); setNonce(n => n + 1); onChanged();
   }
   async function changeRole(uid, r) {
     const { error } = await supabase.from("partner_members").update({ role: r }).eq("partner_id", partner.id).eq("user_id", uid);
     if (error) setMsg({ kind: "error", text: errText(error) }); else setNonce(n => n + 1);
   }
+  async function setGrant(uid, kind, id, on) {
+    const col = kind === "customer" ? "customer_id" : "project_id";
+    const { error } = on
+      ? await supabase.from("partner_member_access").insert({ partner_id: partner.id, user_id: uid, [col]: id })
+      : await supabase.from("partner_member_access").delete().eq("partner_id", partner.id).eq("user_id", uid).eq(col, id);
+    if (error && error.code !== "23505") { setMsg({ kind: "error", text: errText(error) }); return; }
+    setAccess(prev => {
+      const cur = prev[uid] ?? { customers: new Set(), projects: new Set() };
+      const x = { customers: new Set(cur.customers), projects: new Set(cur.projects) };
+      const set = kind === "customer" ? x.customers : x.projects;
+      on ? set.add(id) : set.delete(id);
+      return { ...prev, [uid]: x };
+    });
+  }
 
   if (!rows) return <Spinner />;
+  const internal = projects.filter(p => !p.customer_id);
   return (
     <div className="space-y-4 max-w-3xl">
       {msg && <Banner kind={msg.kind} onClose={() => setMsg(null)}>{msg.text}</Banner>}
       <div className="bg-white rounded-2xl border border-gray-200 divide-y divide-gray-100">
-        {rows.map(r => (
-          <div key={r.user_id} className="flex items-center gap-3 px-4 py-3 text-sm">
-            <div className="flex-1 min-w-0">
-              <div className="font-medium text-gray-900 truncate">{users[r.user_id]?.full_name || users[r.user_id]?.email || "Unknown user"}{r.user_id === myId ? " (you)" : ""}</div>
-              <div className="text-xs text-gray-500 truncate">{users[r.user_id]?.email}</div>
+        {rows.map(r => {
+          const full = FULL_PARTNER_ROLES.includes(r.role);
+          const a = access[r.user_id] ?? { customers: new Set(), projects: new Set() };
+          const nAccess = a.customers.size + a.projects.size;
+          const open = accessFor === r.user_id && !full;
+          return (
+            <div key={r.user_id} className="px-4 py-3 text-sm">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <div className="flex-1 min-w-[12rem]">
+                  <div className="font-medium text-gray-900 truncate">{users[r.user_id]?.full_name || users[r.user_id]?.email || "Unknown user"}{r.user_id === myId ? L(" (you)", " (tú)") : ""}</div>
+                  <div className="text-xs text-gray-500 truncate">{users[r.user_id]?.email}</div>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  {canManage
+                    ? <label className="text-xs text-gray-600 flex items-center gap-1" title={L("Sellers register opportunities and sell for this partner (Sales)", "Los vendedores registran oportunidades y venden para este partner (Ventas)")}>
+                        <input type="checkbox" checked={sellers[r.user_id] === "approved"} onChange={e => toggleSeller(r.user_id, e.target.checked)} />{L("Seller", "Vendedor")}
+                      </label>
+                    : sellers[r.user_id] === "approved" && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-100 text-violet-700">{L("Seller", "Vendedor")}</span>}
+                  {canManage && r.role !== "owner" && r.user_id !== myId
+                    ? <select value={r.role} onChange={e => changeRole(r.user_id, e.target.value)} className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
+                        {PARTNER_ROLES.map(x => <option key={x.value} value={x.value}>{lang === "es" ? x.es : x.en}</option>)}
+                        {isOwner && <option value="owner">Owner</option>}
+                      </select>
+                    : <span className="text-xs font-semibold text-gray-600">{roleName(r.role)}</span>}
+                  {full
+                    ? <span className="text-[11px] text-gray-400">{L("Sees everything", "Ve todo")}</span>
+                    : <button type="button" onClick={() => setAccessFor(open ? null : r.user_id)}
+                        className={`text-xs font-semibold hover:underline ${nAccess ? "text-blue-600" : "text-amber-600"}`}>
+                        {L("Access", "Acceso")} ({nAccess}){open ? " ▴" : " ▾"}</button>}
+                </div>
+              </div>
+              {!full && <p className="text-[11px] text-gray-400 mt-1">{(PARTNER_ROLES.find(x => x.value === r.role)?.hint ?? ["", ""])[lang === "es" ? 1 : 0]}{!nAccess ? L(" · nothing assigned yet", " · aún sin nada asignado") : ""}</p>}
+              {open && (
+                <div className="mt-3 rounded-xl border border-gray-200 bg-gray-50 p-3 space-y-3">
+                  {customers.map(c => {
+                    const whole = a.customers.has(c.id);
+                    const cps = projects.filter(p => p.customer_id === c.id);
+                    return (
+                      <div key={c.id}>
+                        <label className="flex items-center gap-2 text-sm font-semibold text-gray-800">
+                          <input type="checkbox" disabled={!canManage} checked={whole} onChange={e => setGrant(r.user_id, "customer", c.id, e.target.checked)} />
+                          <Building2 size={14} className="text-blue-600" />{c.name}
+                          <span className="text-[11px] font-normal text-gray-400">{L("whole customer (also future projects)", "cliente completo (también proyectos futuros)")}</span>
+                        </label>
+                        {cps.length > 0 && (
+                          <div className="pl-7 mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                            {cps.map(p => (
+                              <label key={p.id} className={`inline-flex items-center gap-1.5 text-xs ${whole ? "text-gray-400" : "text-gray-700"}`}>
+                                <input type="checkbox" disabled={!canManage || whole} checked={whole || a.projects.has(p.id)}
+                                  onChange={e => setGrant(r.user_id, "project", p.id, e.target.checked)} />{p.name}
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {internal.length > 0 && (
+                    <div>
+                      <div className="text-sm font-semibold text-gray-800 flex items-center gap-2"><Layers size={14} className="text-blue-600" />{L("Internal projects (no customer)", "Proyectos internos (sin cliente)")}</div>
+                      <div className="pl-7 mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                        {internal.map(p => (
+                          <label key={p.id} className="inline-flex items-center gap-1.5 text-xs text-gray-700">
+                            <input type="checkbox" disabled={!canManage} checked={a.projects.has(p.id)} onChange={e => setGrant(r.user_id, "project", p.id, e.target.checked)} />{p.name}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {!customers.length && !internal.length && <p className="text-xs text-gray-400">{L("This partner has no customers or projects yet.", "Este partner aún no tiene clientes ni proyectos.")}</p>}
+                </div>
+              )}
             </div>
-            {canManage
-              ? <label className="text-xs text-gray-600 flex items-center gap-1 mr-2" title="Sellers register opportunities and sell for this partner (Sales)">
-                  <input type="checkbox" checked={sellers[r.user_id] === "approved"} onChange={e => toggleSeller(r.user_id, e.target.checked)} />Seller
-                </label>
-              : sellers[r.user_id] === "approved" && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-100 text-violet-700 mr-2">Seller</span>}
-            {canManage && r.role !== "owner" && r.user_id !== myId
-              ? <select value={r.role} onChange={e => changeRole(r.user_id, e.target.value)} className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
-                  <option value="admin">Admin</option><option value="member">Member</option>
-                  {isOwner && <option value="owner">Owner</option>}
-                </select>
-              : <span className="text-xs font-semibold text-gray-600 capitalize">{r.role}</span>}
-          </div>
-        ))}
+          );
+        })}
       </div>
       {canManage && (
         <div className="bg-white rounded-2xl border border-gray-200 p-4">
-          <div className="text-sm font-semibold text-gray-800 mb-1">Add a team member</div>
-          <p className="text-xs text-gray-500 mb-3">They need an approved account on the platform. Admins manage customers and projects; members work on the partner's cases.</p>
+          <div className="text-sm font-semibold text-gray-800 mb-1">{L("Add a team member", "Agregar al equipo")}</div>
+          <p className="text-xs text-gray-500 mb-3">{L("They need an approved account on the platform. Admins see and manage everything of the partner; the other roles see only the customers / projects you assign them.",
+            "Necesita una cuenta aprobada en la plataforma. Los admins ven y gestionan todo el partner; los demás roles solo ven los clientes / proyectos que les asignes.")}</p>
           <div className="flex flex-wrap gap-2">
             <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="colleague@company.com"
               className="flex-1 min-w-[200px] border border-gray-200 rounded-lg px-3 py-2 text-sm" />
             <select value={role} onChange={e => setRole(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-2 text-sm bg-white">
-              <option value="member">Member</option><option value="admin">Admin</option>
+              {PARTNER_ROLES.map(x => <option key={x.value} value={x.value}>{lang === "es" ? x.es : x.en}</option>)}
             </select>
             <button onClick={add} disabled={!email.includes("@")}
               className="inline-flex items-center gap-1 px-3 py-2 text-sm rounded-lg bg-blue-600 text-white font-semibold disabled:opacity-50">
-              <UserPlus size={14} />Add
+              <UserPlus size={14} />{L("Add", "Agregar")}
             </button>
           </div>
         </div>
@@ -883,7 +1169,8 @@ function PartnerView({ auth, onNavigate }) {
   const { settings: _ss } = useSystemSettings() ?? {};
   const partnerProgramOpen = !Array.isArray(_ss?.signup_roles_visible) || _ss.signup_roles_visible.includes("partner") || auth.isAdmin || auth.isManager;
   const [selectedId, setSelectedId] = useState(null);
-  const [tab, setTab] = useState("profile");
+  // The open tab survives leaving the view (e.g. opening a project and coming back).
+  const [tab, setTab] = useState(() => { try { return localStorage.getItem("partner_area_slide") || "profile"; } catch { return "profile"; } });
   const [nonce, setNonce] = useState(0);
 
   // Only partners the user owns: team members work in the partner's projects but never see its
@@ -919,6 +1206,7 @@ function PartnerView({ auth, onNavigate }) {
     { id: "service_plans", label: "Service plans", Icon: Layers },
     { id: "solutions", label: "Solutions", Icon: Rocket },
     { id: "deliveries", label: "Deliveries", Icon: Send },
+    ...(canManage ? [{ id: "ai", label: "AI", Icon: Sparkles }] : []),
   ];
 
   return (
@@ -958,6 +1246,7 @@ function PartnerView({ auth, onNavigate }) {
               service_plans: <PartnerServicePlansTab partner={partner} canManage={canManage} />,
               solutions:     <PartnerSolutionsTab partner={partner} canManage={canManage} auth={auth} />,
               deliveries:    <PartnerDeliveriesTab auth={auth} canManage={canManage} onNavigate={onNavigate} />,
+              ai:            <div className="bg-white rounded-2xl border border-gray-200 p-5 overflow-y-auto" style={{ maxHeight: 740 }}><h3 className="font-semibold text-gray-900 mb-3">IA del partner</h3><AiKeysPanel scope="partner" partnerId={partner.id} /></div>,
             }[id] }))} />
         </>
       )}

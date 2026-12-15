@@ -3658,7 +3658,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
   );
 }
 
-function ProjectsView({ auth, initialProjectId, onNavigate }) {
+function ProjectsView({ auth, initialProjectId, returnTo, onNavigate }) {
   const { t } = useT();
   const perms = usePermissions(auth);
   const partnerCtx = usePartnerContext(auth.user?.id);
@@ -3727,7 +3727,11 @@ function ProjectsView({ auth, initialProjectId, onNavigate }) {
         auth={auth}
         clients={clients}
         importedCasesCount={importBanner?.projectId === selectedProject?.id ? importBanner.count : 0}
-        onBack={() => { setSelectedProject(null); setImportBanner(null); }}
+        onBack={() => {
+          // Opened from another view (e.g. Partner → Projects): "Back" returns there.
+          if (returnTo && selectedProject?.id === initialProjectId && onNavigate) { onNavigate(returnTo); return; }
+          setSelectedProject(null); setImportBanner(null);
+        }}
         onUpdate={async (id, updates) => {
           const updated = await updateProject(id, updates);
           setSelectedProject(updated);

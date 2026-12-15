@@ -14,6 +14,7 @@ import { NovaLandingMark } from "./LandingView.jsx";
 import { Tm } from "../components/BrandMark.jsx";
 import { useLegalCurrent, LegalCheckbox } from "../components/Legal.jsx";
 import { readPendingInvite, clearPendingInvite, signupRoleFor } from "../lib/prospectInvites.js";
+import { CUSTOMER_ROLE_NAMES } from "../lib/customerInviteEmail.js";
 import { isRememberedDevice, setRememberDevice, peekSignOutReason, clearSignOutReason } from "../lib/sessionSecurity.js";
 
 // AuthScreen — sign-in, sign-up wizard, password reset
@@ -46,9 +47,22 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
   const branding = usePlatformBranding();
   // Opened from a prospect invitation link (/i/:token): e-mail, name, company and role come prefilled.
   const [invite] = useState(() => (resumeUser ? null : readPendingInvite()));
-  const [mode, setMode]         = useState(resumeUser ? "signup" : invite ? (invite.account_exists ? "signin" : "signup") : "signin");
+  // Opened from a customer-user invitation (/?signup=<email>&to=<customer>): sign-up with that e-mail.
+  const [customerInvite] = useState(() => {
+    if (resumeUser || invite || typeof window === "undefined") return null;
+    const q = new URLSearchParams(window.location.search);
+    const em = String(q.get("signup") ?? "").trim().toLowerCase();
+    // Platform role of the account: always a customer-side role (key_user / final_user). Their access comes from
+    // the customer membership (customer_members.role); platform roles like project_manager or internal_consultant
+    // are the platform's own staff roles and see every customer, so they are never given here (complete_signup
+    // refuses them for invited accounts as well).
+    const custRole = String(q.get("r") ?? "key_user");
+    const asRole = ["final_user", "viewer"].includes(custRole) ? "final_user" : "key_user";
+    return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em) ? { email: em, customer: String(q.get("to") ?? "").slice(0, 120), role: asRole, custRole } : null;
+  });
+  const [mode, setMode]         = useState(resumeUser || customerInvite ? "signup" : invite ? (invite.account_exists ? "signin" : "signup") : "signin");
   // Sign-in fields
-  const [siEmail, setSiEmail]   = useState(invite?.email ?? "");
+  const [siEmail, setSiEmail]   = useState(invite?.email ?? customerInvite?.email ?? "");
   const [siPass,  setSiPass]    = useState("");
   const [remember, setRemember] = useState(() => isRememberedDevice());
   // Why the last session ended (inactivity / ended by an admin) — shown once.
@@ -56,7 +70,7 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
   useEffect(() => { clearSignOutReason(); }, []);
   // Sign-up wizard
   const [step, setStep]         = useState(0);
-  const [email, setEmail]       = useState(resumeUser?.email ?? invite?.email ?? "");
+  const [email, setEmail]       = useState(resumeUser?.email ?? invite?.email ?? customerInvite?.email ?? "");
   const [codeSent, setCodeSent] = useState(false);
   const [code, setCode]         = useState("");
   const [role, setRole]         = useState("");
@@ -129,6 +143,7 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
     return ({ ...defaults, ...stored })[r] === true;
   }
   function getRoleFlow(r) {
+    if (customerInvite) return "email_verify";
     const perRole = ssSettings["signup_flow_per_role"] ?? {};
     return perRole[r] ?? "email_verify";
   }
@@ -329,10 +344,10 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
     if (asPartner && !partnerName.trim()) { setError("Enter the name of your firm (or your own name if you work independently)."); return; }
     if (role === "consultant" && !asPartner && !asSeller && !headline.trim()) { setError(t("auth.error_headline")); return; }
     if (role === "client" && !companyName.trim()) { setError(t("auth.error_company")); return; }
-    if (role === "key_user"            && requiresTeamFor("key_user")            && !keyUserCompany)                         { setError(t("auth.error_key_user"));  return; }
-    if (role === "final_user"          && requiresTeamFor("final_user")          && !finalUserClient)                        { setError(t("auth.error_team_code")); return; }
-    if (role === "internal_consultant" && requiresTeamFor("internal_consultant") && !finalUserClient && !keyUserCompany)     { setError(t("auth.error_team_code")); return; }
-    if (role === "project_manager"     && requiresTeamFor("project_manager")     && !finalUserClient && !keyUserCompany)     { setError(t("auth.error_team_code")); return; }
+    if (!customerInvite && role === "key_user"            && requiresTeamFor("key_user")            && !keyUserCompany)                         { setError(t("auth.error_key_user"));  return; }
+    if (!customerInvite && role === "final_user"          && requiresTeamFor("final_user")          && !finalUserClient)                        { setError(t("auth.error_team_code")); return; }
+    if (!customerInvite && role === "internal_consultant" && requiresTeamFor("internal_consultant") && !finalUserClient && !keyUserCompany)     { setError(t("auth.error_team_code")); return; }
+    if (!customerInvite && role === "project_manager"     && requiresTeamFor("project_manager")     && !finalUserClient && !keyUserCompany)     { setError(t("auth.error_team_code")); return; }
     setError(""); setLoad(true);
     // Read by the database (partner_from_signup_meta): creates the pending partner request.
     const partnerMeta = asPartner && role === "consultant"
@@ -404,7 +419,9 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
         }
       }
       await claimInvite();
-      onAuth(role);
+      if (customerInvite) await supabase.rpc("claim_customer_invites").then(() => {}, () => {});
+      // Invited by a partner to one of its customers: a short welcome, not the consultant / company wizard.
+      onAuth(customerInvite ? "customer_member" : role);
     } catch (e) { setError(e.message); }
     setLoad(false);
   }
@@ -592,6 +609,13 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
         {mode === "signup" && (
           <div className="rounded-2xl shadow-xl p-8" style={{background:'var(--t-card-bg)',color:'var(--t-text)'}}>
             {tabs}
+            {customerInvite && (
+              <div className="mb-5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+                {lang === "es"
+                  ? <>Te invitaron{customerInvite.customer ? <> a <b>{customerInvite.customer}</b></> : null}. Crea tu cuenta con <b>{customerInvite.email}</b> y lo verás en cuanto entres.</>
+                  : <>You were invited{customerInvite.customer ? <> to <b>{customerInvite.customer}</b></> : null}. Create your account with <b>{customerInvite.email}</b> and you will see it as soon as you sign in.</>}
+              </div>
+            )}
 
             {/* Step progress */}
             <div className="flex items-center mb-8 relative">
@@ -635,14 +659,16 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
             {!approvalDone && step === 0 && (
               <div>
                 <h2 className="text-lg font-bold text-gray-900 mb-1">{t("auth.verify_heading")}</h2>
-                <p className="text-sm text-gray-500 mb-5">Enter your email and choose your role to get started.</p>
+                <p className="text-sm text-gray-500 mb-5">{customerInvite
+                  ? (lang === "es" ? "Te enviaremos un código a tu correo para confirmarlo." : "We will send a code to your e-mail to confirm it.")
+                  : "Enter your email and choose your role to get started."}</p>
                 {resumeUser && (
                   <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
                     Your email is confirmed — choose how you'll use the platform to finish creating your account.
                     {onSignOut && <button type="button" onClick={onSignOut} className="block mt-1 text-xs underline">Use another email</button>}
                   </div>
                 )}
-                <Input label={t("auth.email")} type="email" value={email} disabled={!!resumeUser}
+                <Input label={t("auth.email")} type="email" value={email} disabled={!!resumeUser || !!customerInvite}
                   onChange={e => { setEmail(e.target.value); setKeyUserCompany(null); setFinalUserClient(null); setInternalConsultantClient(null); setProjectManagerClient(null); }}
                   onBlur={e => { if (e.target.value.trim()) checkEmailPreReg(e.target.value); }}
                   placeholder={t("auth.ph_email")} />
@@ -652,7 +678,15 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
                     Did you mean <b>{emailDomainSuggestion(email)}</b>? Tap to fix.
                   </button>
                 )}
-                <p className="text-xs font-medium text-gray-700 mb-3 mt-1">{t("auth.choose_type")}</p>
+                {!customerInvite && <p className="text-xs font-medium text-gray-700 mb-3 mt-1">{t("auth.choose_type")}</p>}
+                {customerInvite ? (
+                  <button type="button" onClick={() => handleRoleSelect(customerInvite.role)} disabled={loading}
+                    className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-blue-600 text-white font-semibold hover:bg-blue-700 disabled:opacity-50">
+                    {lang === "es" ? "Continuar" : "Continue"}
+                    {customerInvite.customer ? ` · ${customerInvite.customer}` : ""}
+                    {` (${(CUSTOMER_ROLE_NAMES[customerInvite.custRole] ?? CUSTOMER_ROLE_NAMES.key_user)[lang === "es" ? 1 : 0]})`}
+                  </button>
+                ) : (<>
                 {authSettings === null ? (
                   <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-gray-400" /></div>
                 ) : (() => {
@@ -769,6 +803,7 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
                       : null}
                   </div>
                 </button>}
+                </>)}
                 {loading && <p className="text-xs text-center text-gray-400 mt-3">Checking…</p>}
               </div>
             )}
@@ -804,7 +839,8 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
             {!approvalDone && step === 2 && (
               <div>
                 <h2 className="text-lg font-bold text-gray-900 mb-1">
-                  {role === "consultant" && asPartner ? "Create your partner account"
+                  {customerInvite ? (lang === "es" ? `Completa tu cuenta${customerInvite.customer ? ` en ${customerInvite.customer}` : ""}` : `Complete your account${customerInvite.customer ? ` at ${customerInvite.customer}` : ""}`)
+                    : role === "consultant" && asPartner ? "Create your partner account"
                     : role === "consultant" && asSeller ? "Create your seller account"
                     : role === "consultant" ? t("auth.build_consultant")
                     : role === "key_user" ? t("auth.build_key_user")

@@ -15,6 +15,8 @@ import { fmt, fmtDate } from "../lib/uiUtils.jsx";
 import { ROLE_COLORS, SAP_AREAS, INDUSTRY_AREAS, PROJECT_TYPES } from "../lib/businessConstants.js";
 import { useClientProfile } from "../components/SapPanels.jsx";
 import { useConsultantProfile } from "../hooks/useProfileHooks.js";
+import { usePartnerContext, refreshPartnerContext } from "../hooks/usePartnerContext.js";
+import { CUSTOMER_ROLE_NAMES } from "../lib/customerInviteEmail.js";
 
 const ONBOARDING_STEPS = [
   { id: "basics",    labelKey: "ob.step_basics",    Icon: User,      descKey: "ob.step_basics_desc" },
@@ -805,4 +807,108 @@ function InvitedClientOnboardingView({ auth, onComplete }) {
   );
 }
 
-export { ONBOARDING_STEPS, OnboardingRoadmap, ConsultantOnboardingView, ONBOARDING_STEPS_CLIENT, ClientOnboardingView, ManagerAdminWelcomeView, InvitedClientOnboardingView };
+// People invited by a partner to one of its customers (admin, PM, key user...): no consultant / company
+// wizard — they are already known. A short welcome: name, job title, phone and language (all optional
+// except the name), what they have access to, and straight to their projects.
+function CustomerMemberWelcomeView({ auth, onComplete }) {
+  const { lang, setLang } = useT();
+  const es = lang === "es";
+  const L = (en, sp) => (es ? sp : en);
+  const ctx = usePartnerContext(auth.user?.id);
+  const [form, setForm] = useState({
+    full_name: auth.profile?.full_name ?? "", job_title: auth.profile?.job_title ?? "", phone: auth.profile?.phone ?? "",
+  });
+  const [projects, setProjects] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState(null);
+
+  // Customer memberships are claimed at sign-up; reload the context once so they show right away.
+  useEffect(() => { refreshPartnerContext(); }, []);
+  const customers = (ctx.customers ?? []).filter(c => c.role !== "client");
+  const ids = customers.map(c => c.id).join(",");
+  useEffect(() => {
+    if (!ids) { setProjects([]); return; }
+    supabase.from("projects").select("id, name, customer_id").in("customer_id", ids.split(",")).order("name")
+      .then(({ data }) => setProjects(data ?? []));
+  }, [ids]);
+
+  async function save(skip) {
+    setErr(null); setSaving(true);
+    try {
+      if (!skip) {
+        const patch = { job_title: form.job_title.trim() || null, phone: form.phone.trim() || null };
+        if (form.full_name.trim()) patch.full_name = form.full_name.trim();
+        const { error } = await supabase.from("users").update(patch).eq("id", auth.user.id);
+        if (error) throw error;
+        auth.refreshProfile?.();
+      }
+      onComplete(projects?.length ? "projects" : "my-cases");
+    } catch (e) { setErr(e.message); }
+    setSaving(false);
+  }
+
+  const first = (form.full_name || auth.profile?.full_name || "").split(" ")[0];
+  return (
+    <div className="max-w-lg mx-auto py-12">
+      <div className="flex justify-end mb-4">
+        <span className="inline-flex rounded-lg border border-gray-200 overflow-hidden text-xs bg-white">
+          {[["es", "Español"], ["en", "English"]].map(([k, lbl]) => (
+            <button key={k} type="button" onClick={() => setLang(k)}
+              className={`px-3 py-1.5 font-semibold ${lang === k ? "bg-blue-600 text-white" : "text-gray-600"}`}>{lbl}</button>
+          ))}
+        </span>
+      </div>
+      <div className="text-center mb-6">
+        <div className="inline-flex items-center justify-center w-14 h-14 bg-blue-600 rounded-2xl mb-4 shadow-lg">
+          <Building2 className="w-7 h-7 text-white" />
+        </div>
+        <h1 className="text-2xl font-bold text-gray-900">{L(`Welcome${first ? `, ${first}` : ""}!`, `¡Bienvenido${first ? `, ${first}` : ""}!`)}</h1>
+        <p className="text-gray-500 text-sm mt-2">{L("Your account is ready. Confirm a couple of details and go straight to your projects.",
+          "Tu cuenta está lista. Confirma un par de datos y entra directo a tus proyectos.")}</p>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 mb-4">
+        <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">{L("Your access", "Tu acceso")}</p>
+        {customers.length ? customers.map(c => {
+          const mine = (projects ?? []).filter(p => p.customer_id === c.id);
+          const rn = (CUSTOMER_ROLE_NAMES[c.role] ?? CUSTOMER_ROLE_NAMES.key_user)[es ? 1 : 0];
+          return (
+            <div key={c.id} className="text-sm text-gray-800 mb-2">
+              <b>{c.name}</b> · {rn}
+              <div className="text-xs text-gray-500 mt-0.5">
+                {c.role === "admin"
+                  ? L(`You see every project of ${c.name}.`, `Ves todos los proyectos de ${c.name}.`)
+                  : projects === null ? "…"
+                  : mine.length
+                    ? `${mine.length} ${L(mine.length === 1 ? "project assigned" : "projects assigned", mine.length === 1 ? "proyecto asignado" : "proyectos asignados")}: ${mine.map(p => p.name).join(", ")}`
+                    : L("No projects assigned yet — the partner will assign them.", "Aún no tienes proyectos asignados — el partner te los asignará.")}
+              </div>
+            </div>
+          );
+        }) : <p className="text-sm text-gray-500">{ctx.loading ? "…" : L("Your access is being set up.", "Tu acceso se está configurando.")}</p>}
+      </div>
+
+      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-3 mb-5">
+        <Input label={L("Full name", "Nombre completo")} value={form.full_name} onChange={e => setForm(f => ({ ...f, full_name: e.target.value }))} />
+        <Input label={L("Job title (optional)", "Cargo (opcional)")} value={form.job_title} placeholder={L("e.g. IT Manager", "ej. Gerente de TI")}
+          onChange={e => setForm(f => ({ ...f, job_title: e.target.value }))} />
+        <Input label={L("Phone (optional)", "Teléfono (opcional)")} value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} />
+        <p className="text-[11px] text-gray-400">{L("You can complete the rest of your profile later in My profile — it is never required.",
+          "Puedes completar el resto de tu perfil después en Mi perfil — nunca es obligatorio.")}</p>
+        {err && <p className="text-xs text-red-600">{err}</p>}
+      </div>
+
+      <div className="text-center">
+        <button onClick={() => save(false)} disabled={saving || !form.full_name.trim()}
+          className="px-8 py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl transition-colors shadow disabled:opacity-50">
+          {saving ? L("Saving…", "Guardando…") : projects?.length ? L("See my projects", "Ver mis proyectos") : L("Go to my cases", "Ir a mis casos")}
+        </button>
+        <p className="text-xs text-gray-400 mt-4">
+          <button onClick={() => save(true)} disabled={saving} className="hover:text-gray-600 underline underline-offset-2">{L("Skip for now", "Omitir por ahora")}</button>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export { CustomerMemberWelcomeView, ONBOARDING_STEPS, OnboardingRoadmap, ConsultantOnboardingView, ONBOARDING_STEPS_CLIENT, ClientOnboardingView, ManagerAdminWelcomeView, InvitedClientOnboardingView };

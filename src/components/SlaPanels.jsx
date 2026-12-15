@@ -97,7 +97,8 @@ export function SlaSettingsPanel({ ssCtx, lang = "en" }) {
 }
 
 // ── Partner → Customers: customer override ──────────────────────────────────
-export function CustomerSlaModal({ customer, lang = "en", canManage, onClose, onSaved }) {
+// inline: rendered inside a card (no overlay, no close button) — Partner → Customers.
+export function CustomerSlaModal({ customer, lang = "en", canManage, onClose, onSaved, inline = false }) {
   const es = lang === "es";
   const L = (en, sp) => (es ? sp : en);
   const [eff, setEff] = useState(null);
@@ -120,13 +121,22 @@ export function CustomerSlaModal({ customer, lang = "en", canManage, onClose, on
     onSaved?.();
   }
 
-  return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-4xl max-h-[92vh] overflow-y-auto p-5 space-y-4" onClick={e => e.stopPropagation()}>
+  // A plain function, not a component: the editor below must not remount on every render.
+  const wrap = children => inline
+    ? <div className="space-y-4">{children}</div>
+    : (
+      <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
+        <div className="bg-white rounded-2xl shadow-xl w-full max-w-4xl max-h-[92vh] overflow-y-auto p-5 space-y-4" onClick={e => e.stopPropagation()}>{children}</div>
+      </div>
+    );
+  return wrap(
+    <>
+        {!inline && (
         <div className="flex items-center justify-between">
           <div className="font-bold text-gray-900 flex items-center gap-2"><ShieldCheck size={17} className="text-blue-600" />SLA — {customer.name}</div>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
         </div>
+        )}
         {canManage && (
           <div className="flex gap-2">
             <button onClick={() => setCustom(false)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${!custom ? "bg-blue-600 text-white border-blue-600" : "border-gray-200 text-gray-600"}`}>{L("Use the partner / platform SLA", "Usar el SLA del partner / plataforma")}</button>
@@ -142,14 +152,13 @@ export function CustomerSlaModal({ customer, lang = "en", canManage, onClose, on
         {error && <div className="text-xs text-red-600">{error}</div>}
         {canManage && (
           <div className="flex justify-end gap-2">
-            <button onClick={onClose} className="px-3 py-2 text-sm rounded-lg text-gray-600 hover:bg-gray-100">{L("Cancel", "Cancelar")}</button>
+            {!inline && <button onClick={onClose} className="px-3 py-2 text-sm rounded-lg text-gray-600 hover:bg-gray-100">{L("Cancel", "Cancelar")}</button>}
             <button onClick={save} disabled={busy} className="px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white disabled:opacity-50 flex items-center gap-2">
               {busy && <Loader2 size={14} className="animate-spin" />}{L("Save", "Guardar")}
             </button>
           </div>
         )}
-      </div>
-    </div>
+    </>
   );
 }
 

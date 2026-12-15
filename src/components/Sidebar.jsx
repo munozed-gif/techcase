@@ -202,6 +202,13 @@ function Sidebar({ role, activeView, onNav, onSignOut, profile, unreadCount, aut
   };
 
   let items = navItems[role] ?? [];
+  // People of a customer (invited by its partner) see the projects assigned to them.
+  if (['key_user', 'final_user'].includes(role) && !items.some(i => i.id === "projects")
+      && (partnerCtx.customers ?? []).some(c => c.role !== 'client')) {
+    const at = items.findIndex(i => i.id === "my-cases");
+    const PROJ_NAV = { id: "projects", Icon: Layers, labelKey: "nav.projects" };
+    items = at >= 0 ? [...items.slice(0, at + 1), PROJ_NAV, ...items.slice(at + 1)] : [...items, PROJ_NAV];
+  }
   // Partner area: partner owners see it; consultants can open it to ask for their own partner account.
   const PARTNER_NAV = { id: "partner", Icon: Handshake, labelKey: "nav.partner" };
   // Partner program switched off in Settings → Sign-up access: only existing partner members see the area.

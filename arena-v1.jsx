@@ -145,6 +145,7 @@ import ApprovalView from "./src/views/ApprovalView.jsx";
 import CustomerSpecReviewView from "./src/views/CustomerSpecReviewView.jsx";
 import HHInviteView from "./src/views/HHInviteView.jsx";
 import ProspectInviteView from "./src/views/ProspectInviteView.jsx";
+import CustomerWelcomeView from "./src/views/CustomerWelcomeView.jsx";
 import TechReportView from "./src/views/TechReportView.jsx";
 import CleanCoreReportView from "./src/views/CleanCoreReportView.jsx";
 import ProjectStatusView from "./src/views/ProjectStatusView.jsx";
@@ -262,6 +263,7 @@ import { useConsultantShortlist, ConsultantProfilePanel, ArenaView } from "./src
 // ============================================================
 import { ProfileView } from "./src/views/ProfileView.jsx";
 import { AiLimitModal } from "./src/components/AiLimitModal.jsx";
+import { AiKeyAlertBanner } from "./src/components/AiKeysPanel.jsx";
 
 
 // ============================================================
@@ -334,7 +336,7 @@ import { ReuseView } from "./src/views/ReuseView.jsx";
 import {
   ONBOARDING_STEPS, OnboardingRoadmap, ConsultantOnboardingView,
   ONBOARDING_STEPS_CLIENT, ClientOnboardingView,
-  ManagerAdminWelcomeView, InvitedClientOnboardingView,
+  ManagerAdminWelcomeView, InvitedClientOnboardingView, CustomerMemberWelcomeView,
 } from "./src/views/OnboardingViews.jsx";
 import { JoinScreen } from "./src/views/JoinScreen.jsx";
 
@@ -753,6 +755,8 @@ const _caseHoursMatch = typeof window !== 'undefined' && window.location.pathnam
 // /landing and /video — always the public landing (also for visitors who signed in before on this browser, who get
 // the login at /); /video scrolls to the promotional video and plays it. Linked from the invitation e-mails.
 const _landingMatch = typeof window !== 'undefined' && window.location.pathname.match(/^\/(landing|video)\/?$/);
+// /welcome — presentation page of a customer-user invitation (link of the invitation e-mail)
+const _welcomeMatch = typeof window !== 'undefined' && /^\/welcome\/?$/.test(window.location.pathname);
 // Visits to the pages of the links sent by e-mail (Settings → Visits → "Links sent").
 {
   const _linkKind = _reviewMatch ? 'review' : _approveMatch ? 'approve' : _questionsMatch ? 'questions' : _proposalMatch ? 'proposal'
@@ -772,7 +776,8 @@ export default function App() {
   const [authed, setAuthed]               = useState(false);
   const [signupResumed, setSignupResumed] = useState(false);
   const [showAuth, setShowAuth]           = useState(() => {
-    try { return !!localStorage.getItem('arena_returning'); } catch { return false; }
+    // A customer-user invitation link (/?signup=<email>) opens the sign-up directly.
+    try { return new URLSearchParams(window.location.search).has('signup') || !!localStorage.getItem('arena_returning'); } catch { return false; }
   });
   const [onboardingRole, setOnboarding]   = useState(null); // role string or null
   const unreadCount                       = useUnreadCount();
@@ -780,6 +785,8 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen]     = useState(false);
   const [pendingCaseId, setPendingCaseId] = useState(null);
   const [pendingProjectId, setPendingProjectId] = useState(null);
+  // Where "Back" from a project opened elsewhere returns (e.g. Partner → Projects); null = the projects list.
+  const [projectReturnTo, setProjectReturnTo] = useState(null);
   const [pendingUserId, setPendingUserId] = useState(null);
   const [pendingUserBackView, setPendingUserBackView] = useState("settings");
   const [pendingClientId, setPendingClientId] = useState(null);
@@ -935,6 +942,7 @@ export default function App() {
   if (_projectStatusMatch) return withLegal(<ProjectStatusView token={_projectStatusMatch[1]} />);
   if (_customerStatusMatch) return withLegal(<ProjectStatusView token={_customerStatusMatch[1]} scope="customer" />);
   if (_caseHoursMatch) return withLegal(<CaseHoursReportView token={_caseHoursMatch[1]} />);
+  if (_welcomeMatch) return withLegal(<CustomerWelcomeView />);
   if (_landingMatch) return (
     <SystemSettingsProvider>
       <LandingView focusVideo={_landingMatch[1] === 'video'} onSignIn={() => {
@@ -1045,7 +1053,9 @@ export default function App() {
   if (onboardingRole && auth.user) {
     const bg = "arena-dark min-h-screen bg-[#EAF4FD] p-6";
     let inner;
-    if (onboardingRole === "consultant") {
+    if (onboardingRole === "customer_member") {
+      inner = <CustomerMemberWelcomeView auth={auth} onComplete={view => completeOnboarding(view)} />;
+    } else if (onboardingRole === "consultant") {
       inner = <ConsultantOnboardingView auth={auth} onComplete={() => completeOnboarding("profile")} />;
     } else if (onboardingRole === "client") {
       inner = <ClientOnboardingView auth={auth} onComplete={() => completeOnboarding("client-profile")} />;
@@ -1094,10 +1104,11 @@ export default function App() {
       case "hh-candidates":  return auth.isHeadhunter ? <HeadhunterCandidates auth={auth} /> : <Dashboard auth={auth} />;
       case "hh-pipeline":    return auth.isHeadhunter ? <HeadhunterPipeline auth={auth} /> : <Dashboard auth={auth} />;
       case "hh-placements":  return auth.isHeadhunter ? <HeadhunterPlacements auth={auth} /> : <Dashboard auth={auth} />;
-      case "projects":       return <ProjectsView auth={auth} initialProjectId={pendingProjectId} onNavigate={(view) => setActiveView(view)} />;
+      case "projects":       return <ProjectsView auth={auth} initialProjectId={pendingProjectId} returnTo={projectReturnTo}
+                                onNavigate={(view) => { setProjectReturnTo(null); setPendingProjectId(null); setActiveView(view); }} />;
       case "invitations":    return <InvitationsView auth={auth} />;
-      case "sales":          return <SalesView auth={auth} onNavigate={(view, opts) => { if (view === "projects") setPendingProjectId(opts?.projectId ?? null); setActiveView(view); }} />;
-      case "partner":        return <PartnerView auth={auth} onNavigate={(view, opts) => { if (view === "projects") setPendingProjectId(opts?.projectId ?? null); setActiveView(view); }} />;
+      case "sales":          return <SalesView auth={auth} onNavigate={(view, opts) => { if (view === "projects") { setPendingProjectId(opts?.projectId ?? null); setProjectReturnTo(null); } setActiveView(view); }} />;
+      case "partner":        return <PartnerView auth={auth} onNavigate={(view, opts) => { if (view === "projects") { setPendingProjectId(opts?.projectId ?? null); setProjectReturnTo(opts?.projectId ? "partner" : null); } setActiveView(view); }} />;
       case "cases":          return <CasesView auth={auth} initialCaseId={pendingCaseId} />;
       case "my-cases":       return <CasesView auth={auth} initialCaseId={pendingCaseId} />;
       case "arena":          return <ArenaView auth={auth} onNavigate={({ view, clientId }) => { setPendingClientId(clientId ?? null); setActiveView(view); }} />;
@@ -1118,7 +1129,7 @@ export default function App() {
       case "audit_log":      return <PermGate auth={auth} cap="view_audit_log" fallback={<Dashboard auth={auth} />}>
           <AuditLogDashboard onNavigate={({ view, caseId, projectId, userId }) => {
             setPendingCaseId(caseId ?? null);
-            setPendingProjectId(projectId ?? null);
+            setPendingProjectId(projectId ?? null); setProjectReturnTo(null);
             setPendingUserId(userId ?? null);
             setPendingUserBackView("audit_log");
             setActiveView(view);
@@ -1198,7 +1209,7 @@ export default function App() {
             onNav={v => {
               if (v === 'profile') setPendingUserId(null);
               if (v === 'cases' || v === 'my-cases') setPendingCaseId(null);
-              if (v === 'projects') setPendingProjectId(null);
+              if (v === 'projects') { setPendingProjectId(null); setProjectReturnTo(null); }
               setActiveView(v);
               setSidebarOpen(false);
             }}
@@ -1215,7 +1226,7 @@ export default function App() {
               auth={auth}
               onNavigate={({ view, caseId, projectId, userId }) => {
                 setPendingCaseId(caseId ?? null);
-                setPendingProjectId(projectId ?? null);
+                setPendingProjectId(projectId ?? null); setProjectReturnTo(null);
                 setPendingUserId(userId ?? null);
                 setActiveView(view);
                 setSearchOpen(false);
@@ -1245,6 +1256,7 @@ export default function App() {
               </svg>
             </button>
             <div className="max-w-5xl mx-auto pt-12 md:pt-0">
+              <AiKeyAlertBanner userId={auth?.user?.id} />
               <ErrorBoundary key={activeView}>
                 {renderView()}
               </ErrorBoundary>
