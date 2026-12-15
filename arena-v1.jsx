@@ -784,6 +784,8 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen]     = useState(false);
   const [pendingCaseId, setPendingCaseId] = useState(null);
   const [pendingProjectId, setPendingProjectId] = useState(null);
+  // Where "Back" from a project opened elsewhere returns (e.g. Partner → Projects); null = the projects list.
+  const [projectReturnTo, setProjectReturnTo] = useState(null);
   const [pendingUserId, setPendingUserId] = useState(null);
   const [pendingUserBackView, setPendingUserBackView] = useState("settings");
   const [pendingClientId, setPendingClientId] = useState(null);
@@ -1101,10 +1103,11 @@ export default function App() {
       case "hh-candidates":  return auth.isHeadhunter ? <HeadhunterCandidates auth={auth} /> : <Dashboard auth={auth} />;
       case "hh-pipeline":    return auth.isHeadhunter ? <HeadhunterPipeline auth={auth} /> : <Dashboard auth={auth} />;
       case "hh-placements":  return auth.isHeadhunter ? <HeadhunterPlacements auth={auth} /> : <Dashboard auth={auth} />;
-      case "projects":       return <ProjectsView auth={auth} initialProjectId={pendingProjectId} onNavigate={(view) => setActiveView(view)} />;
+      case "projects":       return <ProjectsView auth={auth} initialProjectId={pendingProjectId} returnTo={projectReturnTo}
+                                onNavigate={(view) => { setProjectReturnTo(null); setPendingProjectId(null); setActiveView(view); }} />;
       case "invitations":    return <InvitationsView auth={auth} />;
-      case "sales":          return <SalesView auth={auth} onNavigate={(view, opts) => { if (view === "projects") setPendingProjectId(opts?.projectId ?? null); setActiveView(view); }} />;
-      case "partner":        return <PartnerView auth={auth} onNavigate={(view, opts) => { if (view === "projects") setPendingProjectId(opts?.projectId ?? null); setActiveView(view); }} />;
+      case "sales":          return <SalesView auth={auth} onNavigate={(view, opts) => { if (view === "projects") { setPendingProjectId(opts?.projectId ?? null); setProjectReturnTo(null); } setActiveView(view); }} />;
+      case "partner":        return <PartnerView auth={auth} onNavigate={(view, opts) => { if (view === "projects") { setPendingProjectId(opts?.projectId ?? null); setProjectReturnTo(opts?.projectId ? "partner" : null); } setActiveView(view); }} />;
       case "cases":          return <CasesView auth={auth} initialCaseId={pendingCaseId} />;
       case "my-cases":       return <CasesView auth={auth} initialCaseId={pendingCaseId} />;
       case "arena":          return <ArenaView auth={auth} onNavigate={({ view, clientId }) => { setPendingClientId(clientId ?? null); setActiveView(view); }} />;
@@ -1125,7 +1128,7 @@ export default function App() {
       case "audit_log":      return <PermGate auth={auth} cap="view_audit_log" fallback={<Dashboard auth={auth} />}>
           <AuditLogDashboard onNavigate={({ view, caseId, projectId, userId }) => {
             setPendingCaseId(caseId ?? null);
-            setPendingProjectId(projectId ?? null);
+            setPendingProjectId(projectId ?? null); setProjectReturnTo(null);
             setPendingUserId(userId ?? null);
             setPendingUserBackView("audit_log");
             setActiveView(view);
@@ -1205,7 +1208,7 @@ export default function App() {
             onNav={v => {
               if (v === 'profile') setPendingUserId(null);
               if (v === 'cases' || v === 'my-cases') setPendingCaseId(null);
-              if (v === 'projects') setPendingProjectId(null);
+              if (v === 'projects') { setPendingProjectId(null); setProjectReturnTo(null); }
               setActiveView(v);
               setSidebarOpen(false);
             }}
@@ -1222,7 +1225,7 @@ export default function App() {
               auth={auth}
               onNavigate={({ view, caseId, projectId, userId }) => {
                 setPendingCaseId(caseId ?? null);
-                setPendingProjectId(projectId ?? null);
+                setPendingProjectId(projectId ?? null); setProjectReturnTo(null);
                 setPendingUserId(userId ?? null);
                 setActiveView(view);
                 setSearchOpen(false);

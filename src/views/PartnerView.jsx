@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   BarChart2, Building2, Check, CheckCircle2, Clock, CreditCard, Crown, Handshake, Layers, Mail, Pencil,
-  Plus, RefreshCw, Rocket, Send, Server, Shield, ShieldAlert, UserPlus, Users, X, XCircle, Camera, Trash2, IdCard,
+  Plus, RefreshCw, Rocket, Send, Server, Shield, ShieldAlert, UserPlus, Users, X, XCircle, Camera, Trash2, IdCard, ChevronDown, ChevronUp,
 } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { CountrySelect, EmptyState, Input, Modal, Select, Textarea } from "../components/ui.jsx";
@@ -597,34 +597,80 @@ function CustomersTab({ partner, canManage, onChanged, auth }) {
 }
 
 // ─── Projects ───────────────────────────────────────────────────────────────
+// One folded card per customer with its projects inside. Which customers are open is remembered for the session,
+// so coming back from a project shows the list as it was left.
+const PROJ_OPEN_KEY = "partner_projects_open";
 function ProjectsTab({ partner, onNavigate }) {
+  const { lang } = useT();
+  const L = (en, es) => (lang === "es" ? es : en);
   const [rows, setRows] = useState(null);
+  const [openIds, setOpenIds] = useState(() => {
+    try { return new Set(JSON.parse(sessionStorage.getItem(PROJ_OPEN_KEY) ?? "[]")); } catch { return new Set(); }
+  });
   useEffect(() => {
     supabase.from("projects").select("id, name, status, customer_id, created_at, customer:customer_id(name), cases(id, status)")
       .eq("partner_id", partner.id).order("created_at", { ascending: false })
       .then(({ data }) => setRows(data ?? []));
   }, [partner.id]);
+  const groups = useMemo(() => {
+    const by = new Map();
+    (rows ?? []).forEach(p => {
+      const k = p.customer_id ?? "_internal";
+      if (!by.has(k)) by.set(k, { id: k, name: p.customer?.name ?? L("Internal (no customer)", "Interno (sin cliente)"), projects: [] });
+      by.get(k).projects.push(p);
+    });
+    return [...by.values()].sort((a, b) => (a.id === "_internal") - (b.id === "_internal") || a.name.localeCompare(b.name));
+  }, [rows, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toggle = id => setOpenIds(prev => {
+    const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id);
+    try { sessionStorage.setItem(PROJ_OPEN_KEY, JSON.stringify([...n])); } catch {}
+    return n;
+  });
+  const openCount = cs => (cs ?? []).filter(c => !OPEN_CASE_EXCLUDED.includes(c.status)).length;
   if (!rows) return <Spinner />;
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <div className="flex justify-end">
         <button onClick={() => onNavigate?.("projects")} className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl px-4 py-2 text-sm">
-          <Plus size={15} />New project
+          <Plus size={15} />{L("New project", "Nuevo proyecto")}
         </button>
       </div>
-      {!rows.length && <EmptyState Icon={Layers} title="No projects yet" subtitle="Create one from Projects → New project and pick one of your customers." />}
-      {rows.map(p => {
-        const open = (p.cases ?? []).filter(c => !OPEN_CASE_EXCLUDED.includes(c.status)).length;
+      {!rows.length && <EmptyState Icon={Layers} title={L("No projects yet", "Aún no hay proyectos")} subtitle={L("Create one from Projects → New project and pick one of your customers.", "Crea uno desde Proyectos → Nuevo proyecto y elige uno de tus clientes.")} />}
+      {groups.map(g => {
+        const open = openIds.has(g.id);
+        const openCases = g.projects.reduce((n, p) => n + openCount(p.cases), 0);
+        const allCases = g.projects.reduce((n, p) => n + (p.cases ?? []).length, 0);
         return (
-          <button key={p.id} onClick={() => onNavigate?.("projects", { projectId: p.id })}
-            className="w-full text-left flex items-center gap-3 bg-white rounded-xl border border-gray-200 px-4 py-3 hover:border-blue-300">
-            <Layers size={16} className="text-blue-600" />
-            <div className="flex-1 min-w-0">
-              <div className="font-semibold text-gray-900 truncate">{p.name}</div>
-              <div className="text-xs text-gray-500">{p.customer?.name ?? "Internal (no customer)"} · {open} open / {(p.cases ?? []).length} cases</div>
-            </div>
-            <span className="text-xs text-gray-500 capitalize">{String(p.status ?? "").replace(/_/g, " ")}</span>
-          </button>
+          <div key={g.id} className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+            <button type="button" onClick={() => toggle(g.id)} className="w-full text-left flex items-center gap-3 px-4 py-3 hover:bg-gray-50">
+              <Building2 size={18} className="text-blue-600 flex-shrink-0" />
+              <div className="flex-1 min-w-0">
+                <div className="font-bold text-gray-900 truncate">{g.name}</div>
+                <div className="text-xs text-gray-500">
+                  {g.projects.length} {g.projects.length === 1 ? L("project", "proyecto") : L("projects", "proyectos")} · {openCases} {L("open", "abiertos")} / {allCases} {L("cases", "casos")}
+                </div>
+              </div>
+              {open ? <ChevronUp size={18} className="text-gray-400" /> : <ChevronDown size={18} className="text-gray-400" />}
+            </button>
+            {open && (
+              <div className="border-t border-gray-100 p-3 grid gap-2 sm:grid-cols-2">
+                {g.projects.map(p => {
+                  const oc = openCount(p.cases);
+                  return (
+                    <button key={p.id} onClick={() => onNavigate?.("projects", { projectId: p.id })}
+                      className="text-left flex items-center gap-3 bg-gray-50 rounded-xl border border-gray-200 px-4 py-3 hover:border-blue-300 hover:bg-blue-50/40">
+                      <Layers size={16} className="text-blue-600 flex-shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <div className="font-semibold text-gray-900 truncate">{p.name}</div>
+                        <div className="text-xs text-gray-500">{oc} {L("open", "abiertos")} / {(p.cases ?? []).length} {L("cases", "casos")}</div>
+                      </div>
+                      <span className="text-xs text-gray-500 capitalize">{String(p.status ?? "").replace(/_/g, " ")}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         );
       })}
     </div>
@@ -993,7 +1039,8 @@ function PartnerView({ auth, onNavigate }) {
   const { settings: _ss } = useSystemSettings() ?? {};
   const partnerProgramOpen = !Array.isArray(_ss?.signup_roles_visible) || _ss.signup_roles_visible.includes("partner") || auth.isAdmin || auth.isManager;
   const [selectedId, setSelectedId] = useState(null);
-  const [tab, setTab] = useState("profile");
+  // The open tab survives leaving the view (e.g. opening a project and coming back).
+  const [tab, setTab] = useState(() => { try { return localStorage.getItem("partner_area_slide") || "profile"; } catch { return "profile"; } });
   const [nonce, setNonce] = useState(0);
 
   // Only partners the user owns: team members work in the partner's projects but never see its
