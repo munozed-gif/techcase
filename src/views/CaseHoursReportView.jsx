@@ -1,8 +1,10 @@
-// /case-hours/:token — hours report of a case for the customer (no login): the progress per phase, the milestones of
-// the case, the activity detail inside each phase and the test scenarios the customer runs. The hours are live; the
-// milestones are as they were when the link was sent. Same look as the other customer reports.
+// /case-hours/:token — status of a case for the customer (no login): the progress per phase against the hours of the
+// approved proposal (only billable hours, no amounts), the milestones of the case (clicking one opens its tab), the
+// questions to the customer by category, the functional view of the process, the activity detail inside each phase and
+// the test scenarios / Basis activities the customer's team does. Hours, questions and process are live; the milestones
+// are as they were when the link was sent or refreshed. Same look as the other customer reports.
 import { useState, useEffect, useRef } from "react";
-import { AlertCircle, AlertTriangle, BarChart2, CheckCircle2, ChevronDown, ChevronRight, ListChecks, Loader2, XCircle } from "lucide-react";
+import { AlertCircle, AlertTriangle, BarChart2, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, HelpCircle, Hourglass, ListChecks, Loader2, ShieldCheck, Workflow, XCircle } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
 import { NovaLogo } from "../components/Sidebar.jsx";
@@ -10,12 +12,24 @@ import { Tm } from "../components/BrandMark.jsx";
 import { CardCarousel } from "../components/CardCarousel.jsx";
 import { phaseProgress } from "../lib/caseStatus.js";
 import { BG, BG_LIGHT, LIGHT_CSS, SIDEBAR_BG, usePublicTheme } from "../components/PublicPageTheme.js";
+import { Fold } from "../components/ReportFold.jsx";
+import { qAreaName } from "../lib/questions.js";
+import { WAITING_KINDS, waitingText } from "../lib/projectStatus.js";
 
 const T = {
   en: {
-    title: 'Hours report', page: 'Hours report', summary: 'Summary', milestones: 'Milestones', hours: 'Hours', entries: 'Time entries',
-    intro: 'Progress and hours of the case. The hours are updated on each visit while the link is valid.',
-    overall: 'Overall progress', estimated: 'Estimated', logged: 'Logged', remaining: 'Remaining', perPhase: 'Progress per phase',
+    title: 'Case status', page: 'Case status', summary: 'Summary', milestones: 'Milestones', hours: 'Hours', entries: 'Time entries',
+    intro: 'Progress, milestones, questions and process of the case. It is updated on each visit while the link is valid.',
+    overall: 'Overall progress', estimated: 'Estimated', approved: 'Approved', logged: 'Logged', remaining: 'Remaining', perPhase: 'Progress per phase',
+    questions: 'Questions', questionsM: 'Questions we asked about your requirement, by category, with your answer or, while it is open, the assumption we propose for you to confirm.',
+    qAnswered: 'Answered', qAssumed: 'Open · assumption to confirm', qOpen: 'Open', answer: 'Answer', assumptionL: 'Proposed assumption', nAnswered: (a, n) => `${a}/${n} answered`,
+    process: 'Process', processM: 'Functional view of the process the development covers: the stages and what happens in each system.',
+    reqs: 'Requirements', outsideSap: 'Outside SAP', see: 'See',
+    pendingTab: 'Pending on your side', pendingIntro: 'To move forward we are waiting for the following. Open each item to complete it.',
+    noPending: 'Nothing is pending on your side right now. Thank you.', openQs: n => `${n} open question${n === 1 ? '' : 's'} to answer or confirm`, openQsM: 'Answer them or confirm the proposed assumption.', ccImpl: d => `Level of what is implemented, verified in the system on ${d}.`, since: 'since', until: 'valid until', open: 'Open',
+    cc: 'Clean Core', ccIntro: 'How the solution keeps SAP standard (Clean Core): level A is the cleanest, C uses internal SAP components and carries more risk in upgrades.',
+    level: 'Level', requestedL: 'Requested', complies: 'meets the requested level', notComplies: 'does not meet the requested level',
+    ccParts: 'Parts of the solution', ccAlts: 'Alternatives to improve the level', ccReport: 'See the Clean Core report', ccAccepted: (n, d) => `Accepted${n ? ` by ${n}` : ''}${d ? ` on ${d}` : ''}`,
     activity: 'Activity', testsTab: 'Test scenarios', customerTests: 'Tests run by your team', customerTestsM: 'Scenarios your team runs: no hours, only their result.',
     passed: 'Passed', adjust: 'Needs adjustment', pending: 'Pending', customer: 'your team', nonBillable: h => `${h} h of internal work are not billed.`,
     date: 'Date', consultant: 'Consultant', noEntries: 'No hours logged yet.', asOf: d => `As of ${d}`,
@@ -26,9 +40,18 @@ const T = {
     confidential: b => `Report prepared by ${b} for the exclusive use of the recipient.`,
   },
   es: {
-    title: 'Informe de horas', page: 'Informe de horas', summary: 'Resumen', milestones: 'Hitos', hours: 'Horas', entries: 'Registro de horas',
-    intro: 'Avance y horas del caso. Las horas se actualizan en cada visita mientras el enlace esté vigente.',
-    overall: 'Avance general', estimated: 'Estimadas', logged: 'Registradas', remaining: 'Restantes', perPhase: 'Avance por fase',
+    title: 'Estatus del caso', page: 'Estatus del caso', summary: 'Resumen', milestones: 'Hitos', hours: 'Horas', entries: 'Registro de horas',
+    intro: 'Avance, hitos, preguntas y proceso del caso. Se actualiza en cada visita mientras el enlace esté vigente.',
+    overall: 'Avance general', estimated: 'Estimadas', approved: 'Aprobadas', logged: 'Registradas', remaining: 'Restantes', perPhase: 'Avance por fase',
+    questions: 'Preguntas', questionsM: 'Preguntas que le hicimos sobre su requerimiento, por categoría, con su respuesta o, mientras esté abierta, el supuesto que proponemos para que lo confirme.',
+    qAnswered: 'Respondida', qAssumed: 'Abierta · supuesto por confirmar', qOpen: 'Abierta', answer: 'Respuesta', assumptionL: 'Supuesto propuesto', nAnswered: (a, n) => `${a}/${n} respondidas`,
+    process: 'Proceso', processM: 'Vista funcional del proceso que cubre el desarrollo: las etapas y qué ocurre en cada sistema.',
+    reqs: 'Requerimientos', outsideSap: 'Fuera de SAP', see: 'Ver',
+    pendingTab: 'Pendientes de su parte', pendingIntro: 'Para avanzar esperamos lo siguiente. Abra cada punto para completarlo.',
+    noPending: 'No hay nada pendiente de su parte en este momento. Gracias.', openQs: n => `${n} pregunta${n === 1 ? '' : 's'} abierta${n === 1 ? '' : 's'} por responder o confirmar`, openQsM: 'Respóndalas o confirme el supuesto propuesto.', ccImpl: d => `Nivel de lo implementado, verificado en el sistema el ${d}.`, since: 'desde', until: 'vigente hasta', open: 'Abrir',
+    cc: 'Clean Core', ccIntro: 'Cómo la solución se mantiene en el estándar de SAP (Clean Core): el nivel A es el más limpio y el C usa componentes internos de SAP, con más riesgo en las actualizaciones.',
+    level: 'Nivel', requestedL: 'Solicitado', complies: 'cumple el nivel solicitado', notComplies: 'no cumple el nivel solicitado',
+    ccParts: 'Partes de la solución', ccAlts: 'Alternativas para mejorar el nivel', ccReport: 'Ver el informe Clean Core', ccAccepted: (n, d) => `Aceptado${n ? ` por ${n}` : ''}${d ? ` el ${d}` : ''}`,
     activity: 'Actividad', testsTab: 'Escenarios de prueba', customerTests: 'Pruebas que ejecuta su equipo', customerTestsM: 'Escenarios que ejecuta su equipo: sin horas, solo su resultado.',
     passed: 'Satisfactoria', adjust: 'Requiere ajuste', pending: 'Pendiente', customer: 'su equipo', nonBillable: h => `${h} h de trabajo interno no se facturan.`,
     date: 'Fecha', consultant: 'Consultor', noEntries: 'Aún no hay horas registradas.', asOf: d => `Al ${d}`,
@@ -48,6 +71,8 @@ export default function CaseHoursReportView({ token }) {
   const [slide, setSlide] = useState(null);
   const [showInfo, setShowInfo] = useState(false);
   const [openPhases, setOpenPhases] = useState({});
+  const [open, setOpen] = useState(() => new Set());
+  const toggle = k => setOpen(p => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const dark = usePublicTheme(true);
   const mainRef = useRef(null);
   const [mainH, setMainH] = useState(600);
@@ -93,7 +118,9 @@ export default function CaseHoursReportView({ token }) {
   const plan = acts.filter(a => !a.customer_run).sort((x, y) => (y.previous ? 1 : 0) - (x.previous ? 1 : 0) || (Number(x.no) || 0) - (Number(y.no) || 0));
   const tests = acts.filter(a => a.customer_run && !a.basis_task);
   const basis = acts.filter(a => a.customer_run && a.basis_task);
-  const est = r1(plan.reduce((s, a) => s + (Number(a.est_hours) || 0), 0));
+  // The hours of the approved proposal (else the plan's estimate) against the billable hours logged.
+  const approved = Number(data.approved_hours) > 0 ? r1(data.approved_hours) : null;
+  const est = approved ?? r1(plan.reduce((s, a) => s + (Number(a.est_hours) || 0), 0));
   const logged = r1(plan.reduce((s, a) => s + (Number(a.logged) || 0), 0));
   const snap = data.snapshot ?? {};
   // Progress computed live, the same way as the case's Status tab: the phases (names and colors) as the team set them,
@@ -106,7 +133,11 @@ export default function CaseHoursReportView({ token }) {
     try { return phaseProgress({ activities: all.filter(a => !a.previous), allActivities: all, timeEntries: entries, phases: defs }); }
     catch { return snap.progress ?? {}; }
   })();
-  const milestones = snap.milestones ?? [];
+  // The estimate milestone shows hours only: the approved proposal's (live), never amounts (older snapshots had them).
+  const apH = Number(data.approved_hours) > 0 ? Math.round(Number(data.approved_hours) * 10) / 10 : null;
+  const milestones = (snap.milestones ?? []).map(m => m.key !== 'estimate' ? m
+    : apH ? { ...m, status: 'ok', pill: lang === 'es' ? 'Aprobada' : 'Approved', detail: `${apH.toLocaleString(loc)} h ${lang === 'es' ? 'en la propuesta aprobada' : 'in the approved proposal'}` }
+    : { ...m, detail: String(m.detail ?? '').split(' · ').filter(x => !/presupuesto|budget|standard|estándar/i.test(x)).join(' · ') });
   const brand = data.platform?.name || 'Arena Solutions Platform';
   const daysLeft = data.expires_at ? Math.ceil((new Date(data.expires_at) - Date.now()) / 86400000) : null;
   const infoRows = [
@@ -118,13 +149,52 @@ export default function CaseHoursReportView({ token }) {
     : st === 'error' ? <XCircle size={15} className="text-red-400" /> : <span className="inline-block w-3.5 h-3.5 rounded-full border-2 border-slate-500" />;
   const outcome = a => a.test_outcome === 'passed' ? <span className="text-green-300">{L.passed}</span> : a.test_outcome === 'needs_adjustment' ? <span className="text-amber-300">{L.adjust}</span> : <span className="text-slate-400">{L.pending}</span>;
 
+  // Questions to the customer, one card per category; the functional process, one card per stage.
+  const qs = data.questions ?? [];
+  const qCats = [...new Set(qs.map(q => q.area || 'functional'))];
+  const qOf = a => qs.filter(q => (q.area || 'functional') === a);
+  const qTone = q => q.status === 'answered' ? 'ok' : q.status === 'acknowledged' ? 'partial' : 'pending';
+  const qLabel = q => q.status === 'answered' ? L.qAnswered : q.status === 'acknowledged' ? L.qAssumed : L.qOpen;
+  // A question with an assumption the customer never confirmed is still open: it counts as pending on their side.
+  const catTone = list => list.every(q => q.status === 'answered') ? 'ok' : 'pending';
+  const openQs = qs.filter(q => q.status !== 'answered');
+  const proc = data.process?.stages?.length ? data.process : null;
+  // What we wait for from the customer (with its links) and the Clean Core result.
+  const waiting = data.waiting ?? [];
+  const cc = data.clean_core?.level ? data.clean_core : null;
+  const ccOk = cc ? (cc.complies === true || cc.complies === 'yes' ? true : cc.complies === false || cc.complies === 'no' ? false : null) : null;
+  const lvlTone = l => (String(l).toUpperCase() === 'A' ? 'text-green-300 border-green-500/40 bg-green-500/10' : String(l).toUpperCase() === 'B' ? 'text-blue-300 border-blue-500/40 bg-blue-500/10' : 'text-amber-300 border-amber-500/40 bg-amber-500/10');
+  const waitLink = w => (
+    <a key={`${w.kind}:${w.token}`} href={`/${WAITING_KINDS[w.kind]?.path}/${w.token}`} target="_blank" rel="noreferrer"
+      className="flex items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 hover:bg-amber-500/15 transition">
+      <Hourglass size={16} className="text-amber-300 flex-shrink-0" />
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold text-slate-100">{waitingText(w, lang === 'es')}</span>
+        <span className="block text-[11px] text-slate-400">{L.since} {fmtD(w.since)}{w.expires_at ? ` · ${L.until} ${fmtD(w.expires_at)}` : ''}</span>
+      </span>
+      <span className="text-xs font-semibold text-blue-300 inline-flex items-center gap-1 flex-shrink-0">{L.open}<ExternalLink size={12} /></span>
+    </a>
+  );
+  // Milestone → its tab (a milestone waiting for the customer opens the pending items, where its link is).
+  const waitKinds = new Set(waiting.map(w => w.kind));
+  // Open questions not in a questions link waiting for the customer: a pending item that opens the questions tab.
+  const qPending = openQs.length > 0 && !waitKinds.has('questions');
+  const nPending = waiting.length + (qPending ? 1 : 0);
+  const goTo = {
+    ...(qs.length ? { questions: waitKinds.has('questions') ? 'pending' : 'questions' } : {}),
+    ...(tests.length ? { scenarios: 'tests' } : {}),
+    ...(cc ? { clean_core: 'cleancore' } : waitKinds.has('clean_core') ? { clean_core: 'pending' } : {}),
+    ...(waitKinds.has('proposal') ? { proposal: 'pending' } : {}),
+    ...(waitKinds.has('spec_review') ? { spec: 'pending' } : {}),
+    ...(waitKinds.has('tech_report') ? { tech_report: 'pending' } : {}),
+  };
   const slides = [
     { id: 'summary', label: L.summary, Icon: BarChart2, content: (
       <div className="space-y-3">
         <p className="text-sm text-slate-300">{L.intro}</p>
         {data.note && <div className={tile}><p className="text-[11px] uppercase tracking-wide text-slate-400 mb-1">{L.message}</p><p className="text-sm text-slate-200 whitespace-pre-wrap">{data.note}</p></div>}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {[[L.overall, `${prog.overall ?? 0}%`, '#4F6EF7'], [L.estimated, `${est} h`, '#60a5fa'], [L.logged, `${logged} h`, '#10b981'], [L.remaining, `${r1(Math.max(est - logged, 0))} h`, '#f59e0b']].map(([l, v, c]) => (
+          {[[L.overall, `${prog.overall ?? 0}%`, '#4F6EF7'], [approved ? L.approved : L.estimated, `${est} h`, '#60a5fa'], [L.logged, `${logged} h`, '#10b981'], [L.remaining, `${r1(Math.max(est - logged, 0))} h`, '#f59e0b']].map(([l, v, c]) => (
             <div key={l} className="rounded-xl border border-white/10 p-3" style={{ borderTop: `3px solid ${c}` }}><p className="text-2xl font-bold">{v}</p><p className="text-[11px] text-slate-400">{l}</p></div>
           ))}
         </div>
@@ -142,7 +212,7 @@ export default function CaseHoursReportView({ token }) {
                       <ChevronRight size={12} className={`flex-shrink-0 text-slate-500 transition-transform ${isOpen ? 'rotate-90' : ''}`} /><span className="truncate">{p.label}</span>
                     </span>
                     <span className="h-3 rounded-full bg-slate-800/60 overflow-hidden"><span className="block h-full rounded-full" style={{ width: `${p.pct}%`, background: p.color }} /></span>
-                    <span className="text-slate-100 font-semibold whitespace-nowrap">{p.pct}% <span className="text-slate-500 font-normal">· {p.customer ? `${p.done}/${p.count} · ${L.customer}` : `${p.done}/${p.count} · ${p.hours}/${p.estHours} h`}</span></span>
+                    <span className="text-slate-100 font-semibold whitespace-nowrap">{p.pct}% <span className="text-slate-500 font-normal">· {p.customer ? `${p.done}/${p.count} · ${L.customer}` : `${p.done}/${p.count} · ${p.hours} h`}</span></span>
                   </button>
                   {isOpen && (p.items?.length ?? 0) > 0 && (
                     <div className="mt-1.5 mb-2 ml-3 pl-3 border-l-2 space-y-1.5" style={{ borderColor: p.color }}>
@@ -158,7 +228,7 @@ export default function CaseHoursReportView({ token }) {
                           <span className="text-right whitespace-nowrap text-slate-400">
                             {it.pct != null && <b className="text-slate-200 mr-1.5">{it.pct}%</b>}
                             {it.customer ? (it.outcome === 'passed' ? L.passed : it.outcome === 'needs_adjustment' ? L.adjust : L.pending)
-                              : it.estHours != null ? `${it.hours}/${it.estHours} h` : `${it.hours} h`}
+                              : `${it.hours ?? 0} h`}
                           </span>
                         </div>
                       ))}
@@ -170,24 +240,127 @@ export default function CaseHoursReportView({ token }) {
             </div>
           </div>
         )}
-        {Number(data.non_billable_hours) > 0 && <p className="text-[11px] text-slate-500">{L.nonBillable(r1(data.non_billable_hours))}</p>}
+        {nPending > 0 && (
+          <button type="button" onClick={() => setSlide('pending')} className="w-full text-left rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300 font-semibold inline-flex items-center gap-2">
+            <Hourglass size={15} />{nPending} {L.pendingTab.toLowerCase()}<ChevronRight size={14} className="ml-auto" />
+          </button>
+        )}
         <p className="text-[11px] text-slate-500">{L.confidential(brand)}</p>
+      </div>
+    ) },
+    { id: 'pending', label: `${L.pendingTab} · ${nPending}`, Icon: Hourglass, content: (
+      <div className="space-y-2">
+        {nPending ? <p className="text-sm text-slate-300">{L.pendingIntro}</p>
+          : <div className="rounded-xl border border-green-500/40 bg-green-500/10 p-3 flex items-start gap-2"><CheckCircle2 size={18} className="text-green-400 flex-shrink-0" /><p className="text-sm text-green-300">{L.noPending}</p></div>}
+        {waiting.map(waitLink)}
+        {qPending && (
+          <button type="button" onClick={() => setSlide('questions')}
+            className="w-full text-left flex items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 hover:bg-amber-500/15 transition">
+            <HelpCircle size={16} className="text-amber-300 flex-shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold text-slate-100">{L.openQs(openQs.length)}</span>
+              <span className="block text-[11px] text-slate-400">{L.openQsM}</span>
+            </span>
+            <ChevronRight size={14} className="text-blue-300 flex-shrink-0" />
+          </button>
+        )}
       </div>
     ) },
     { id: 'milestones', label: `${L.milestones} · ${milestones.filter(m => m.status === 'ok').length}/${milestones.length}`, Icon: ListChecks, content: (
       <div className="space-y-1.5">
         {snap.at && <p className="text-[11px] text-slate-500">{L.asOf(fmtD(snap.at))}</p>}
-        {milestones.map(m => (
-          <div key={m.key} className={`${tile} flex items-start gap-3`}>
+        {milestones.map(m => {
+          const go = goTo[m.key];
+          const body = (<>
             <span className="mt-0.5">{icon(m.status)}</span>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-slate-100">{m.label} {m.pill && <span className="ml-1 text-[11px] font-normal text-slate-400">· {m.pill}</span>}</p>
               {m.detail && <p className="text-xs text-slate-300 mt-0.5">{m.detail}</p>}
             </div>
-          </div>
-        ))}
+            {go && <span className="shrink-0 self-center text-xs text-blue-300 flex items-center gap-0.5">{L.see}<ChevronRight size={13} /></span>}
+          </>);
+          return go
+            ? <button key={m.key} type="button" onClick={() => setSlide(go)} className={`${tile} w-full text-left flex items-start gap-3 hover:border-blue-400/50`}>{body}</button>
+            : <div key={m.key} className={`${tile} flex items-start gap-3`}>{body}</div>;
+        })}
       </div>
     ) },
+    ...(cc ? [{ id: 'cleancore', label: `${L.cc} · ${L.level} ${cc.level}`, Icon: ShieldCheck, content: (
+      <div className="space-y-2">
+        <p className="text-sm text-slate-300">{L.ccIntro}</p>
+        <div className={tile}>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`text-sm font-bold rounded-full border px-3 py-1 ${lvlTone(cc.level)}`}>{L.level} {cc.level}</span>
+            {cc.requested_level && <span className="text-xs text-slate-400">{L.requestedL}: {L.level.toLowerCase()} {cc.requested_level}</span>}
+            {ccOk !== null && <span className={`text-xs font-semibold ${ccOk ? 'text-green-300' : 'text-amber-300'}`}>{ccOk ? L.complies : L.notComplies}</span>}
+          </div>
+          {cc.implemented && cc.at && <p className="text-[11px] text-slate-400 mt-2">{L.ccImpl(fmtD(cc.at))}</p>}
+          {cc.summary && <p className="text-sm text-slate-200 mt-2 leading-relaxed">{cc.summary}</p>}
+          {cc.requested && <p className="text-xs text-slate-400 mt-2">{cc.requested}</p>}
+          {cc.link?.status === 'accepted' && <p className="text-xs text-green-300 mt-2">{L.ccAccepted(cc.link.customer_name, fmtD(cc.link.decided_at))}</p>}
+          {cc.link?.token && (
+            <a href={`/clean-core/${cc.link.token}`} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-300 hover:underline">{L.ccReport}<ExternalLink size={12} /></a>
+          )}
+        </div>
+        {(cc.components ?? []).length > 0 && (
+          <Fold tone="pending" title={L.ccParts} right={`${cc.components.length}`} isOpen={open.has('cc:parts')} onToggle={() => toggle('cc:parts')}>
+            {cc.components.map((x, i) => (
+              <div key={i} className="flex items-start gap-2">
+                <span className={`shrink-0 text-[10px] font-bold rounded-full border px-1.5 py-0.5 ${lvlTone(x.level)}`}>{x.level}</span>
+                <span className="min-w-0"><span className="text-slate-100">{x.label}</span>{x.reason && <span className="block text-slate-400">{x.reason}</span>}</span>
+              </div>
+            ))}
+          </Fold>
+        )}
+        {(cc.alternatives ?? []).length > 0 && (
+          <Fold tone="pending" title={L.ccAlts} right={`${cc.alternatives.length}`} isOpen={open.has('cc:alts')} onToggle={() => toggle('cc:alts')}>
+            {cc.alternatives.map((x, i) => (
+              <div key={x.id ?? i} className="flex items-start gap-2">
+                {x.level && <span className={`shrink-0 text-[10px] font-bold rounded-full border px-1.5 py-0.5 ${lvlTone(x.level)}`}>{x.level}</span>}
+                <span className="min-w-0"><span className="text-slate-100">{x.title}</span>{x.benefit && <span className="block text-slate-400">{x.benefit}</span>}</span>
+              </div>
+            ))}
+          </Fold>
+        )}
+      </div>
+    ) }] : []),
+    ...(qs.length ? [{ id: 'questions', label: `${L.questions} · ${qs.filter(q => q.status === 'answered').length}/${qs.length}`, Icon: HelpCircle, content: (
+      <div className="space-y-2">
+        <p className="text-sm text-slate-300">{L.questionsM}</p>
+        {qCats.map(a => {
+          const list = qOf(a);
+          return (
+            <Fold key={a} tone={catTone(list)} title={qAreaName(a, lang)} sub={L.nAnswered(list.filter(q => q.status === 'answered').length, list.length)}
+              right={`${list.length}`} isOpen={open.has(`cat:${a}`)} onToggle={() => toggle(`cat:${a}`)}>
+              {list.map(q => (
+                <div key={q.id} className="rounded-lg border border-white/10 p-2 space-y-1">
+                  <p className="text-xs text-slate-100"><span className="text-slate-400 mr-1">{q.id}</span>{q.text}</p>
+                  <p className="text-[11px]"><span className={q.status === 'answered' ? 'text-green-300' : q.status === 'acknowledged' ? 'text-amber-300' : 'text-slate-400'}>{qLabel(q)}</span></p>
+                  {q.status === 'answered' && q.answer && <p className="text-xs text-slate-300 whitespace-pre-wrap"><span className="text-slate-400">{L.answer}:</span> {String(q.answer).trim()}</p>}
+                  {q.status !== 'answered' && q.assumption && <p className="text-xs text-slate-300 whitespace-pre-wrap"><span className="text-slate-400">{L.assumptionL}:</span> {String(q.assumption).trim()}</p>}
+                </div>
+              ))}
+            </Fold>
+          );
+        })}
+      </div>
+    ) }] : []),
+    ...(proc ? [{ id: 'process', label: L.process, Icon: Workflow, content: (
+      <div className="space-y-2">
+        <p className="text-sm text-slate-300">{L.processM}</p>
+        {proc.stages.map((st, k) => (
+          <Fold key={st.id ?? k} tone="pending" isOpen={open.has(`proc:${k}`)} onToggle={() => toggle(`proc:${k}`)}
+            lead={<span className="mt-0.5 shrink-0 w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center bg-slate-500/20 text-slate-300">{k + 1}</span>}
+            title={st.title} sub={[st.external ? L.outsideSap : null, (st.requirements ?? []).length ? `${st.requirements.length} ${L.reqs.toLowerCase()}` : null].filter(Boolean).join(' · ') || null}>
+            {st.summary && <p className="text-sm text-slate-300">{st.summary}</p>}
+            {(proc.lanes ?? []).filter(l => st.steps?.[l.id]).map(l => (
+              <div key={l.id} className="rounded-lg border border-white/10 p-2"><p className="text-[10px] uppercase tracking-wide text-slate-400">{l.name}</p><p className="text-xs text-slate-200">{st.steps[l.id]}</p></div>
+            ))}
+            {(st.requirements ?? []).length > 0 && <p><span className="text-slate-400">{L.reqs}:</span> {st.requirements.join(', ')}</p>}
+          </Fold>
+        ))}
+      </div>
+    ) }] : []),
     ...(tests.length ? [{ id: 'tests', label: `${L.testsTab} · ${tests.filter(a => a.test_outcome === 'passed').length}/${tests.length}`, Icon: ListChecks, content: (
       <div className="space-y-3">
         <p className="text-sm text-slate-300">{L.customerTestsM}</p>
@@ -217,6 +390,8 @@ export default function CaseHoursReportView({ token }) {
       </div>
     ) }] : []),
   ];
+  // With nothing pending, that tab goes last (it stays, with its "nothing pending" note).
+  if (!nPending) { const i = slides.findIndex(x => x.id === 'pending'); if (i >= 0) slides.push(...slides.splice(i, 1)); }
   const cardH = Math.max(320, mainH - 24);
 
   return (

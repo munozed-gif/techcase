@@ -399,7 +399,7 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
                                   ))}
                                 </div>
                               )}
-                              <CasePhaseBreakdown load={() => loadCaseActivityRows(c.id)} es={es} />
+                              <CasePhaseBreakdown load={() => loadCaseActivityRows(c.id)} es={es} est={hoursOfCase(c, hours)?.est} />
                             </div>
                           )}
                         </div>

@@ -1,6 +1,7 @@
 // Case → Status: the milestones that matter to the customer (outside the activity plan), the progress per phase of
-// the plan, and the hours report (estimated vs billable hours logged) sent to the customer like the other reports
-// (/case-hours/:token). Numbers come from the platform, never from the AI.
+// the plan, and the case status report sent to the customer like the other reports (/case-hours/:token): the hours of
+// the approved proposal against the billable hours logged (never the plan's internal estimate, never amounts).
+// Numbers come from the platform, never from the AI.
 import { DEFAULT_ACTIVITY_PHASES } from "./businessConstants.js";
 import { supabase } from "./supabase.js";
 import { buildEmailHtml } from "./utils.js";
@@ -21,16 +22,28 @@ export async function loadCaseStatusData(caseId) {
     safe(supabase.from("clean_core_links").select("status, report, sent_at, decided_at, customer_name, created_at").eq("case_id", caseId).neq("status", "revoked").order("created_at", { ascending: false }).limit(1).maybeSingle()),
     safe(supabase.from("spec_question_links").select("status, questions, sent_at, answered_at, customer_name, created_at").eq("case_id", caseId).neq("status", "revoked").order("created_at", { ascending: false }).limit(1).maybeSingle()),
     safe(supabase.from("tech_test_reports").select("status, decision, sent_at, decided_at, created_at").eq("case_id", caseId).neq("status", "revoked").order("created_at", { ascending: false }).limit(1).maybeSingle()),
-    safe(supabase.from("project_proposals").select("title, status, sent_at, decided_at, case_ids").contains("case_ids", [caseId]).not("status", "in", "(draft,superseded)").order("created_at", { ascending: false }).limit(1)),
+    safe(supabase.from("project_proposals").select("title, status, sent_at, decided_at, case_ids, totals").contains("case_ids", [caseId]).not("status", "in", "(draft,superseded)").order("created_at", { ascending: false }).limit(1)),
     safe(supabase.from("case_assignments").select("is_active, assigned_at, users:consultant_id(full_name)").eq("case_id", caseId)),
   ]);
-  return { spec, cc, ql, tr, proposal: (props ?? [])[0] ?? null, assignments: asg ?? [] };
+  const proposal = (props ?? [])[0] ?? null;
+  return { spec, cc, ql, tr, proposal, assignments: asg ?? [], approvedHours: approvedHoursOf(proposal, caseId) };
+}
+
+/** Arena hours of the case in the proposal sent to the customer (what the customer approved), or null. */
+export function approvedHoursOf(proposal, caseId) {
+  const h = Number(proposal?.totals?.cases?.[caseId]?.hoursArena);
+  return proposal && proposal.status !== "rejected" && h > 0 ? h : null;
 }
 
 /**
  * Milestones for the customer, in the order the case lives them. Each row: { key, label, status, pill, detail }
  * status: ok | warning | pending | error (same look as the compiled-context pipeline).
  */
+/** Clean Core result to show: notes.cleanCoreImplemented (what is implemented) when it is newer than notes.cleanCoreCheck. */
+export function latestCleanCore(notes) {
+  const imp = notes?.cleanCoreImplemented, chk = notes?.cleanCoreCheck;
+  return imp?.level && String(imp.at ?? "") >= String(chk?.at ?? "") ? imp : chk ?? null;
+}
 export function caseMilestones({ caseData, data, activities = [], blueprint = [], transports = [], testPlan = null, lang = "es", stageLabel }) {
   const es = lang === "es";
   const L = (en, sp) => (es ? sp : en);
@@ -38,9 +51,12 @@ export function caseMilestones({ caseData, data, activities = [], blueprint = []
   const notes = parse(data?.spec?.notes);
   // 1 · Clean Core
   {
-    const link = data?.cc, chk = notes.cleanCoreCheck;
-    const level = link?.report?.level ?? chk?.level;
-    const ok = compliesFlag(link?.report?.complies ?? chk?.complies);
+    // The most recent result: the level of what is implemented (SAP review of the solution) once it is newer than the
+    // verification of the request; a report already sent to the customer keeps its own level.
+    const link = data?.cc, chk = latestCleanCore(notes);
+    const sent = link?.sent_at ? link.report : null;
+    const level = sent?.level ?? chk?.level ?? link?.report?.level;
+    const ok = compliesFlag(sent?.complies ?? chk?.complies ?? link?.report?.complies);
     rows.push(!level ? { key: "clean_core", label: L("Clean Core report", "Informe Clean Core"), status: "pending", pill: L("Not run", "Sin ejecutar"), detail: "" }
       : { key: "clean_core", label: L("Clean Core report", "Informe Clean Core"),
           status: link?.status === "accepted" ? "ok" : link?.sent_at ? "warning" : "ok",
@@ -58,11 +74,15 @@ export function caseMilestones({ caseData, data, activities = [], blueprint = []
         : !pre.open.length && pre.answered ? `${pre.answered} ${L("answered", "respondidas")}`
         : q?.sent_at ? `${n} ${L("questions sent", "preguntas enviadas")} ${fmtD(q.sent_at, es)}` : `${pre.open.length} ${L("open", "abiertas")} · ${pre.answered} ${L("answered", "respondidas")}` });
   }
-  // 3 · Estimate
+  // 3 · Estimate: hours only (no amounts). Once there is a proposal, the hours of the case in it (what the customer
+  // approved), not the current estimate of the specification.
   {
-    const h = specHoursFromNotes(notes);
-    rows.push(h ? { key: "estimate", label: L("Time estimate", "Estimación de tiempo"), status: "ok", pill: L("Estimated", "Estimado"),
-        detail: `${L("Arena", "Arena")} ${r1(h.arena)} h · ${L("standard", "estándar")} ${r1(h.standard)} h${caseData?.budget ? ` · ${L("budget", "presupuesto")} ${Number(caseData.budget).toLocaleString(es ? "es" : "en", { maximumFractionDigits: 2 })} ${caseData.currency ?? ""}` : ""}` }
+    const ap = data?.approvedHours ?? approvedHoursOf(data?.proposal, caseData?.id);
+    const h = ap ? null : specHoursFromNotes(notes);
+    const fmtH = n => r1(n).toLocaleString(es ? "es" : "en");
+    rows.push(ap ? { key: "estimate", label: L("Time estimate", "Estimación de tiempo"), status: "ok", pill: L("Approved", "Aprobada"),
+        detail: `${fmtH(ap)} h ${L("in the approved proposal", "en la propuesta aprobada")}` }
+      : h ? { key: "estimate", label: L("Time estimate", "Estimación de tiempo"), status: "ok", pill: L("Estimated", "Estimado"), detail: `${fmtH(h.arena)} h` }
       : { key: "estimate", label: L("Time estimate", "Estimación de tiempo"), status: "pending", pill: L("Not estimated", "Sin estimar"), detail: "" });
   }
   // 4 · Proposal
@@ -172,15 +192,20 @@ export function phaseProgress({ activities = [], allActivities = null, timeEntri
     hours: r1(plan.reduce((s, a) => s + billableOf(a), 0)) };
 }
 
-/** Formal document of the hours report. */
-export function caseHoursDocumentHtml({ caseData, milestones, progress, activities, lang = "es", note = "", preparedBy, customer, project }) {
+/** Hours shown to the customer: the approved proposal's when there is one, else the plan's estimate. */
+export const customerHours = (progress, approvedHours) => (Number(approvedHours) > 0 ? r1(approvedHours) : progress.estHours);
+
+/** Formal document of the case status report. */
+export function caseHoursDocumentHtml({ caseData, milestones, progress, activities, lang = "es", note = "", preparedBy, customer, project, approvedHours = null }) {
   const es = lang === "es";
   const L = (en, sp) => (es ? sp : en);
   const md = [];
+  const est = customerHours(progress, approvedHours);
+  const estLabel = Number(approvedHours) > 0 ? L("approved", "aprobadas") : L("estimated", "estimadas");
   md.push(`## ${L("Summary", "Resumen")}`);
   if (note?.trim()) md.push(note.trim(), "");
-  md.push(L(`Overall progress **${progress.overall}%** · **${progress.hours} h** logged of **${progress.estHours} h** estimated.`,
-            `Avance general **${progress.overall} %** · **${progress.hours} h** registradas de **${progress.estHours} h** estimadas.`), "");
+  md.push(L(`Overall progress **${progress.overall}%** · **${progress.hours} h** logged of **${est} h** ${estLabel}.`,
+            `Avance general **${progress.overall} %** · **${progress.hours} h** registradas de **${est} h** ${estLabel}.`), "");
   md.push(`## ${L("Milestones", "Hitos del caso")}`, `| ${L("Milestone", "Hito")} | ${L("Status", "Estatus")} | ${L("Detail", "Detalle")} |`, "|---|---|---|");
   for (const m of milestones) md.push(`| ${m.label} | ${m.pill ?? ""} | ${String(m.detail ?? "").replace(/\|/g, "/")} |`);
   // Same content as the customer link: the progress per phase with the detail of its activities (previous plan
@@ -188,11 +213,12 @@ export function caseHoursDocumentHtml({ caseData, milestones, progress, activiti
   const cell = x => String(x ?? "").replace(/\|/g, "/");
   const outcomeText = o => (o === "passed" ? L("Passed", "Satisfactoria") : o === "needs_adjustment" ? L("Needs adjustment", "Requiere ajuste") : L("Pending", "Pendiente"));
   md.push("", `## ${L("Progress per phase", "Avance por fase")}`, `| ${L("Phase", "Fase")} | ${L("Progress", "Avance")} | ${L("Activities", "Actividades")} | ${L("Hours", "Horas")} |`, "|---|---|---|---|");
-  for (const p of progress.phases) md.push(`| ${cell(p.label)} | ${p.pct} % | ${p.done}/${p.count} | ${p.customer ? L("your team", "su equipo") : `${p.hours} / ${p.estHours} h`} |`);
-  md.push(`| **Total** | **${progress.overall} %** | | **${progress.hours} / ${progress.estHours} h** |`);
+  // Per phase and activity only the billable hours logged: the estimate is the approved total, not the plan's split.
+  for (const p of progress.phases) md.push(`| ${cell(p.label)} | ${p.pct} % | ${p.done}/${p.count} | ${p.customer ? L("your team", "su equipo") : `${p.hours} h`} |`);
+  md.push(`| **Total** | **${progress.overall} %** | | **${progress.hours} / ${est} h** |`);
   for (const p of progress.phases.filter(x => !x.customer && (x.items?.length ?? 0) > 0)) {
     md.push("", `### ${cell(p.label)} · ${p.pct} %`, `| # | ${L("Activity", "Actividad")} | ${L("Progress", "Avance")} | ${L("Hours", "Horas")} |`, "|---|---|---|---|");
-    for (const it of p.items) md.push(`| ${it.no ?? ""} | ${cell(it.title)}${it.previous ? ` (${L("previous plan", "plan anterior")})` : ""} | ${it.customer ? outcomeText(it.outcome) : `${it.pct ?? 0} %`} | ${it.customer ? "—" : `${it.hours ?? 0} / ${it.estHours ?? 0} h`} |`);
+    for (const it of p.items) md.push(`| ${it.no ?? ""} | ${cell(it.title)}${it.previous ? ` (${L("previous plan", "plan anterior")})` : ""} | ${it.customer ? outcomeText(it.outcome) : `${it.pct ?? 0} %`} | ${it.customer ? "—" : `${it.hours ?? 0} h`} |`);
   }
   const live = x => x.status !== "cancelled" && x.status !== "superseded";
   const ct = activities.filter(x => x.customer_run && !x.basis_task && live(x));
@@ -210,28 +236,30 @@ export function caseHoursDocumentHtml({ caseData, milestones, progress, activiti
     for (const a of ct) md.push(`| ${cell(a.title)} | ${outcomeText(a.test_outcome)} |`);
   }
   return buildProposalHtml({
-    lang, title: L("Hours report", "Informe de horas"), subtitle: caseData?.title ?? "", eyebrow: `${project ?? ""} · ${L("Case", "Caso")}`,
+    lang, title: L("Case status", "Estatus del caso"), subtitle: caseData?.title ?? "", eyebrow: `${project ?? ""} · ${L("Case", "Caso")}`,
     meta: [{ label: L("Customer", "Cliente"), value: customer || "—" }, { label: L("Progress", "Avance"), value: `${progress.overall} %` },
-      { label: L("Estimated", "Estimadas"), value: `${progress.estHours} h` }, { label: L("Logged", "Registradas"), value: `${progress.hours} h` },
+      { label: Number(approvedHours) > 0 ? L("Approved", "Aprobadas") : L("Estimated", "Estimadas"), value: `${est} h` }, { label: L("Logged", "Registradas"), value: `${progress.hours} h` },
       { label: L("Date", "Fecha"), value: fmtD(new Date().toISOString(), es) }],
     markdown: md.join("\n"), preparedBy: preparedBy ?? "", customerName: customer ?? "",
-    kindLabel: L("Hours report", "Informe de horas"), acceptLabel: L("Received by", "Recibido por"),
+    kindLabel: L("Case status", "Estatus del caso"), acceptLabel: L("Received by", "Recibido por"),
   });
 }
 
 /** E-mail with the progress already shown and the link to the report. */
-export function caseHoursEmail({ caseData, progress, milestones, lang = "es", note = "", senderName, platformName }) {
+export function caseHoursEmail({ caseData, progress, milestones, lang = "es", note = "", senderName, platformName, approvedHours = null }) {
   const es = lang === "es";
-  const title = es ? `Informe de horas — ${caseData?.title ?? ""}` : `Hours report — ${caseData?.title ?? ""}`;
+  const est = customerHours(progress, approvedHours);
+  const ap = Number(approvedHours) > 0;
+  const title = es ? `Estatus del caso — ${caseData?.title ?? ""}` : `Case status — ${caseData?.title ?? ""}`;
   const waiting = milestones.filter(m => m.status === "warning" && /esperando|waiting/i.test(m.pill ?? ""));
   const html = buildEmailHtml({
-    title, preheader: es ? `Avance ${progress.overall} % · ${progress.hours} h de ${progress.estHours} h` : `Progress ${progress.overall}% · ${progress.hours} h of ${progress.estHours} h`,
+    title, preheader: es ? `Avance ${progress.overall} % · ${progress.hours} h de ${est} h` : `Progress ${progress.overall}% · ${progress.hours} h of ${est} h`,
     bodyHtml: `<p>${es ? "Hola" : "Hello"} {{name}},</p>`
-      + `<p>${es ? `Le compartimos el informe de horas del caso <b>${esc(caseData?.title)}</b>: avance general <b>${progress.overall} %</b>, ${progress.hours} h registradas de ${progress.estHours} h estimadas.` : `Here is the hours report of the case <b>${esc(caseData?.title)}</b>: overall progress <b>${progress.overall}%</b>, ${progress.hours} h logged of ${progress.estHours} h estimated.`}</p>`
+      + `<p>${es ? `Le compartimos el estatus del caso <b>${esc(caseData?.title)}</b>: avance general <b>${progress.overall} %</b>, ${progress.hours} h registradas de ${est} h ${ap ? "aprobadas" : "estimadas"}.` : `Here is the status of the case <b>${esc(caseData?.title)}</b>: overall progress <b>${progress.overall}%</b>, ${progress.hours} h logged of ${est} h ${ap ? "approved" : "estimated"}.`}</p>`
       + (note?.trim() ? `<p>${esc(note.trim())}</p>` : "")
       + `<table role="presentation" style="border-collapse:collapse;margin:6px 0 12px;font-size:14px">${progress.phases.map(p => `<tr><td style="padding:3px 12px 3px 0">${esc(p.label)}</td><td style="padding:3px 0;text-align:right;font-weight:700">${p.pct}%</td></tr>`).join("")}</table>`
       + (waiting.length ? `<p style="background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:10px 12px;color:#92400e">${es ? "Pendiente de su parte" : "Pending on your side"}: ${waiting.map(m => esc(m.label)).join(", ")}.</p>` : ""),
-    ctaText: es ? "Ver el informe de horas" : "See the hours report", ctaUrl: "{{link_url}}",
+    ctaText: es ? "Ver el estatus del caso" : "See the case status", ctaUrl: "{{link_url}}",
     platformName: platformName || "Arena Solutions Platform",
     bottomNote: es ? `Enviado por ${senderName || "el equipo del proyecto"} para el caso "${caseData?.title ?? ""}".` : `Sent by ${senderName || "the project team"} for the case "${caseData?.title ?? ""}".`,
   });
