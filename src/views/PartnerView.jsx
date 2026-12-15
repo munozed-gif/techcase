@@ -733,14 +733,32 @@ function ValidationsTab({ partner, canManage }) {
 }
 
 // ─── Members ────────────────────────────────────────────────────────────────
+// Partner team roles: only inside this partner (they never change the person's platform role).
+const PARTNER_ROLES = [
+  { value: "admin",           en: "Partner admin",   es: "Admin del partner", hint: ["Everything of the partner", "Todo el partner"] },
+  { value: "area_leader",     en: "Area leader",     es: "Líder de área",     hint: ["Assigned customers / projects, all their cases", "Clientes / proyectos asignados, todos sus casos"] },
+  { value: "project_manager", en: "Project manager", es: "Project manager",   hint: ["Assigned customers / projects, all their cases", "Clientes / proyectos asignados, todos sus casos"] },
+  { value: "consultant",      en: "Consultant",      es: "Consultor",         hint: ["Assigned projects, only the cases they work on", "Proyectos asignados, solo los casos donde participa"] },
+  { value: "viewer",          en: "Viewer",          es: "Observador",        hint: ["Assigned customers / projects, read only", "Clientes / proyectos asignados, solo lectura"] },
+];
+const FULL_PARTNER_ROLES = ["owner", "admin"];
+
 function MembersTab({ partner, canManage, isOwner, myId, onChanged }) {
+  const { lang } = useT();
+  const L = (en, es) => (lang === "es" ? es : en);
+  const roleName = r => r === "owner" ? "Owner" : (PARTNER_ROLES.find(x => x.value === r)?.[lang === "es" ? "es" : "en"] ?? r);
   const [rows, setRows] = useState(null);
   const [users, setUsers] = useState({});
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState("member");
+  const [role, setRole] = useState("consultant");
   const [msg, setMsg] = useState(null);
   const [nonce, setNonce] = useState(0);
   const [sellers, setSellers] = useState({});
+  // What each person may see: whole customers and / or single projects (partner_member_access).
+  const [customers, setCustomers] = useState([]);
+  const [projects, setProjects] = useState([]);
+  const [access, setAccess] = useState({}); // user_id → { customers: Set, projects: Set }
+  const [accessFor, setAccessFor] = useState(null);
 
   useEffect(() => {
     supabase.from("sellers").select("user_id, status, partner_id").eq("partner_id", partner.id)
@@ -753,9 +771,21 @@ function MembersTab({ partner, canManage, isOwner, myId, onChanged }) {
 
   useEffect(() => {
     (async () => {
-      const { data } = await supabase.rpc("partner_people", { p_partner: partner.id });
+      const [{ data }, { data: cu }, { data: pr }, { data: ac }] = await Promise.all([
+        supabase.rpc("partner_people", { p_partner: partner.id }),
+        supabase.from("customers").select("id, name").eq("partner_id", partner.id).eq("archived", false).order("name"),
+        supabase.from("projects").select("id, name, customer_id").eq("partner_id", partner.id).order("name"),
+        supabase.from("partner_member_access").select("user_id, customer_id, project_id").eq("partner_id", partner.id),
+      ]);
       setRows(data ?? []);
       setUsers(Object.fromEntries((data ?? []).map(r => [r.user_id, r])));
+      setCustomers(cu ?? []); setProjects(pr ?? []);
+      const by = {};
+      (ac ?? []).forEach(a => {
+        const x = (by[a.user_id] ??= { customers: new Set(), projects: new Set() });
+        if (a.customer_id) x.customers.add(a.customer_id); else x.projects.add(a.project_id);
+      });
+      setAccess(by);
     })();
   }, [partner.id, nonce]);
 
@@ -763,52 +793,127 @@ function MembersTab({ partner, canManage, isOwner, myId, onChanged }) {
     setMsg(null);
     const { error } = await supabase.rpc("add_partner_member", { p_partner: partner.id, p_email: email, p_role: role });
     if (error) { setMsg({ kind: "error", text: errText(error) }); return; }
-    setMsg({ kind: "ok", text: `${email} added to ${partner.name}.` });
+    setMsg({ kind: "ok", text: FULL_PARTNER_ROLES.includes(role)
+      ? L(`${email} added to ${partner.name}.`, `${email} agregado a ${partner.name}.`)
+      : L(`${email} added to ${partner.name}. Now assign the customers / projects they may see (Access).`,
+          `${email} agregado a ${partner.name}. Ahora asígnale los clientes / proyectos que puede ver (Acceso).`) });
     setEmail(""); setNonce(n => n + 1); onChanged();
   }
   async function changeRole(uid, r) {
     const { error } = await supabase.from("partner_members").update({ role: r }).eq("partner_id", partner.id).eq("user_id", uid);
     if (error) setMsg({ kind: "error", text: errText(error) }); else setNonce(n => n + 1);
   }
+  async function setGrant(uid, kind, id, on) {
+    const col = kind === "customer" ? "customer_id" : "project_id";
+    const { error } = on
+      ? await supabase.from("partner_member_access").insert({ partner_id: partner.id, user_id: uid, [col]: id })
+      : await supabase.from("partner_member_access").delete().eq("partner_id", partner.id).eq("user_id", uid).eq(col, id);
+    if (error && error.code !== "23505") { setMsg({ kind: "error", text: errText(error) }); return; }
+    setAccess(prev => {
+      const cur = prev[uid] ?? { customers: new Set(), projects: new Set() };
+      const x = { customers: new Set(cur.customers), projects: new Set(cur.projects) };
+      const set = kind === "customer" ? x.customers : x.projects;
+      on ? set.add(id) : set.delete(id);
+      return { ...prev, [uid]: x };
+    });
+  }
 
   if (!rows) return <Spinner />;
+  const internal = projects.filter(p => !p.customer_id);
   return (
     <div className="space-y-4 max-w-3xl">
       {msg && <Banner kind={msg.kind} onClose={() => setMsg(null)}>{msg.text}</Banner>}
       <div className="bg-white rounded-2xl border border-gray-200 divide-y divide-gray-100">
-        {rows.map(r => (
-          <div key={r.user_id} className="flex items-center gap-3 px-4 py-3 text-sm">
-            <div className="flex-1 min-w-0">
-              <div className="font-medium text-gray-900 truncate">{users[r.user_id]?.full_name || users[r.user_id]?.email || "Unknown user"}{r.user_id === myId ? " (you)" : ""}</div>
-              <div className="text-xs text-gray-500 truncate">{users[r.user_id]?.email}</div>
+        {rows.map(r => {
+          const full = FULL_PARTNER_ROLES.includes(r.role);
+          const a = access[r.user_id] ?? { customers: new Set(), projects: new Set() };
+          const nAccess = a.customers.size + a.projects.size;
+          const open = accessFor === r.user_id && !full;
+          return (
+            <div key={r.user_id} className="px-4 py-3 text-sm">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <div className="flex-1 min-w-[12rem]">
+                  <div className="font-medium text-gray-900 truncate">{users[r.user_id]?.full_name || users[r.user_id]?.email || "Unknown user"}{r.user_id === myId ? L(" (you)", " (tú)") : ""}</div>
+                  <div className="text-xs text-gray-500 truncate">{users[r.user_id]?.email}</div>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  {canManage
+                    ? <label className="text-xs text-gray-600 flex items-center gap-1" title={L("Sellers register opportunities and sell for this partner (Sales)", "Los vendedores registran oportunidades y venden para este partner (Ventas)")}>
+                        <input type="checkbox" checked={sellers[r.user_id] === "approved"} onChange={e => toggleSeller(r.user_id, e.target.checked)} />{L("Seller", "Vendedor")}
+                      </label>
+                    : sellers[r.user_id] === "approved" && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-100 text-violet-700">{L("Seller", "Vendedor")}</span>}
+                  {canManage && r.role !== "owner" && r.user_id !== myId
+                    ? <select value={r.role} onChange={e => changeRole(r.user_id, e.target.value)} className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
+                        {PARTNER_ROLES.map(x => <option key={x.value} value={x.value}>{lang === "es" ? x.es : x.en}</option>)}
+                        {isOwner && <option value="owner">Owner</option>}
+                      </select>
+                    : <span className="text-xs font-semibold text-gray-600">{roleName(r.role)}</span>}
+                  {full
+                    ? <span className="text-[11px] text-gray-400">{L("Sees everything", "Ve todo")}</span>
+                    : <button type="button" onClick={() => setAccessFor(open ? null : r.user_id)}
+                        className={`text-xs font-semibold hover:underline ${nAccess ? "text-blue-600" : "text-amber-600"}`}>
+                        {L("Access", "Acceso")} ({nAccess}){open ? " ▴" : " ▾"}</button>}
+                </div>
+              </div>
+              {!full && <p className="text-[11px] text-gray-400 mt-1">{(PARTNER_ROLES.find(x => x.value === r.role)?.hint ?? ["", ""])[lang === "es" ? 1 : 0]}{!nAccess ? L(" · nothing assigned yet", " · aún sin nada asignado") : ""}</p>}
+              {open && (
+                <div className="mt-3 rounded-xl border border-gray-200 bg-gray-50 p-3 space-y-3">
+                  {customers.map(c => {
+                    const whole = a.customers.has(c.id);
+                    const cps = projects.filter(p => p.customer_id === c.id);
+                    return (
+                      <div key={c.id}>
+                        <label className="flex items-center gap-2 text-sm font-semibold text-gray-800">
+                          <input type="checkbox" disabled={!canManage} checked={whole} onChange={e => setGrant(r.user_id, "customer", c.id, e.target.checked)} />
+                          <Building2 size={14} className="text-blue-600" />{c.name}
+                          <span className="text-[11px] font-normal text-gray-400">{L("whole customer (also future projects)", "cliente completo (también proyectos futuros)")}</span>
+                        </label>
+                        {cps.length > 0 && (
+                          <div className="pl-7 mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                            {cps.map(p => (
+                              <label key={p.id} className={`inline-flex items-center gap-1.5 text-xs ${whole ? "text-gray-400" : "text-gray-700"}`}>
+                                <input type="checkbox" disabled={!canManage || whole} checked={whole || a.projects.has(p.id)}
+                                  onChange={e => setGrant(r.user_id, "project", p.id, e.target.checked)} />{p.name}
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {internal.length > 0 && (
+                    <div>
+                      <div className="text-sm font-semibold text-gray-800 flex items-center gap-2"><Layers size={14} className="text-blue-600" />{L("Internal projects (no customer)", "Proyectos internos (sin cliente)")}</div>
+                      <div className="pl-7 mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                        {internal.map(p => (
+                          <label key={p.id} className="inline-flex items-center gap-1.5 text-xs text-gray-700">
+                            <input type="checkbox" disabled={!canManage} checked={a.projects.has(p.id)} onChange={e => setGrant(r.user_id, "project", p.id, e.target.checked)} />{p.name}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {!customers.length && !internal.length && <p className="text-xs text-gray-400">{L("This partner has no customers or projects yet.", "Este partner aún no tiene clientes ni proyectos.")}</p>}
+                </div>
+              )}
             </div>
-            {canManage
-              ? <label className="text-xs text-gray-600 flex items-center gap-1 mr-2" title="Sellers register opportunities and sell for this partner (Sales)">
-                  <input type="checkbox" checked={sellers[r.user_id] === "approved"} onChange={e => toggleSeller(r.user_id, e.target.checked)} />Seller
-                </label>
-              : sellers[r.user_id] === "approved" && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-100 text-violet-700 mr-2">Seller</span>}
-            {canManage && r.role !== "owner" && r.user_id !== myId
-              ? <select value={r.role} onChange={e => changeRole(r.user_id, e.target.value)} className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
-                  <option value="admin">Admin</option><option value="member">Member</option>
-                  {isOwner && <option value="owner">Owner</option>}
-                </select>
-              : <span className="text-xs font-semibold text-gray-600 capitalize">{r.role}</span>}
-          </div>
-        ))}
+          );
+        })}
       </div>
       {canManage && (
         <div className="bg-white rounded-2xl border border-gray-200 p-4">
-          <div className="text-sm font-semibold text-gray-800 mb-1">Add a team member</div>
-          <p className="text-xs text-gray-500 mb-3">They need an approved account on the platform. Admins manage customers and projects; members work on the partner's cases.</p>
+          <div className="text-sm font-semibold text-gray-800 mb-1">{L("Add a team member", "Agregar al equipo")}</div>
+          <p className="text-xs text-gray-500 mb-3">{L("They need an approved account on the platform. Admins see and manage everything of the partner; the other roles see only the customers / projects you assign them.",
+            "Necesita una cuenta aprobada en la plataforma. Los admins ven y gestionan todo el partner; los demás roles solo ven los clientes / proyectos que les asignes.")}</p>
           <div className="flex flex-wrap gap-2">
             <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="colleague@company.com"
               className="flex-1 min-w-[200px] border border-gray-200 rounded-lg px-3 py-2 text-sm" />
             <select value={role} onChange={e => setRole(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-2 text-sm bg-white">
-              <option value="member">Member</option><option value="admin">Admin</option>
+              {PARTNER_ROLES.map(x => <option key={x.value} value={x.value}>{lang === "es" ? x.es : x.en}</option>)}
             </select>
             <button onClick={add} disabled={!email.includes("@")}
               className="inline-flex items-center gap-1 px-3 py-2 text-sm rounded-lg bg-blue-600 text-white font-semibold disabled:opacity-50">
-              <UserPlus size={14} />Add
+              <UserPlus size={14} />{L("Add", "Agregar")}
             </button>
           </div>
         </div>
