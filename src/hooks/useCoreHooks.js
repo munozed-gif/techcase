@@ -176,10 +176,24 @@ function useSubCases(parentCaseId) {
 
   useEffect(() => { fetchSubCases(); }, [fetchSubCases]);
 
+  // Fields a sub-case inherits from its parent unless the caller sets them.
+  // Without partner/project/customer the partner team cannot see the sub-case.
+  const INHERITED = [
+    "partner_id", "project_id", "customer_id", "client_id", "manager_id",
+    "area_leader_id", "case_lifecycle", "area_sap", "area_industry", "sap_modules",
+    "currency", "entity_id", "is_confidential", "sla_type", "case_type",
+  ];
+
   async function createSubCase(data) {
+    const { data: parent } = await supabase
+      .from("cases").select(INHERITED.join(",")).eq("id", parentCaseId).maybeSingle();
+    const inherited = {};
+    for (const k of INHERITED) {
+      if ((data[k] === undefined || data[k] === null) && parent?.[k] != null) inherited[k] = parent[k];
+    }
     const { data: row, error } = await supabase
       .from("cases")
-      .insert({ ...data, parent_case_id: parentCaseId })
+      .insert({ ...data, ...inherited, parent_case_id: parentCaseId })
       .select().single();
     if (error) throw error;
     await fetchSubCases();
