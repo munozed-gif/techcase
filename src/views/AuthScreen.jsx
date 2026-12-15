@@ -420,7 +420,8 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
       }
       await claimInvite();
       if (customerInvite) await supabase.rpc("claim_customer_invites").then(() => {}, () => {});
-      onAuth(role);
+      // Invited by a partner to one of its customers: a short welcome, not the consultant / company wizard.
+      onAuth(customerInvite ? "customer_member" : role);
     } catch (e) { setError(e.message); }
     setLoad(false);
   }

@@ -335,7 +335,7 @@ import { ReuseView } from "./src/views/ReuseView.jsx";
 import {
   ONBOARDING_STEPS, OnboardingRoadmap, ConsultantOnboardingView,
   ONBOARDING_STEPS_CLIENT, ClientOnboardingView,
-  ManagerAdminWelcomeView, InvitedClientOnboardingView,
+  ManagerAdminWelcomeView, InvitedClientOnboardingView, CustomerMemberWelcomeView,
 } from "./src/views/OnboardingViews.jsx";
 import { JoinScreen } from "./src/views/JoinScreen.jsx";
 
@@ -1050,7 +1050,9 @@ export default function App() {
   if (onboardingRole && auth.user) {
     const bg = "arena-dark min-h-screen bg-[#EAF4FD] p-6";
     let inner;
-    if (onboardingRole === "consultant") {
+    if (onboardingRole === "customer_member") {
+      inner = <CustomerMemberWelcomeView auth={auth} onComplete={view => completeOnboarding(view)} />;
+    } else if (onboardingRole === "consultant") {
       inner = <ConsultantOnboardingView auth={auth} onComplete={() => completeOnboarding("profile")} />;
     } else if (onboardingRole === "client") {
       inner = <ClientOnboardingView auth={auth} onComplete={() => completeOnboarding("client-profile")} />;
