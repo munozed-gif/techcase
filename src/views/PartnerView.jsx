@@ -360,12 +360,13 @@ function CustomerUsers({ customer, canManage, partnerName }) {
           const owner = p.role === "account_owner";
           const editableRole = canManage && !owner && ((p.has_access && p.user_id) || p.contact_id);
           return (
-            <div key={p.email} className="flex flex-wrap items-center justify-between px-3 py-2 text-sm gap-2">
-              <span className="min-w-0 flex-1">
-                <span className="truncate">{p.full_name || p.email}</span> <span className="text-gray-400">· {p.email}</span>
-                <span className="ml-2"><CustomerPersonBadges p={p} L={L} /></span>
-              </span>
-              <span className="flex items-center gap-2">
+            <div key={p.email} className="flex flex-wrap items-center justify-between px-3 py-2.5 text-sm gap-x-3 gap-y-1.5">
+              <div className="min-w-0 flex-1 basis-56">
+                <div className="truncate font-medium">{p.full_name || p.email}</div>
+                {p.full_name && <div className="truncate text-xs text-gray-400">{p.email}</div>}
+                <div className="mt-1"><CustomerPersonBadges p={p} L={L} /></div>
+              </div>
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 {editableRole
                   ? <select value={p.role} onChange={e => changeRole(p, e.target.value)} className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
                       {CUSTOMER_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
