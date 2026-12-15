@@ -419,7 +419,8 @@ export default function ProjectStatusView({ token, scope = 'project' }) {
       </div>
     ) }] : []),
   ];
-  const cardH = Math.max(320, mainH - 24);
+  // The section pills sit above the cards inside <main>: discount them so the card ends inside the visible area.
+  const cardH = Math.max(320, mainH - 64);
 
   return (
     <div className={dark ? 'arena-dark' : 'tr-light'} style={shell}>

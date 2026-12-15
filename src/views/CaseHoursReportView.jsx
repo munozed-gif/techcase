@@ -21,7 +21,7 @@ const T = {
   en: {
     title: 'Case status', page: 'Case status', summary: 'Summary', milestones: 'Milestones', hours: 'Hours', entries: 'Time entries',
     intro: 'Progress, milestones, questions and process of the case. It is updated on each visit while the link is valid.',
-    overall: 'Overall progress', estimated: 'Estimated', approved: 'Approved', logged: 'Logged', remaining: 'Remaining', perPhase: 'Progress per phase',
+    overall: 'Overall progress', estimated: 'Estimated', approved: 'Approved', logged: 'Logged', remaining: 'To do (estimate)', projection: (p, a) => `Projected at close: ${p} h of the ${a} h approved.`, perPhase: 'Progress per phase',
     questions: 'Questions', questionsM: 'Questions we asked about your requirement, by category, with your answer or, while it is open, the assumption we propose for you to confirm.',
     qAnswered: 'Answered', qReview: 'Answered · in review', yourAnswer: 'Your answer', answerBtn: n => `Answer the ${n} open question${n === 1 ? '' : 's'}`, answerM: 'You can answer here, or confirm the proposed assumption. Save as you go and send when you are done.', qAssumed: 'Open · assumption to confirm', qOpen: 'Open', answer: 'Answer', assumptionL: 'Proposed assumption', nAnswered: (a, n) => `${a}/${n} answered`,
     process: 'Process', processM: 'Functional view of the process the development covers: the stages and what happens in each system.',
@@ -43,7 +43,7 @@ const T = {
   es: {
     title: 'Estatus del caso', page: 'Estatus del caso', summary: 'Resumen', milestones: 'Hitos', hours: 'Horas', entries: 'Registro de horas',
     intro: 'Avance, hitos, preguntas y proceso del caso. Se actualiza en cada visita mientras el enlace esté vigente.',
-    overall: 'Avance general', estimated: 'Estimadas', approved: 'Aprobadas', logged: 'Registradas', remaining: 'Restantes', perPhase: 'Avance por fase',
+    overall: 'Avance general', estimated: 'Estimadas', approved: 'Aprobadas', logged: 'Registradas', remaining: 'Por ejecutar (estimado)', projection: (p, a) => `Proyección al cierre: ${p} h de las ${a} h aprobadas.`, perPhase: 'Avance por fase',
     questions: 'Preguntas', questionsM: 'Preguntas que le hicimos sobre su requerimiento, por categoría, con su respuesta o, mientras esté abierta, el supuesto que proponemos para que lo confirme.',
     qAnswered: 'Respondida', qReview: 'Respondida · en revisión', yourAnswer: 'Su respuesta', answerBtn: n => `Responder ${n === 1 ? 'la pregunta abierta' : `las ${n} preguntas abiertas`}`, answerM: 'Puede responder aquí o confirmar el supuesto propuesto. Guarde mientras avanza y envíe al terminar.', qAssumed: 'Abierta · supuesto por confirmar', qOpen: 'Abierta', answer: 'Respuesta', assumptionL: 'Supuesto propuesto', nAnswered: (a, n) => `${a}/${n} respondidas`,
     process: 'Proceso', processM: 'Vista funcional del proceso que cubre el desarrollo: las etapas y qué ocurre en cada sistema.',
@@ -140,6 +140,12 @@ export default function CaseHoursReportView({ token }) {
     try { return phaseProgress({ activities: all.filter(a => !a.previous), allActivities: all, timeEntries: entries, phases: defs }); }
     catch { return snap.progress ?? {}; }
   })();
+  // Work still to do, on the same basis as the progress (estimate × what is left of each current activity), so the
+  // tiles agree with the %: the approved hours not used are not work left. Projection = logged + to do, never above
+  // what was approved (the customer is billed at most that).
+  const toDo = r1((prog.phases ?? []).flatMap(p => p.items ?? []).filter(it => !it.previous && !it.customer)
+    .reduce((sum, it) => sum + (Number(it.estHours) || 0) * (1 - (Number(it.pct) || 0) / 100), 0));
+  const projected = r1(Math.min(logged + toDo, est));
   // The estimate milestone shows hours only: the approved proposal's (live), never amounts (older snapshots had them).
   const apH = Number(data.approved_hours) > 0 ? Math.round(Number(data.approved_hours) * 10) / 10 : null;
   const milestones = (snap.milestones ?? []).map(m => m.key !== 'estimate' ? m
@@ -204,10 +210,11 @@ export default function CaseHoursReportView({ token }) {
         <p className="text-sm text-slate-300">{L.intro}</p>
         {data.note && <div className={tile}><p className="text-[11px] uppercase tracking-wide text-slate-400 mb-1">{L.message}</p><p className="text-sm text-slate-200 whitespace-pre-wrap">{data.note}</p></div>}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {[[L.overall, `${prog.overall ?? 0}%`, '#4F6EF7'], [approved ? L.approved : L.estimated, `${est} h`, '#60a5fa'], [L.logged, `${logged} h`, '#10b981'], [L.remaining, `${r1(Math.max(est - logged, 0))} h`, '#f59e0b']].map(([l, v, c]) => (
+          {[[L.overall, `${prog.overall ?? 0}%`, '#4F6EF7'], [approved ? L.approved : L.estimated, `${est} h`, '#60a5fa'], [L.logged, `${logged} h`, '#10b981'], [L.remaining, `${toDo} h`, '#f59e0b']].map(([l, v, c]) => (
             <div key={l} className="rounded-xl border border-white/10 p-3" style={{ borderTop: `3px solid ${c}` }}><p className="text-2xl font-bold">{v}</p><p className="text-[11px] text-slate-400">{l}</p></div>
           ))}
         </div>
+        {approved && <p className="text-xs text-slate-400">{L.projection(projected, est)}</p>}
         {(prog.phases ?? []).length > 0 && (
           <div className={tile}>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">{L.perPhase}</p>
