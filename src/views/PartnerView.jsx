@@ -572,8 +572,8 @@ function CustomersTab({ partner, canManage, onChanged, auth }) {
                   const key = `${c.id}:${sec.id}`;
                   const secOpen = openSec.has(key);
                   return (
-                    <div key={sec.id} className="rounded-xl border border-gray-200 bg-gray-50/60 overflow-hidden">
-                      <button type="button" onClick={() => toggleSec(key)} className="w-full flex items-center gap-2 px-4 py-2.5 text-left hover:bg-gray-100/60">
+                    <div key={sec.id} className="rounded-xl border border-gray-200 bg-gray-50 overflow-hidden">
+                      <button type="button" onClick={() => toggleSec(key)} className="w-full flex items-center gap-2 px-4 py-2.5 text-left hover:bg-gray-100">
                         <sec.Icon size={15} className="text-blue-600" />
                         <span className="text-sm font-semibold text-gray-800 flex-1">{sec.label}</span>
                         {sec.hint && <span className="text-[11px] text-gray-400">{sec.hint}</span>}
@@ -677,7 +677,7 @@ function ProjectsTab({ partner, onNavigate }) {
                   const oc = openCount(p.cases);
                   return (
                     <button key={p.id} onClick={() => onNavigate?.("projects", { projectId: p.id })}
-                      className="text-left flex items-center gap-3 bg-gray-50 rounded-xl border border-gray-200 px-4 py-3 hover:border-blue-300 hover:bg-blue-50/40">
+                      className="text-left flex items-center gap-3 bg-gray-50 rounded-xl border border-gray-200 px-4 py-3 hover:border-blue-300 hover:bg-gray-100">
                       <Layers size={16} className="text-blue-600 flex-shrink-0" />
                       <div className="flex-1 min-w-0">
                         <div className="font-semibold text-gray-900 truncate">{p.name}</div>
