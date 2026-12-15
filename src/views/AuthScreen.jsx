@@ -14,6 +14,7 @@ import { NovaLandingMark } from "./LandingView.jsx";
 import { Tm } from "../components/BrandMark.jsx";
 import { useLegalCurrent, LegalCheckbox } from "../components/Legal.jsx";
 import { readPendingInvite, clearPendingInvite, signupRoleFor } from "../lib/prospectInvites.js";
+import { CUSTOMER_ROLE_NAMES } from "../lib/customerInviteEmail.js";
 import { isRememberedDevice, setRememberDevice, peekSignOutReason, clearSignOutReason } from "../lib/sessionSecurity.js";
 
 // AuthScreen — sign-in, sign-up wizard, password reset
@@ -51,10 +52,13 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
     if (resumeUser || invite || typeof window === "undefined") return null;
     const q = new URLSearchParams(window.location.search);
     const em = String(q.get("signup") ?? "").trim().toLowerCase();
-    // Platform role of the account, from the role the partner gave in the customer (customer_members.role).
-    const asRole = { admin: "project_manager", project_manager: "project_manager", key_user: "key_user",
-      consultant: "internal_consultant", final_user: "final_user", viewer: "final_user" }[q.get("r")] ?? "key_user";
-    return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em) ? { email: em, customer: String(q.get("to") ?? "").slice(0, 120), role: asRole } : null;
+    // Platform role of the account: always a customer-side role (key_user / final_user). Their access comes from
+    // the customer membership (customer_members.role); platform roles like project_manager or internal_consultant
+    // are the platform's own staff roles and see every customer, so they are never given here (complete_signup
+    // refuses them for invited accounts as well).
+    const custRole = String(q.get("r") ?? "key_user");
+    const asRole = ["final_user", "viewer"].includes(custRole) ? "final_user" : "key_user";
+    return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em) ? { email: em, customer: String(q.get("to") ?? "").slice(0, 120), role: asRole, custRole } : null;
   });
   const [mode, setMode]         = useState(resumeUser || customerInvite ? "signup" : invite ? (invite.account_exists ? "signin" : "signup") : "signin");
   // Sign-in fields
@@ -679,7 +683,7 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
                     className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-blue-600 text-white font-semibold hover:bg-blue-700 disabled:opacity-50">
                     {lang === "es" ? "Continuar" : "Continue"}
                     {customerInvite.customer ? ` · ${customerInvite.customer}` : ""}
-                    {` (${t({ project_manager: "auth.role_project_manager", key_user: "auth.role_key_user", internal_consultant: "auth.role_internal_consultant", final_user: "auth.role_final_user" }[customerInvite.role])})`}
+                    {` (${(CUSTOMER_ROLE_NAMES[customerInvite.custRole] ?? CUSTOMER_ROLE_NAMES.key_user)[lang === "es" ? 1 : 0]})`}
                   </button>
                 ) : (<>
                 {authSettings === null ? (
