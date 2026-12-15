@@ -90,6 +90,7 @@ import { CaseStatusTab } from "../components/CaseStatusTab.jsx";
 import { CaseProposalPendingBanner } from "../components/ProposalCaseApproval.jsx";
 import { isAutorunCase, autorunTab } from "../lib/analysisAutorun.js";
 import { isHoursTemplateDoc } from "../lib/customerHoursFormat.js";
+import { useCaseEffectiveAuth } from "../hooks/useCaseRole.js";
 
 // ── Stable doc-tab helpers (defined outside CaseDetail so refs never change) ──
 function DocSectionHeader({ Icon, iconClass, label, count, accent, children }) {
@@ -153,7 +154,7 @@ function DocRow({ doc, auth, deleteDocument, canDeleteDoc, openDocInNewTab, t, o
   );
 }
 
-function CaseDetail({ caseData: caseDataProp, auth, onStatusChange, onDelete, onApply, onUpdate, onBack, onCaseUpdate }) {
+function CaseDetail({ caseData: caseDataProp, auth: authProp, onStatusChange, onDelete, onApply, onUpdate, onBack, onCaseUpdate }) {
   // Parents pass a snapshot of the case taken when it was opened, so assignment changes
   // made here (accepting an application, co-assigning, releasing) never reached the
   // detail card. Keep the case's assignments fresh locally and merge them in.
@@ -170,6 +171,9 @@ function CaseDetail({ caseData: caseDataProp, auth, onStatusChange, onDelete, on
     () => (liveAssignments && caseDataProp ? { ...caseDataProp, case_assignments: liveAssignments } : caseDataProp),
     [caseDataProp, liveAssignments]
   );
+  // Inside a partner's case, the lifecycle and the role permissions follow the person's role in that partner
+  // (useCaseRole.js). Everything below — and every panel it renders — uses this effective auth.
+  const auth = useCaseEffectiveAuth(authProp, caseData);
   const { t, lang } = useT();
   const { settings: cdSettings } = useSystemSettings();
   const visCfg        = useVisibilitySettings();
@@ -650,7 +654,9 @@ function CaseDetail({ caseData: caseDataProp, auth, onStatusChange, onDelete, on
   const canBulkDeleteActs   = perms.can('bulk_delete_activities');
   const canBulkDeleteSubs   = perms.can('bulk_delete_subcases');
   const canEditCase  = onUpdate && !isTerminalStatus && stageRules.editable
-    && (auth.isAdmin || auth.isManager || (auth.isClient && caseData.client_id === auth.user?.id));
+    && (auth.isAdmin || auth.isManager || (auth.isClient && caseData.client_id === auth.user?.id)
+        // Partner area leaders / project managers manage the cases of their partner (the database allows it too).
+        || (auth.caseRoleSource === "partner" && ["area_leader", "project_manager"].includes(auth.role)));
 
   async function handleSaveCaseLc() {
     if (!lcMode) return;
@@ -2864,6 +2870,15 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                       : <Badge className={STATUS_COLORS[caseData.status] ?? "bg-gray-100 text-gray-600"}>{STATUS_LABEL_KEYS[caseData.status] ? t(STATUS_LABEL_KEYS[caseData.status]) : cap(fmt(caseData.status))}</Badge>;
                   })()}
                   <Badge className={PRIORITY_COLORS[caseData.priority]}>{PRIORITY_LABEL_KEYS[caseData.priority] ? t(PRIORITY_LABEL_KEYS[caseData.priority]) : cap(caseData.priority)}</Badge>
+                  {auth.caseRoleSource === "partner" && (
+                    <span className="px-2 py-0.5 bg-blue-50 text-blue-700 rounded-lg text-xs font-semibold"
+                      title={lang === "es"
+                        ? `En los casos de ${auth.casePartnerName}, el ciclo de vida y los permisos siguen tu rol en el partner`
+                        : `In ${auth.casePartnerName}'s cases, the lifecycle and permissions follow your role in the partner`}>
+                      {lang === "es" ? "Tu rol aquí" : "Your role here"}: {({ owner: "Owner", admin: "Admin", area_leader: lang === "es" ? "Líder de área" : "Area leader",
+                        project_manager: "Project manager", consultant: lang === "es" ? "Consultor" : "Consultant", viewer: lang === "es" ? "Observador" : "Viewer" })[auth.casePartnerRole] ?? auth.casePartnerRole}
+                    </span>
+                  )}
                   {caseData.is_confidential && <span className="px-2 py-0.5 bg-gray-800 text-white rounded-lg text-xs font-semibold">{t("case.badge_private")}</span>}
                   {caseData.nda_required && <span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded-lg text-xs font-semibold">{t("case.badge_nda")}</span>}
                   {caseData.application_mode === "team"       && <span className="flex items-center gap-1 px-2 py-0.5 bg-indigo-100 text-indigo-700 rounded-lg text-xs font-semibold"><Users size={9}/> Teams only</span>}
