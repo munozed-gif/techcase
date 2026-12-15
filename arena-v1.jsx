@@ -263,6 +263,7 @@ import { useConsultantShortlist, ConsultantProfilePanel, ArenaView } from "./src
 // ============================================================
 import { ProfileView } from "./src/views/ProfileView.jsx";
 import { AiLimitModal } from "./src/components/AiLimitModal.jsx";
+import { AiKeyAlertBanner } from "./src/components/AiKeysPanel.jsx";
 
 
 // ============================================================
@@ -1255,6 +1256,7 @@ export default function App() {
               </svg>
             </button>
             <div className="max-w-5xl mx-auto pt-12 md:pt-0">
+              <AiKeyAlertBanner userId={auth?.user?.id} />
               <ErrorBoundary key={activeView}>
                 {renderView()}
               </ErrorBoundary>

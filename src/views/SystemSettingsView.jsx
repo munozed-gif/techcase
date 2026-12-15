@@ -36,6 +36,7 @@ import {
 import { ARENA_VISIBILITY_DEFAULTS, GENERATION_CONTEXT_DEFAULTS, GENERATION_PROFILE_DEFAULTS, GEN_DOCS, ROLE_PERMISSIONS_DEFAULTS, WIZARD_MODE_DEFAULTS } from "../lib/constants.js";
 import { LifecycleSettingsView, CaseDefaultsPanel, AssignmentSettingsPanel, TransitionGatesPanel } from "./SettingsSubViews.jsx";
 import { PersonAvatar } from "./Projects.jsx";
+import { AiKeysPanel } from "../components/AiKeysPanel.jsx";
 import { AbapTemplatesSection, SapMcpPolicyPanel } from "../components/SapPanels.jsx";
 import { SlaClientView } from "./OperationsViews.jsx";
 import { ConsultantProfilePanel } from "./ArenaView.jsx";
@@ -2802,14 +2803,11 @@ function AiUsageAdminPanel({ ssCtx }) {
         <Zap size={16} className="text-violet-600" /> AI Usage & API Settings
       </h3>
 
-      {/* Platform API key status */}
-      <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5">
-        <AlertTriangle size={14} className="text-amber-500 mt-0.5 flex-shrink-0" />
-        <div className="text-xs text-amber-800 leading-relaxed">
-          <span className="font-semibold">Platform Anthropic API Key</span> is set via the <code className="bg-amber-100 px-0.5 rounded">ANTHROPIC_API_KEY</code> environment variable in{' '}
-          <a href="https://vercel.com/dashboard" target="_blank" rel="noreferrer" className="underline font-medium">Vercel → Project → Settings → Environment Variables</a>.
-          The <code className="bg-amber-100 px-0.5 rounded">ENCRYPTION_SECRET</code> env var is also required for user BYOK keys.
-        </div>
+      {/* Arena's Anthropic keys (stored encrypted; falls back to the Vercel env vars) */}
+      <div className="space-y-2">
+        <h4 className="text-sm font-semibold text-gray-900">Llaves de Anthropic de Arena</h4>
+        <AiKeysPanel scope="platform" />
+        <p className="text-xs text-gray-400">Si no guardas una llave aquí, se usan las variables de entorno <code>ANTHROPIC_API_KEY</code> y <code>ANTHROPIC_ADMIN_KEY</code> de Vercel. <code>ENCRYPTION_SECRET</code> es necesaria para guardar llaves.</p>
       </div>
 
       {/* Free monthly limit */}
@@ -2824,7 +2822,7 @@ function AiUsageAdminPanel({ ssCtx }) {
             {savedLimit ? 'Saved ✓' : savingLimit ? 'Saving…' : 'Save'}
           </button>
         </div>
-        <p className="text-xs text-gray-400 mt-1">Free-tier users get this many AI generations per calendar month. BYOK and Pro users are unlimited.</p>
+        <p className="text-xs text-gray-400 mt-1">Free-tier users get this many AI generations per month with Arena's key. After that, partner keys (in partner cases) or their own key are used. Pro users are unlimited.</p>
       </div>
 
       {/* Usage dashboard */}

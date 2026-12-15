@@ -212,11 +212,12 @@ const _isNetworkError = e => e instanceof TypeError || /load failed|failed to fe
 async function callClaude({ system, messages, max_tokens = 2048, model = 'claude-haiku-4-5', mcp_servers, feature, caseId, projectId, outputLang, onStop }) {
   const langNote = aiLanguageNote(outputLang);
   if (langNote) system = (system ?? '') + langNote;
-  // Attach current user id so the server can track usage / apply the right key
-  let userId = null;
+  // The session token tells the server who is calling (plan, partner and personal keys).
+  let userId = null, accessToken = null;
   try {
     const { data: { session } } = await supabase.auth.getSession();
     userId = session?.user?.id ?? null;
+    accessToken = session?.access_token ?? null;
   } catch (_) {}
 
   const payload = JSON.stringify(sanitizeDeep({
@@ -234,7 +235,7 @@ async function callClaude({ system, messages, max_tokens = 2048, model = 'claude
   for (let attempt = 0; ; attempt++) {
     try {
       await _whenUsable();
-      res = await fetch('/api/claude', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload });
+      res = await fetch('/api/claude', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) }, body: payload });
       break;
     } catch (e) {
       if (!_isNetworkError(e) || attempt >= 3) {
@@ -253,10 +254,12 @@ async function callClaude({ system, messages, max_tokens = 2048, model = 'claude
   if (res.status === 402) {
     const e = await readJson();
     const err = new Error(e.error?.message ?? 'Monthly AI generation limit reached. Go to Profile → AI to add your API key or upgrade to Pro.');
-    err.code = 'ai_limit_reached';
+    err.code = e.error?.code ?? 'ai_limit_reached';
+    err.billingUrl = e.error?.billing_url;
     err.used  = e.error?.used;
     err.limit = e.error?.limit;
-    try { window.dispatchEvent(new CustomEvent('ai-limit-reached', { detail: { used: err.used, limit: err.limit } })); } catch (_) {}
+    try { window.dispatchEvent(new CustomEvent('ai-limit-reached', { detail: { used: err.used, limit: err.limit, code: err.code, message: err.message } })); } catch (_) {}
+    try { window.dispatchEvent(new CustomEvent('ai-keys-changed')); } catch (_) {}
     throw err;
   }
 

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   BarChart2, Building2, Check, CheckCircle2, Clock, CreditCard, Crown, Handshake, Layers, Mail, Pencil,
   Plus, RefreshCw, Rocket, Send, Server, Shield, ShieldAlert, UserPlus, Users, X, XCircle, Camera, Trash2, IdCard, ChevronDown, ChevronUp,
+  Sparkles,
 } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { CountrySelect, EmptyState, Input, Modal, Select, Textarea } from "../components/ui.jsx";
@@ -13,6 +14,7 @@ import { usePartnerContext, PARTNER_LIMIT_LABELS, fmtLimit } from "../hooks/useP
 import { usePlanConfig, useSystemSettings } from "../hooks/useSystemSettings.jsx";
 import { SapIntegrationPanel } from "../components/SapPanels.jsx";
 import { sendEmail } from "../lib/utils.js";
+import { AiKeysPanel } from "../components/AiKeysPanel.jsx";
 import { buildCustomerInviteEmail } from "../lib/customerInviteEmail.js";
 import { COMMON_CURRENCIES } from "../lib/costs.js";
 import { ValidationRulesEditor } from "../components/ValidationRulesPanel.jsx";
@@ -1204,6 +1206,7 @@ function PartnerView({ auth, onNavigate }) {
     { id: "service_plans", label: "Service plans", Icon: Layers },
     { id: "solutions", label: "Solutions", Icon: Rocket },
     { id: "deliveries", label: "Deliveries", Icon: Send },
+    ...(canManage ? [{ id: "ai", label: "AI", Icon: Sparkles }] : []),
   ];
 
   return (
@@ -1243,6 +1246,7 @@ function PartnerView({ auth, onNavigate }) {
               service_plans: <PartnerServicePlansTab partner={partner} canManage={canManage} />,
               solutions:     <PartnerSolutionsTab partner={partner} canManage={canManage} auth={auth} />,
               deliveries:    <PartnerDeliveriesTab auth={auth} canManage={canManage} onNavigate={onNavigate} />,
+              ai:            <div className="bg-white rounded-2xl border border-gray-200 p-5 overflow-y-auto" style={{ maxHeight: 740 }}><h3 className="font-semibold text-gray-900 mb-3">IA del partner</h3><AiKeysPanel scope="partner" partnerId={partner.id} /></div>,
             }[id] }))} />
         </>
       )}

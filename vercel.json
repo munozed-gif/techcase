@@ -5,6 +5,7 @@
   "rewrites": [{ "source": "/((?!api/|_vercel/).*)", "destination": "/index.html" }],
   "functions": {
     "api/claude.js":           { "maxDuration": 800 },
+    "api/ai-keys.js":          { "maxDuration": 30 },
     "api/extract-pdf.js":      { "maxDuration": 30 },
     "api/extract-text.js":     { "maxDuration": 60 },
     "api/stripe-checkout.js":  { "maxDuration": 10 },
