@@ -39,6 +39,11 @@ export function approvedHoursOf(proposal, caseId) {
  * Milestones for the customer, in the order the case lives them. Each row: { key, label, status, pill, detail }
  * status: ok | warning | pending | error (same look as the compiled-context pipeline).
  */
+/** Clean Core result to show: notes.cleanCoreImplemented (what is implemented) when it is newer than notes.cleanCoreCheck. */
+export function latestCleanCore(notes) {
+  const imp = notes?.cleanCoreImplemented, chk = notes?.cleanCoreCheck;
+  return imp?.level && String(imp.at ?? "") >= String(chk?.at ?? "") ? imp : chk ?? null;
+}
 export function caseMilestones({ caseData, data, activities = [], blueprint = [], transports = [], testPlan = null, lang = "es", stageLabel }) {
   const es = lang === "es";
   const L = (en, sp) => (es ? sp : en);
@@ -46,9 +51,12 @@ export function caseMilestones({ caseData, data, activities = [], blueprint = []
   const notes = parse(data?.spec?.notes);
   // 1 · Clean Core
   {
-    const link = data?.cc, chk = notes.cleanCoreCheck;
-    const level = link?.report?.level ?? chk?.level;
-    const ok = compliesFlag(link?.report?.complies ?? chk?.complies);
+    // The most recent result: the level of what is implemented (SAP review of the solution) once it is newer than the
+    // verification of the request; a report already sent to the customer keeps its own level.
+    const link = data?.cc, chk = latestCleanCore(notes);
+    const sent = link?.sent_at ? link.report : null;
+    const level = sent?.level ?? chk?.level ?? link?.report?.level;
+    const ok = compliesFlag(sent?.complies ?? chk?.complies ?? link?.report?.complies);
     rows.push(!level ? { key: "clean_core", label: L("Clean Core report", "Informe Clean Core"), status: "pending", pill: L("Not run", "Sin ejecutar"), detail: "" }
       : { key: "clean_core", label: L("Clean Core report", "Informe Clean Core"),
           status: link?.status === "accepted" ? "ok" : link?.sent_at ? "warning" : "ok",

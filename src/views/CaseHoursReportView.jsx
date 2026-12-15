@@ -21,12 +21,12 @@ const T = {
     title: 'Case status', page: 'Case status', summary: 'Summary', milestones: 'Milestones', hours: 'Hours', entries: 'Time entries',
     intro: 'Progress, milestones, questions and process of the case. It is updated on each visit while the link is valid.',
     overall: 'Overall progress', estimated: 'Estimated', approved: 'Approved', logged: 'Logged', remaining: 'Remaining', perPhase: 'Progress per phase',
-    questions: 'Questions', questionsM: 'Questions we asked about your requirement, by category, with your answer or the assumption agreed.',
-    qAnswered: 'Answered', qAssumed: 'Assumption agreed', qOpen: 'Open', answer: 'Answer', assumptionL: 'Assumption', nAnswered: (a, n) => `${a}/${n} answered`,
+    questions: 'Questions', questionsM: 'Questions we asked about your requirement, by category, with your answer or, while it is open, the assumption we propose for you to confirm.',
+    qAnswered: 'Answered', qAssumed: 'Open · assumption to confirm', qOpen: 'Open', answer: 'Answer', assumptionL: 'Proposed assumption', nAnswered: (a, n) => `${a}/${n} answered`,
     process: 'Process', processM: 'Functional view of the process the development covers: the stages and what happens in each system.',
     reqs: 'Requirements', outsideSap: 'Outside SAP', see: 'See',
     pendingTab: 'Pending on your side', pendingIntro: 'To move forward we are waiting for the following. Open each item to complete it.',
-    noPending: 'Nothing is pending on your side right now. Thank you.', since: 'since', until: 'valid until', open: 'Open',
+    noPending: 'Nothing is pending on your side right now. Thank you.', openQs: n => `${n} open question${n === 1 ? '' : 's'} to answer or confirm`, openQsM: 'Answer them or confirm the proposed assumption.', ccImpl: d => `Level of what is implemented, verified in the system on ${d}.`, since: 'since', until: 'valid until', open: 'Open',
     cc: 'Clean Core', ccIntro: 'How the solution keeps SAP standard (Clean Core): level A is the cleanest, C uses internal SAP components and carries more risk in upgrades.',
     level: 'Level', requestedL: 'Requested', complies: 'meets the requested level', notComplies: 'does not meet the requested level',
     ccParts: 'Parts of the solution', ccAlts: 'Alternatives to improve the level', ccReport: 'See the Clean Core report', ccAccepted: (n, d) => `Accepted${n ? ` by ${n}` : ''}${d ? ` on ${d}` : ''}`,
@@ -43,12 +43,12 @@ const T = {
     title: 'Estatus del caso', page: 'Estatus del caso', summary: 'Resumen', milestones: 'Hitos', hours: 'Horas', entries: 'Registro de horas',
     intro: 'Avance, hitos, preguntas y proceso del caso. Se actualiza en cada visita mientras el enlace esté vigente.',
     overall: 'Avance general', estimated: 'Estimadas', approved: 'Aprobadas', logged: 'Registradas', remaining: 'Restantes', perPhase: 'Avance por fase',
-    questions: 'Preguntas', questionsM: 'Preguntas que le hicimos sobre su requerimiento, por categoría, con su respuesta o el supuesto acordado.',
-    qAnswered: 'Respondida', qAssumed: 'Supuesto acordado', qOpen: 'Abierta', answer: 'Respuesta', assumptionL: 'Supuesto', nAnswered: (a, n) => `${a}/${n} respondidas`,
+    questions: 'Preguntas', questionsM: 'Preguntas que le hicimos sobre su requerimiento, por categoría, con su respuesta o, mientras esté abierta, el supuesto que proponemos para que lo confirme.',
+    qAnswered: 'Respondida', qAssumed: 'Abierta · supuesto por confirmar', qOpen: 'Abierta', answer: 'Respuesta', assumptionL: 'Supuesto propuesto', nAnswered: (a, n) => `${a}/${n} respondidas`,
     process: 'Proceso', processM: 'Vista funcional del proceso que cubre el desarrollo: las etapas y qué ocurre en cada sistema.',
     reqs: 'Requerimientos', outsideSap: 'Fuera de SAP', see: 'Ver',
     pendingTab: 'Pendientes de su parte', pendingIntro: 'Para avanzar esperamos lo siguiente. Abra cada punto para completarlo.',
-    noPending: 'No hay nada pendiente de su parte en este momento. Gracias.', since: 'desde', until: 'vigente hasta', open: 'Abrir',
+    noPending: 'No hay nada pendiente de su parte en este momento. Gracias.', openQs: n => `${n} pregunta${n === 1 ? '' : 's'} abierta${n === 1 ? '' : 's'} por responder o confirmar`, openQsM: 'Respóndalas o confirme el supuesto propuesto.', ccImpl: d => `Nivel de lo implementado, verificado en el sistema el ${d}.`, since: 'desde', until: 'vigente hasta', open: 'Abrir',
     cc: 'Clean Core', ccIntro: 'Cómo la solución se mantiene en el estándar de SAP (Clean Core): el nivel A es el más limpio y el C usa componentes internos de SAP, con más riesgo en las actualizaciones.',
     level: 'Nivel', requestedL: 'Solicitado', complies: 'cumple el nivel solicitado', notComplies: 'no cumple el nivel solicitado',
     ccParts: 'Partes de la solución', ccAlts: 'Alternativas para mejorar el nivel', ccReport: 'Ver el informe Clean Core', ccAccepted: (n, d) => `Aceptado${n ? ` por ${n}` : ''}${d ? ` el ${d}` : ''}`,
@@ -155,7 +155,9 @@ export default function CaseHoursReportView({ token }) {
   const qOf = a => qs.filter(q => (q.area || 'functional') === a);
   const qTone = q => q.status === 'answered' ? 'ok' : q.status === 'acknowledged' ? 'partial' : 'pending';
   const qLabel = q => q.status === 'answered' ? L.qAnswered : q.status === 'acknowledged' ? L.qAssumed : L.qOpen;
-  const catTone = list => list.every(q => q.status === 'answered') ? 'ok' : list.every(q => q.status !== 'open') ? 'partial' : 'pending';
+  // A question with an assumption the customer never confirmed is still open: it counts as pending on their side.
+  const catTone = list => list.every(q => q.status === 'answered') ? 'ok' : 'pending';
+  const openQs = qs.filter(q => q.status !== 'answered');
   const proc = data.process?.stages?.length ? data.process : null;
   // What we wait for from the customer (with its links) and the Clean Core result.
   const waiting = data.waiting ?? [];
@@ -175,6 +177,9 @@ export default function CaseHoursReportView({ token }) {
   );
   // Milestone → its tab (a milestone waiting for the customer opens the pending items, where its link is).
   const waitKinds = new Set(waiting.map(w => w.kind));
+  // Open questions not in a questions link waiting for the customer: a pending item that opens the questions tab.
+  const qPending = openQs.length > 0 && !waitKinds.has('questions');
+  const nPending = waiting.length + (qPending ? 1 : 0);
   const goTo = {
     ...(qs.length ? { questions: waitKinds.has('questions') ? 'pending' : 'questions' } : {}),
     ...(tests.length ? { scenarios: 'tests' } : {}),
@@ -235,19 +240,30 @@ export default function CaseHoursReportView({ token }) {
             </div>
           </div>
         )}
-        {waiting.length > 0 && (
+        {nPending > 0 && (
           <button type="button" onClick={() => setSlide('pending')} className="w-full text-left rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300 font-semibold inline-flex items-center gap-2">
-            <Hourglass size={15} />{waiting.length} {L.pendingTab.toLowerCase()}<ChevronRight size={14} className="ml-auto" />
+            <Hourglass size={15} />{nPending} {L.pendingTab.toLowerCase()}<ChevronRight size={14} className="ml-auto" />
           </button>
         )}
         <p className="text-[11px] text-slate-500">{L.confidential(brand)}</p>
       </div>
     ) },
-    { id: 'pending', label: `${L.pendingTab} · ${waiting.length}`, Icon: Hourglass, content: (
+    { id: 'pending', label: `${L.pendingTab} · ${nPending}`, Icon: Hourglass, content: (
       <div className="space-y-2">
-        {waiting.length ? <p className="text-sm text-slate-300">{L.pendingIntro}</p>
+        {nPending ? <p className="text-sm text-slate-300">{L.pendingIntro}</p>
           : <div className="rounded-xl border border-green-500/40 bg-green-500/10 p-3 flex items-start gap-2"><CheckCircle2 size={18} className="text-green-400 flex-shrink-0" /><p className="text-sm text-green-300">{L.noPending}</p></div>}
         {waiting.map(waitLink)}
+        {qPending && (
+          <button type="button" onClick={() => setSlide('questions')}
+            className="w-full text-left flex items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 hover:bg-amber-500/15 transition">
+            <HelpCircle size={16} className="text-amber-300 flex-shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold text-slate-100">{L.openQs(openQs.length)}</span>
+              <span className="block text-[11px] text-slate-400">{L.openQsM}</span>
+            </span>
+            <ChevronRight size={14} className="text-blue-300 flex-shrink-0" />
+          </button>
+        )}
       </div>
     ) },
     { id: 'milestones', label: `${L.milestones} · ${milestones.filter(m => m.status === 'ok').length}/${milestones.length}`, Icon: ListChecks, content: (
@@ -278,6 +294,7 @@ export default function CaseHoursReportView({ token }) {
             {cc.requested_level && <span className="text-xs text-slate-400">{L.requestedL}: {L.level.toLowerCase()} {cc.requested_level}</span>}
             {ccOk !== null && <span className={`text-xs font-semibold ${ccOk ? 'text-green-300' : 'text-amber-300'}`}>{ccOk ? L.complies : L.notComplies}</span>}
           </div>
+          {cc.implemented && cc.at && <p className="text-[11px] text-slate-400 mt-2">{L.ccImpl(fmtD(cc.at))}</p>}
           {cc.summary && <p className="text-sm text-slate-200 mt-2 leading-relaxed">{cc.summary}</p>}
           {cc.requested && <p className="text-xs text-slate-400 mt-2">{cc.requested}</p>}
           {cc.link?.status === 'accepted' && <p className="text-xs text-green-300 mt-2">{L.ccAccepted(cc.link.customer_name, fmtD(cc.link.decided_at))}</p>}
@@ -374,7 +391,7 @@ export default function CaseHoursReportView({ token }) {
     ) }] : []),
   ];
   // With nothing pending, that tab goes last (it stays, with its "nothing pending" note).
-  if (!waiting.length) { const i = slides.findIndex(x => x.id === 'pending'); if (i >= 0) slides.push(...slides.splice(i, 1)); }
+  if (!nPending) { const i = slides.findIndex(x => x.id === 'pending'); if (i >= 0) slides.push(...slides.splice(i, 1)); }
   const cardH = Math.max(320, mainH - 24);
 
   return (
