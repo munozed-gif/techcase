@@ -43,9 +43,10 @@ export const CUSTOMER_ROLE_NAMES = {
 };
 
 // Sign-up link with the invited e-mail (and the customer's name for the banner of the sign-up screen).
-export function customerSignupUrl(email, customerName) {
+export function customerSignupUrl(email, customerName, role) {
   const q = new URLSearchParams({ signup: String(email ?? "").trim().toLowerCase() });
   if (customerName) q.set("to", customerName);
+  if (role) q.set("r", role);
   return `${publicAppOrigin()}/?${q.toString()}`;
 }
 

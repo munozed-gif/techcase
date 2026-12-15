@@ -51,7 +51,10 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
     if (resumeUser || invite || typeof window === "undefined") return null;
     const q = new URLSearchParams(window.location.search);
     const em = String(q.get("signup") ?? "").trim().toLowerCase();
-    return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em) ? { email: em, customer: String(q.get("to") ?? "").slice(0, 120) } : null;
+    // Platform role of the account, from the role the partner gave in the customer (customer_members.role).
+    const asRole = { admin: "project_manager", project_manager: "project_manager", key_user: "key_user",
+      consultant: "internal_consultant", final_user: "final_user", viewer: "final_user" }[q.get("r")] ?? "key_user";
+    return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em) ? { email: em, customer: String(q.get("to") ?? "").slice(0, 120), role: asRole } : null;
   });
   const [mode, setMode]         = useState(resumeUser || customerInvite ? "signup" : invite ? (invite.account_exists ? "signin" : "signup") : "signin");
   // Sign-in fields
@@ -136,6 +139,7 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
     return ({ ...defaults, ...stored })[r] === true;
   }
   function getRoleFlow(r) {
+    if (customerInvite) return "email_verify";
     const perRole = ssSettings["signup_flow_per_role"] ?? {};
     return perRole[r] ?? "email_verify";
   }
@@ -336,10 +340,10 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
     if (asPartner && !partnerName.trim()) { setError("Enter the name of your firm (or your own name if you work independently)."); return; }
     if (role === "consultant" && !asPartner && !asSeller && !headline.trim()) { setError(t("auth.error_headline")); return; }
     if (role === "client" && !companyName.trim()) { setError(t("auth.error_company")); return; }
-    if (role === "key_user"            && requiresTeamFor("key_user")            && !keyUserCompany)                         { setError(t("auth.error_key_user"));  return; }
-    if (role === "final_user"          && requiresTeamFor("final_user")          && !finalUserClient)                        { setError(t("auth.error_team_code")); return; }
-    if (role === "internal_consultant" && requiresTeamFor("internal_consultant") && !finalUserClient && !keyUserCompany)     { setError(t("auth.error_team_code")); return; }
-    if (role === "project_manager"     && requiresTeamFor("project_manager")     && !finalUserClient && !keyUserCompany)     { setError(t("auth.error_team_code")); return; }
+    if (!customerInvite && role === "key_user"            && requiresTeamFor("key_user")            && !keyUserCompany)                         { setError(t("auth.error_key_user"));  return; }
+    if (!customerInvite && role === "final_user"          && requiresTeamFor("final_user")          && !finalUserClient)                        { setError(t("auth.error_team_code")); return; }
+    if (!customerInvite && role === "internal_consultant" && requiresTeamFor("internal_consultant") && !finalUserClient && !keyUserCompany)     { setError(t("auth.error_team_code")); return; }
+    if (!customerInvite && role === "project_manager"     && requiresTeamFor("project_manager")     && !finalUserClient && !keyUserCompany)     { setError(t("auth.error_team_code")); return; }
     setError(""); setLoad(true);
     // Read by the database (partner_from_signup_meta): creates the pending partner request.
     const partnerMeta = asPartner && role === "consultant"
@@ -411,6 +415,7 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
         }
       }
       await claimInvite();
+      if (customerInvite) await supabase.rpc("claim_customer_invites").then(() => {}, () => {});
       onAuth(role);
     } catch (e) { setError(e.message); }
     setLoad(false);
@@ -649,14 +654,16 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
             {!approvalDone && step === 0 && (
               <div>
                 <h2 className="text-lg font-bold text-gray-900 mb-1">{t("auth.verify_heading")}</h2>
-                <p className="text-sm text-gray-500 mb-5">Enter your email and choose your role to get started.</p>
+                <p className="text-sm text-gray-500 mb-5">{customerInvite
+                  ? (lang === "es" ? "Te enviaremos un código a tu correo para confirmarlo." : "We will send a code to your e-mail to confirm it.")
+                  : "Enter your email and choose your role to get started."}</p>
                 {resumeUser && (
                   <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
                     Your email is confirmed — choose how you'll use the platform to finish creating your account.
                     {onSignOut && <button type="button" onClick={onSignOut} className="block mt-1 text-xs underline">Use another email</button>}
                   </div>
                 )}
-                <Input label={t("auth.email")} type="email" value={email} disabled={!!resumeUser}
+                <Input label={t("auth.email")} type="email" value={email} disabled={!!resumeUser || !!customerInvite}
                   onChange={e => { setEmail(e.target.value); setKeyUserCompany(null); setFinalUserClient(null); setInternalConsultantClient(null); setProjectManagerClient(null); }}
                   onBlur={e => { if (e.target.value.trim()) checkEmailPreReg(e.target.value); }}
                   placeholder={t("auth.ph_email")} />
@@ -666,7 +673,15 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
                     Did you mean <b>{emailDomainSuggestion(email)}</b>? Tap to fix.
                   </button>
                 )}
-                <p className="text-xs font-medium text-gray-700 mb-3 mt-1">{t("auth.choose_type")}</p>
+                {!customerInvite && <p className="text-xs font-medium text-gray-700 mb-3 mt-1">{t("auth.choose_type")}</p>}
+                {customerInvite ? (
+                  <button type="button" onClick={() => handleRoleSelect(customerInvite.role)} disabled={loading}
+                    className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-blue-600 text-white font-semibold hover:bg-blue-700 disabled:opacity-50">
+                    {lang === "es" ? "Continuar" : "Continue"}
+                    {customerInvite.customer ? ` · ${customerInvite.customer}` : ""}
+                    {` (${t({ project_manager: "auth.role_project_manager", key_user: "auth.role_key_user", internal_consultant: "auth.role_internal_consultant", final_user: "auth.role_final_user" }[customerInvite.role])})`}
+                  </button>
+                ) : (<>
                 {authSettings === null ? (
                   <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-gray-400" /></div>
                 ) : (() => {
@@ -783,6 +798,7 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
                       : null}
                   </div>
                 </button>}
+                </>)}
                 {loading && <p className="text-xs text-center text-gray-400 mt-3">Checking…</p>}
               </div>
             )}
@@ -818,7 +834,8 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
             {!approvalDone && step === 2 && (
               <div>
                 <h2 className="text-lg font-bold text-gray-900 mb-1">
-                  {role === "consultant" && asPartner ? "Create your partner account"
+                  {customerInvite ? (lang === "es" ? `Completa tu cuenta${customerInvite.customer ? ` en ${customerInvite.customer}` : ""}` : `Complete your account${customerInvite.customer ? ` at ${customerInvite.customer}` : ""}`)
+                    : role === "consultant" && asPartner ? "Create your partner account"
                     : role === "consultant" && asSeller ? "Create your seller account"
                     : role === "consultant" ? t("auth.build_consultant")
                     : role === "key_user" ? t("auth.build_key_user")

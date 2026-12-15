@@ -176,7 +176,7 @@ export default function CustomerWelcomeView() {
   useEffect(() => { document.title = L(`Invitation to ${customer || "Arena"} · Arena Solutions Platform`, `Invitación a ${customer || "Arena"} · Arena Solutions Platform`); }, [es]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const validEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email);
-  const signup = validEmail ? customerSignupUrl(email, customer) : "/";
+  const signup = validEmail ? customerSignupUrl(email, customer, role) : "/";
   const roleName = (CUSTOMER_ROLE_NAMES[role])[es ? 1 : 0];
   const points = ROLE_POINTS[role][es ? "es" : "en"].map(t => t.replace(/\{c\}/g, customer || L("your company", "tu empresa")));
   const screens = ROLE_SCREENS[role];
