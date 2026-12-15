@@ -63,6 +63,7 @@ function CasesView({ auth, initialCaseId }) {
     search: debouncedSearch || undefined,
     client_id: (auth.isClient || auth.isInvitedClient) ? auth.user?.id : undefined,
     key_user_id: auth.isKeyUser ? auth.user?.id : undefined,
+    assigned_to: auth.isConsultant ? auth.user?.id : undefined,
   });
   const _casesViewVisCfg = useVisibilitySettings();
 

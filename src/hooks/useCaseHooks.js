@@ -31,9 +31,7 @@ function useCases(filters = {}) {
       }
     }
 
-    let query = supabase
-      .from("cases")
-      .select(`
+    const SELECT = `
         *, created_by,
         client:client_id(id, full_name, email, avatar_url, client_profiles(company_name)),
         manager:manager_id(id, full_name, email, avatar_url),
@@ -42,7 +40,10 @@ function useCases(filters = {}) {
         case_key_users(user_id, area, users:user_id(full_name, email, role)),
         applications(consultant_id, submitted_at, consultant:consultant_id(full_name, avatar_url)),
         project:project_id(id, name, avatar_url, client:client_id(id, avatar_url))
-      `, { count: "exact" })
+      `;
+    let query = supabase
+      .from("cases")
+      .select(SELECT, { count: "exact" })
       .order("created_at", { ascending: false })
       .limit(limit);
 
@@ -52,9 +53,28 @@ function useCases(filters = {}) {
     if (filters.client_id) query = query.eq("client_id", filters.client_id);
     if (caseIdFilter)      query = query.in("id", caseIdFilter);
 
-    const { data, error, count } = await query;
+    // The consultant's own active cases always come, even when they are not among the newest page (the page is
+    // filtered on the client by visibility, so an older assigned case could otherwise never show).
+    const mine = filters.assigned_to
+      ? supabase.from("case_assignments").select("case_id").eq("consultant_id", filters.assigned_to).eq("is_active", true)
+          .then(({ data: rows }) => {
+            const ids = (rows ?? []).map(r => r.case_id);
+            if (!ids.length) return [];
+            let q = supabase.from("cases").select(SELECT).in("id", ids);
+            if (filters.status) q = q.eq("status", filters.status);
+            if (filters.priority) q = q.eq("priority", filters.priority);
+            if (filters.search) q = q.ilike("title", `%${filters.search}%`);
+            return q.then(({ data: own }) => own ?? []);
+          })
+      : Promise.resolve([]);
+    const [{ data, error, count }, own] = await Promise.all([query, mine]);
     if (error) { console.error('useCases fetchCases:', error.message); setError(error.message); }
-    else { setCases(data ?? []); setTotalCount(count ?? 0); }
+    else {
+      const seen = new Set((data ?? []).map(c => c.id));
+      const extra = own.filter(c => !seen.has(c.id));
+      setCases([...(data ?? []), ...extra].sort((x, y) => String(y.created_at ?? "").localeCompare(String(x.created_at ?? ""))));
+      setTotalCount((count ?? 0));
+    }
     setLoading(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterKey, limit]);

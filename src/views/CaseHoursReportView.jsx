@@ -24,7 +24,7 @@ const T = {
     questions: 'Questions', questionsM: 'Questions we asked about your requirement, by category, with your answer or, while it is open, the assumption we propose for you to confirm.',
     qAnswered: 'Answered', qAssumed: 'Open · assumption to confirm', qOpen: 'Open', answer: 'Answer', assumptionL: 'Proposed assumption', nAnswered: (a, n) => `${a}/${n} answered`,
     process: 'Process', processM: 'Functional view of the process the development covers: the stages and what happens in each system.',
-    reqs: 'Requirements', outsideSap: 'Outside SAP', see: 'See',
+    reqs: 'Requirements', outsideSap: 'Outside SAP', see: 'See', laneStage: 'Lane / stage', processPick: 'Tap a stage to see its detail and requirements.',
     pendingTab: 'Pending on your side', pendingIntro: 'To move forward we are waiting for the following. Open each item to complete it.',
     noPending: 'Nothing is pending on your side right now. Thank you.', openQs: n => `${n} open question${n === 1 ? '' : 's'} to answer or confirm`, openQsM: 'Answer them or confirm the proposed assumption.', ccImpl: d => `Level of what is implemented, verified in the system on ${d}.`, since: 'since', until: 'valid until', open: 'Open',
     cc: 'Clean Core', ccIntro: 'How the solution keeps SAP standard (Clean Core): level A is the cleanest, C uses internal SAP components and carries more risk in upgrades.',
@@ -46,7 +46,7 @@ const T = {
     questions: 'Preguntas', questionsM: 'Preguntas que le hicimos sobre su requerimiento, por categoría, con su respuesta o, mientras esté abierta, el supuesto que proponemos para que lo confirme.',
     qAnswered: 'Respondida', qAssumed: 'Abierta · supuesto por confirmar', qOpen: 'Abierta', answer: 'Respuesta', assumptionL: 'Supuesto propuesto', nAnswered: (a, n) => `${a}/${n} respondidas`,
     process: 'Proceso', processM: 'Vista funcional del proceso que cubre el desarrollo: las etapas y qué ocurre en cada sistema.',
-    reqs: 'Requerimientos', outsideSap: 'Fuera de SAP', see: 'Ver',
+    reqs: 'Requerimientos', outsideSap: 'Fuera de SAP', see: 'Ver', laneStage: 'Carril / etapa', processPick: 'Toque una etapa para ver su detalle y sus requerimientos.',
     pendingTab: 'Pendientes de su parte', pendingIntro: 'Para avanzar esperamos lo siguiente. Abra cada punto para completarlo.',
     noPending: 'No hay nada pendiente de su parte en este momento. Gracias.', openQs: n => `${n} pregunta${n === 1 ? '' : 's'} abierta${n === 1 ? '' : 's'} por responder o confirmar`, openQsM: 'Respóndalas o confirme el supuesto propuesto.', ccImpl: d => `Nivel de lo implementado, verificado en el sistema el ${d}.`, since: 'desde', until: 'vigente hasta', open: 'Abrir',
     cc: 'Clean Core', ccIntro: 'Cómo la solución se mantiene en el estándar de SAP (Clean Core): el nivel A es el más limpio y el C usa componentes internos de SAP, con más riesgo en las actualizaciones.',
@@ -63,6 +63,9 @@ const T = {
   },
 };
 const tile = "rounded-xl border border-white/15 bg-slate-700/40 p-3 shadow-sm";
+// Lane colours of the process matrix (same palette as the case's Process tab).
+const LANE_TINT = ['rgba(14,165,233,0.14)', 'rgba(59,130,246,0.14)', 'rgba(139,92,246,0.14)', 'rgba(245,158,11,0.14)', 'rgba(16,185,129,0.14)'];
+const LANE_LINE = ['rgba(14,165,233,0.40)', 'rgba(59,130,246,0.40)', 'rgba(139,92,246,0.40)', 'rgba(245,158,11,0.40)', 'rgba(16,185,129,0.40)'];
 const r1 = n => Math.round((Number(n) || 0) * 10) / 10;
 
 export default function CaseHoursReportView({ token }) {
@@ -72,6 +75,7 @@ export default function CaseHoursReportView({ token }) {
   const [showInfo, setShowInfo] = useState(false);
   const [openPhases, setOpenPhases] = useState({});
   const [open, setOpen] = useState(() => new Set());
+  const [procSel, setProcSel] = useState(null);   // stage selected in the process matrix
   const toggle = k => setOpen(p => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const dark = usePublicTheme(true);
   const mainRef = useRef(null);
@@ -346,19 +350,67 @@ export default function CaseHoursReportView({ token }) {
       </div>
     ) }] : []),
     ...(proc ? [{ id: 'process', label: L.process, Icon: Workflow, content: (
-      <div className="space-y-2">
+      // Same view as the Process tab of the case: lanes × stages (scrolls sideways, the lane column stays), and the
+      // detail of the stage chosen below it (functional only: no objects, activities or progress).
+      <div className="space-y-3">
         <p className="text-sm text-slate-300">{L.processM}</p>
-        {proc.stages.map((st, k) => (
-          <Fold key={st.id ?? k} tone="pending" isOpen={open.has(`proc:${k}`)} onToggle={() => toggle(`proc:${k}`)}
-            lead={<span className="mt-0.5 shrink-0 w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center bg-slate-500/20 text-slate-300">{k + 1}</span>}
-            title={st.title} sub={[st.external ? L.outsideSap : null, (st.requirements ?? []).length ? `${st.requirements.length} ${L.reqs.toLowerCase()}` : null].filter(Boolean).join(' · ') || null}>
-            {st.summary && <p className="text-sm text-slate-300">{st.summary}</p>}
-            {(proc.lanes ?? []).filter(l => st.steps?.[l.id]).map(l => (
-              <div key={l.id} className="rounded-lg border border-white/10 p-2"><p className="text-[10px] uppercase tracking-wide text-slate-400">{l.name}</p><p className="text-xs text-slate-200">{st.steps[l.id]}</p></div>
-            ))}
-            {(st.requirements ?? []).length > 0 && <p><span className="text-slate-400">{L.reqs}:</span> {st.requirements.join(', ')}</p>}
-          </Fold>
-        ))}
+        <div className="overflow-x-auto rounded-2xl border border-white/10">
+          <table className="border-separate border-spacing-0 min-w-full">
+            <thead>
+              <tr>
+                <th className="sticky left-0 z-20 w-28 min-w-[7rem] p-2 text-left text-[11px] font-semibold text-slate-400 border-b border-white/10" style={{ background: 'var(--t-card-bg)' }}>{L.laneStage}</th>
+                {proc.stages.map((st, i) => (
+                  <th key={(st.id ?? '') + i} onClick={() => setProcSel(procSel === i ? null : i)}
+                    className={`min-w-[12rem] max-w-[15rem] p-2 text-left align-top cursor-pointer border-b border-l border-white/10 ${procSel === i ? 'bg-blue-500/15' : 'hover:bg-white/5'}`}>
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400"><span className="font-mono">{i + 1}</span>
+                      {st.external && <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-amber-500/15 text-amber-300">{L.outsideSap.toLowerCase()}</span>}</div>
+                    <div className="text-xs font-semibold text-slate-100 leading-snug mt-0.5">{st.title}</div>
+                    <div className="mt-1 text-[10px] text-slate-400">{(st.requirements ?? []).length} REQ</div>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {(proc.lanes ?? []).map((l, li) => (
+                <tr key={l.id}>
+                  <td className="sticky left-0 z-20 p-2 w-28 min-w-[7rem] text-xs font-semibold text-slate-100 border-b border-r border-white/10"
+                    style={{ backgroundColor: 'var(--t-card-bg)', backgroundImage: `linear-gradient(${LANE_TINT[li % LANE_TINT.length]}, ${LANE_TINT[li % LANE_TINT.length]})` }}>{l.name}</td>
+                  {proc.stages.map((st, i) => {
+                    const txt = st.steps?.[l.id];
+                    return (
+                      <td key={(st.id ?? '') + i} onClick={() => setProcSel(i)} className={`p-2 align-top border-b border-l border-white/5 cursor-pointer ${procSel === i ? 'bg-blue-500/5' : ''}`}>
+                        {txt ? <div className="rounded-lg border p-2 text-[11px] leading-snug text-slate-200" style={{ background: LANE_TINT[li % LANE_TINT.length], borderColor: LANE_LINE[li % LANE_LINE.length] }}>{txt}</div> : null}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {procSel == null && <p className="text-[11px] text-slate-500">{L.processPick}</p>}
+        {procSel != null && proc.stages[procSel] && (() => {
+          const st = proc.stages[procSel];
+          const reqs = st.requirements ?? [];
+          return (
+            <div className="rounded-2xl border border-blue-500/40 p-3 space-y-2">
+              <div className="flex items-start gap-2">
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold text-slate-100">{procSel + 1}. {st.title}</p>
+                  {st.summary && <p className="text-xs text-slate-300 mt-1 whitespace-pre-line">{st.summary}</p>}
+                </div>
+                <button type="button" onClick={() => setProcSel(null)} className="text-slate-400 hover:text-slate-200"><XCircle size={16} /></button>
+              </div>
+              {reqs.length > 0 && (
+                <Fold tone="pending" title={L.reqs} right={`${reqs.length}`} isOpen={open.has(`procreq:${procSel}`)} onToggle={() => toggle(`procreq:${procSel}`)}>
+                  {reqs.map(id => (
+                    <p key={id} className="text-xs text-slate-200"><span className="font-mono font-semibold text-slate-400 mr-1">{id}</span>{proc.req_texts?.[id] ?? ''}</p>
+                  ))}
+                </Fold>
+              )}
+            </div>
+          );
+        })()}
       </div>
     ) }] : []),
     ...(tests.length ? [{ id: 'tests', label: `${L.testsTab} · ${tests.filter(a => a.test_outcome === 'passed').length}/${tests.length}`, Icon: ListChecks, content: (
