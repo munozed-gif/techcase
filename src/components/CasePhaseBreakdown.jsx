@@ -1,5 +1,6 @@
-// Progress per phase of one case with the detail of its activities (hours logged / estimated, % and bar) — the same
-// as the "Overall progress" card of the case's Status tab. Used inside the project / customer status (in the app and
+// Progress per phase of one case with the detail of its activities (billable hours logged, % and bar). The estimate is
+// only the case total the customer sees (the approved proposal's hours, `est`); the plan's estimate per phase or
+// activity is internal and is not shown. Used inside the project / customer status (in the app and
 // on the customer link), where each case opens to show it. Previous-plan activities with billable hours come first in
 // their phase; tests the customer runs show their result instead of hours.
 import { useEffect, useState } from "react";
@@ -14,7 +15,7 @@ const THEMES = {
 };
 
 /** Loads the case's activities (loader) and shows the progress per phase with the activity detail. */
-export function CasePhaseBreakdown({ load, es, theme = "app" }) {
+export function CasePhaseBreakdown({ load, es, theme = "app", est = null }) {
   const [progress, setProgress] = useState(null);
   const [err, setErr] = useState(false);
   const [open, setOpen] = useState({});
@@ -33,7 +34,7 @@ export function CasePhaseBreakdown({ load, es, theme = "app" }) {
       <div className="flex items-center gap-2 text-xs">
         <span className={`font-semibold ${c.strong}`}>{L("Overall progress", "Progreso general")}</span>
         <span className={`flex-1 h-2 rounded-full overflow-hidden ${c.track}`}><span className="block h-full rounded-full bg-blue-500" style={{ width: `${progress.overall}%` }} /></span>
-        <b className={c.strong}>{progress.overall}%</b><span className={c.muted}>{progress.hours} / {progress.estHours} h</span>
+        <b className={c.strong}>{progress.overall}%</b><span className={c.muted}>{progress.hours} / {Number(est) > 0 ? Math.round(Number(est) * 10) / 10 : progress.estHours} h</span>
       </div>
       {progress.phases.map(p => {
         const isOpen = open[p.key] ?? p.key === "development";
@@ -47,7 +48,7 @@ export function CasePhaseBreakdown({ load, es, theme = "app" }) {
               </span>
               <span className={`h-2 rounded-full overflow-hidden ${c.track}`}><span className="block h-full rounded-full" style={{ width: `${p.pct}%`, background: p.color }} /></span>
               <span className="text-right whitespace-nowrap"><b style={{ color: p.color }}>{p.pct}%</b>
-                <span className={`ml-2 ${c.muted}`}>{p.customer ? `${p.done}/${p.count} · ${L("customer", "cliente")}` : `${p.done}/${p.count} · ${p.hours}/${p.estHours} h`}</span></span>
+                <span className={`ml-2 ${c.muted}`}>{p.customer ? `${p.done}/${p.count} · ${L("customer", "cliente")}` : `${p.done}/${p.count} · ${p.hours} h`}</span></span>
             </button>
             {isOpen && (p.items?.length ?? 0) > 0 && (
               <div className="mt-1 mb-1.5 ml-4 pl-3 border-l-2 space-y-1" style={{ borderColor: p.color }}>
@@ -63,7 +64,7 @@ export function CasePhaseBreakdown({ load, es, theme = "app" }) {
                     <span className={`text-right whitespace-nowrap ${c.muted}`}>
                       {it.pct != null && <b className={`${c.strong} mr-1.5`}>{it.pct}%</b>}
                       {it.customer ? (it.outcome === "passed" ? L("Passed", "Satisfactoria") : it.outcome === "needs_adjustment" ? L("Needs adjustment", "Requiere ajuste") : L("Pending", "Pendiente"))
-                        : it.estHours != null ? `${it.hours}/${it.estHours} h` : `${it.hours} h`}
+                        : `${it.hours ?? 0} h`}
                     </span>
                   </div>
                 ))}

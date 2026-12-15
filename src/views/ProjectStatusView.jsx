@@ -319,7 +319,7 @@ export default function ProjectStatusView({ token, scope = 'project' }) {
                                 {c.waiting.map(w => waitLink(w, null))}
                               </div>
                             )}
-                            <CasePhaseBreakdown theme="public" es={es}
+                            <CasePhaseBreakdown theme="public" es={es} est={c.hours?.est}
                               load={() => supabase.rpc('status_case_activities_by_token', { p_token: token, p_case: c.id }).then(({ data: d, error: e }) => { if (e) throw e; return d ?? []; })} />
                           </div>
                         )}

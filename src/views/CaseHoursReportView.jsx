@@ -4,7 +4,7 @@
 // the test scenarios / Basis activities the customer's team does. Hours, questions and process are live; the milestones
 // are as they were when the link was sent or refreshed. Same look as the other customer reports.
 import { useState, useEffect, useRef } from "react";
-import { AlertCircle, AlertTriangle, BarChart2, CheckCircle2, ChevronDown, ChevronRight, HelpCircle, ListChecks, Loader2, Workflow, XCircle } from "lucide-react";
+import { AlertCircle, AlertTriangle, BarChart2, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, HelpCircle, Hourglass, ListChecks, Loader2, ShieldCheck, Workflow, XCircle } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { NovaLandingMark } from "./LandingView.jsx";
 import { NovaLogo } from "../components/Sidebar.jsx";
@@ -14,6 +14,7 @@ import { phaseProgress } from "../lib/caseStatus.js";
 import { BG, BG_LIGHT, LIGHT_CSS, SIDEBAR_BG, usePublicTheme } from "../components/PublicPageTheme.js";
 import { Fold } from "../components/ReportFold.jsx";
 import { qAreaName } from "../lib/questions.js";
+import { WAITING_KINDS, waitingText } from "../lib/projectStatus.js";
 
 const T = {
   en: {
@@ -24,6 +25,11 @@ const T = {
     qAnswered: 'Answered', qAssumed: 'Assumption agreed', qOpen: 'Open', answer: 'Answer', assumptionL: 'Assumption', nAnswered: (a, n) => `${a}/${n} answered`,
     process: 'Process', processM: 'Functional view of the process the development covers: the stages and what happens in each system.',
     reqs: 'Requirements', outsideSap: 'Outside SAP', see: 'See',
+    pendingTab: 'Pending on your side', pendingIntro: 'To move forward we are waiting for the following. Open each item to complete it.',
+    noPending: 'Nothing is pending on your side right now. Thank you.', since: 'since', until: 'valid until', open: 'Open',
+    cc: 'Clean Core', ccIntro: 'How the solution keeps SAP standard (Clean Core): level A is the cleanest, C uses internal SAP components and carries more risk in upgrades.',
+    level: 'Level', requestedL: 'Requested', complies: 'meets the requested level', notComplies: 'does not meet the requested level',
+    ccParts: 'Parts of the solution', ccAlts: 'Alternatives to improve the level', ccReport: 'See the Clean Core report', ccAccepted: (n, d) => `Accepted${n ? ` by ${n}` : ''}${d ? ` on ${d}` : ''}`,
     activity: 'Activity', testsTab: 'Test scenarios', customerTests: 'Tests run by your team', customerTestsM: 'Scenarios your team runs: no hours, only their result.',
     passed: 'Passed', adjust: 'Needs adjustment', pending: 'Pending', customer: 'your team', nonBillable: h => `${h} h of internal work are not billed.`,
     date: 'Date', consultant: 'Consultant', noEntries: 'No hours logged yet.', asOf: d => `As of ${d}`,
@@ -41,6 +47,11 @@ const T = {
     qAnswered: 'Respondida', qAssumed: 'Supuesto acordado', qOpen: 'Abierta', answer: 'Respuesta', assumptionL: 'Supuesto', nAnswered: (a, n) => `${a}/${n} respondidas`,
     process: 'Proceso', processM: 'Vista funcional del proceso que cubre el desarrollo: las etapas y qué ocurre en cada sistema.',
     reqs: 'Requerimientos', outsideSap: 'Fuera de SAP', see: 'Ver',
+    pendingTab: 'Pendientes de su parte', pendingIntro: 'Para avanzar esperamos lo siguiente. Abra cada punto para completarlo.',
+    noPending: 'No hay nada pendiente de su parte en este momento. Gracias.', since: 'desde', until: 'vigente hasta', open: 'Abrir',
+    cc: 'Clean Core', ccIntro: 'Cómo la solución se mantiene en el estándar de SAP (Clean Core): el nivel A es el más limpio y el C usa componentes internos de SAP, con más riesgo en las actualizaciones.',
+    level: 'Nivel', requestedL: 'Solicitado', complies: 'cumple el nivel solicitado', notComplies: 'no cumple el nivel solicitado',
+    ccParts: 'Partes de la solución', ccAlts: 'Alternativas para mejorar el nivel', ccReport: 'Ver el informe Clean Core', ccAccepted: (n, d) => `Aceptado${n ? ` por ${n}` : ''}${d ? ` el ${d}` : ''}`,
     activity: 'Actividad', testsTab: 'Escenarios de prueba', customerTests: 'Pruebas que ejecuta su equipo', customerTestsM: 'Escenarios que ejecuta su equipo: sin horas, solo su resultado.',
     passed: 'Satisfactoria', adjust: 'Requiere ajuste', pending: 'Pendiente', customer: 'su equipo', nonBillable: h => `${h} h de trabajo interno no se facturan.`,
     date: 'Fecha', consultant: 'Consultor', noEntries: 'Aún no hay horas registradas.', asOf: d => `Al ${d}`,
@@ -146,8 +157,32 @@ export default function CaseHoursReportView({ token }) {
   const qLabel = q => q.status === 'answered' ? L.qAnswered : q.status === 'acknowledged' ? L.qAssumed : L.qOpen;
   const catTone = list => list.every(q => q.status === 'answered') ? 'ok' : list.every(q => q.status !== 'open') ? 'partial' : 'pending';
   const proc = data.process?.stages?.length ? data.process : null;
-  // Milestone → its tab.
-  const goTo = { ...(qs.length ? { questions: 'questions' } : {}), ...(tests.length ? { scenarios: 'tests' } : {}) };
+  // What we wait for from the customer (with its links) and the Clean Core result.
+  const waiting = data.waiting ?? [];
+  const cc = data.clean_core?.level ? data.clean_core : null;
+  const ccOk = cc ? (cc.complies === true || cc.complies === 'yes' ? true : cc.complies === false || cc.complies === 'no' ? false : null) : null;
+  const lvlTone = l => (String(l).toUpperCase() === 'A' ? 'text-green-300 border-green-500/40 bg-green-500/10' : String(l).toUpperCase() === 'B' ? 'text-blue-300 border-blue-500/40 bg-blue-500/10' : 'text-amber-300 border-amber-500/40 bg-amber-500/10');
+  const waitLink = w => (
+    <a key={`${w.kind}:${w.token}`} href={`/${WAITING_KINDS[w.kind]?.path}/${w.token}`} target="_blank" rel="noreferrer"
+      className="flex items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 hover:bg-amber-500/15 transition">
+      <Hourglass size={16} className="text-amber-300 flex-shrink-0" />
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold text-slate-100">{waitingText(w, lang === 'es')}</span>
+        <span className="block text-[11px] text-slate-400">{L.since} {fmtD(w.since)}{w.expires_at ? ` · ${L.until} ${fmtD(w.expires_at)}` : ''}</span>
+      </span>
+      <span className="text-xs font-semibold text-blue-300 inline-flex items-center gap-1 flex-shrink-0">{L.open}<ExternalLink size={12} /></span>
+    </a>
+  );
+  // Milestone → its tab (a milestone waiting for the customer opens the pending items, where its link is).
+  const waitKinds = new Set(waiting.map(w => w.kind));
+  const goTo = {
+    ...(qs.length ? { questions: waitKinds.has('questions') ? 'pending' : 'questions' } : {}),
+    ...(tests.length ? { scenarios: 'tests' } : {}),
+    ...(cc ? { clean_core: 'cleancore' } : waitKinds.has('clean_core') ? { clean_core: 'pending' } : {}),
+    ...(waitKinds.has('proposal') ? { proposal: 'pending' } : {}),
+    ...(waitKinds.has('spec_review') ? { spec: 'pending' } : {}),
+    ...(waitKinds.has('tech_report') ? { tech_report: 'pending' } : {}),
+  };
   const slides = [
     { id: 'summary', label: L.summary, Icon: BarChart2, content: (
       <div className="space-y-3">
@@ -200,7 +235,19 @@ export default function CaseHoursReportView({ token }) {
             </div>
           </div>
         )}
+        {waiting.length > 0 && (
+          <button type="button" onClick={() => setSlide('pending')} className="w-full text-left rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300 font-semibold inline-flex items-center gap-2">
+            <Hourglass size={15} />{waiting.length} {L.pendingTab.toLowerCase()}<ChevronRight size={14} className="ml-auto" />
+          </button>
+        )}
         <p className="text-[11px] text-slate-500">{L.confidential(brand)}</p>
+      </div>
+    ) },
+    { id: 'pending', label: `${L.pendingTab} · ${waiting.length}`, Icon: Hourglass, content: (
+      <div className="space-y-2">
+        {waiting.length ? <p className="text-sm text-slate-300">{L.pendingIntro}</p>
+          : <div className="rounded-xl border border-green-500/40 bg-green-500/10 p-3 flex items-start gap-2"><CheckCircle2 size={18} className="text-green-400 flex-shrink-0" /><p className="text-sm text-green-300">{L.noPending}</p></div>}
+        {waiting.map(waitLink)}
       </div>
     ) },
     { id: 'milestones', label: `${L.milestones} · ${milestones.filter(m => m.status === 'ok').length}/${milestones.length}`, Icon: ListChecks, content: (
@@ -222,6 +269,44 @@ export default function CaseHoursReportView({ token }) {
         })}
       </div>
     ) },
+    ...(cc ? [{ id: 'cleancore', label: `${L.cc} · ${L.level} ${cc.level}`, Icon: ShieldCheck, content: (
+      <div className="space-y-2">
+        <p className="text-sm text-slate-300">{L.ccIntro}</p>
+        <div className={tile}>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`text-sm font-bold rounded-full border px-3 py-1 ${lvlTone(cc.level)}`}>{L.level} {cc.level}</span>
+            {cc.requested_level && <span className="text-xs text-slate-400">{L.requestedL}: {L.level.toLowerCase()} {cc.requested_level}</span>}
+            {ccOk !== null && <span className={`text-xs font-semibold ${ccOk ? 'text-green-300' : 'text-amber-300'}`}>{ccOk ? L.complies : L.notComplies}</span>}
+          </div>
+          {cc.summary && <p className="text-sm text-slate-200 mt-2 leading-relaxed">{cc.summary}</p>}
+          {cc.requested && <p className="text-xs text-slate-400 mt-2">{cc.requested}</p>}
+          {cc.link?.status === 'accepted' && <p className="text-xs text-green-300 mt-2">{L.ccAccepted(cc.link.customer_name, fmtD(cc.link.decided_at))}</p>}
+          {cc.link?.token && (
+            <a href={`/clean-core/${cc.link.token}`} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-300 hover:underline">{L.ccReport}<ExternalLink size={12} /></a>
+          )}
+        </div>
+        {(cc.components ?? []).length > 0 && (
+          <Fold tone="pending" title={L.ccParts} right={`${cc.components.length}`} isOpen={open.has('cc:parts')} onToggle={() => toggle('cc:parts')}>
+            {cc.components.map((x, i) => (
+              <div key={i} className="flex items-start gap-2">
+                <span className={`shrink-0 text-[10px] font-bold rounded-full border px-1.5 py-0.5 ${lvlTone(x.level)}`}>{x.level}</span>
+                <span className="min-w-0"><span className="text-slate-100">{x.label}</span>{x.reason && <span className="block text-slate-400">{x.reason}</span>}</span>
+              </div>
+            ))}
+          </Fold>
+        )}
+        {(cc.alternatives ?? []).length > 0 && (
+          <Fold tone="pending" title={L.ccAlts} right={`${cc.alternatives.length}`} isOpen={open.has('cc:alts')} onToggle={() => toggle('cc:alts')}>
+            {cc.alternatives.map((x, i) => (
+              <div key={x.id ?? i} className="flex items-start gap-2">
+                {x.level && <span className={`shrink-0 text-[10px] font-bold rounded-full border px-1.5 py-0.5 ${lvlTone(x.level)}`}>{x.level}</span>}
+                <span className="min-w-0"><span className="text-slate-100">{x.title}</span>{x.benefit && <span className="block text-slate-400">{x.benefit}</span>}</span>
+              </div>
+            ))}
+          </Fold>
+        )}
+      </div>
+    ) }] : []),
     ...(qs.length ? [{ id: 'questions', label: `${L.questions} · ${qs.filter(q => q.status === 'answered').length}/${qs.length}`, Icon: HelpCircle, content: (
       <div className="space-y-2">
         <p className="text-sm text-slate-300">{L.questionsM}</p>
@@ -288,6 +373,8 @@ export default function CaseHoursReportView({ token }) {
       </div>
     ) }] : []),
   ];
+  // With nothing pending, that tab goes last (it stays, with its "nothing pending" note).
+  if (!waiting.length) { const i = slides.findIndex(x => x.id === 'pending'); if (i >= 0) slides.push(...slides.splice(i, 1)); }
   const cardH = Math.max(320, mainH - 24);
 
   return (
