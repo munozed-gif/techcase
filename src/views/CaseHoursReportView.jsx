@@ -13,6 +13,7 @@ import { CardCarousel } from "../components/CardCarousel.jsx";
 import { phaseProgress } from "../lib/caseStatus.js";
 import { BG, BG_LIGHT, LIGHT_CSS, SIDEBAR_BG, usePublicTheme } from "../components/PublicPageTheme.js";
 import { Fold } from "../components/ReportFold.jsx";
+import CustomerQuestionsView from "./CustomerQuestionsView.jsx";
 import { qAreaName } from "../lib/questions.js";
 import { WAITING_KINDS, waitingText } from "../lib/projectStatus.js";
 
@@ -22,7 +23,7 @@ const T = {
     intro: 'Progress, milestones, questions and process of the case. It is updated on each visit while the link is valid.',
     overall: 'Overall progress', estimated: 'Estimated', approved: 'Approved', logged: 'Logged', remaining: 'Remaining', perPhase: 'Progress per phase',
     questions: 'Questions', questionsM: 'Questions we asked about your requirement, by category, with your answer or, while it is open, the assumption we propose for you to confirm.',
-    qAnswered: 'Answered', qAssumed: 'Open · assumption to confirm', qOpen: 'Open', answer: 'Answer', assumptionL: 'Proposed assumption', nAnswered: (a, n) => `${a}/${n} answered`,
+    qAnswered: 'Answered', qReview: 'Answered · in review', yourAnswer: 'Your answer', answerBtn: n => `Answer the ${n} open question${n === 1 ? '' : 's'}`, answerM: 'You can answer here, or confirm the proposed assumption. Save as you go and send when you are done.', qAssumed: 'Open · assumption to confirm', qOpen: 'Open', answer: 'Answer', assumptionL: 'Proposed assumption', nAnswered: (a, n) => `${a}/${n} answered`,
     process: 'Process', processM: 'Functional view of the process the development covers: the stages and what happens in each system.',
     reqs: 'Requirements', outsideSap: 'Outside SAP', see: 'See', laneStage: 'Lane / stage', processPick: 'Tap a stage to see its detail and requirements.',
     pendingTab: 'Pending on your side', pendingIntro: 'To move forward we are waiting for the following. Open each item to complete it.',
@@ -44,7 +45,7 @@ const T = {
     intro: 'Avance, hitos, preguntas y proceso del caso. Se actualiza en cada visita mientras el enlace esté vigente.',
     overall: 'Avance general', estimated: 'Estimadas', approved: 'Aprobadas', logged: 'Registradas', remaining: 'Restantes', perPhase: 'Avance por fase',
     questions: 'Preguntas', questionsM: 'Preguntas que le hicimos sobre su requerimiento, por categoría, con su respuesta o, mientras esté abierta, el supuesto que proponemos para que lo confirme.',
-    qAnswered: 'Respondida', qAssumed: 'Abierta · supuesto por confirmar', qOpen: 'Abierta', answer: 'Respuesta', assumptionL: 'Supuesto propuesto', nAnswered: (a, n) => `${a}/${n} respondidas`,
+    qAnswered: 'Respondida', qReview: 'Respondida · en revisión', yourAnswer: 'Su respuesta', answerBtn: n => `Responder ${n === 1 ? 'la pregunta abierta' : `las ${n} preguntas abiertas`}`, answerM: 'Puede responder aquí o confirmar el supuesto propuesto. Guarde mientras avanza y envíe al terminar.', qAssumed: 'Abierta · supuesto por confirmar', qOpen: 'Abierta', answer: 'Respuesta', assumptionL: 'Supuesto propuesto', nAnswered: (a, n) => `${a}/${n} respondidas`,
     process: 'Proceso', processM: 'Vista funcional del proceso que cubre el desarrollo: las etapas y qué ocurre en cada sistema.',
     reqs: 'Requerimientos', outsideSap: 'Fuera de SAP', see: 'Ver', laneStage: 'Carril / etapa', processPick: 'Toque una etapa para ver su detalle y sus requerimientos.',
     pendingTab: 'Pendientes de su parte', pendingIntro: 'Para avanzar esperamos lo siguiente. Abra cada punto para completarlo.',
@@ -75,7 +76,9 @@ export default function CaseHoursReportView({ token }) {
   const [showInfo, setShowInfo] = useState(false);
   const [openPhases, setOpenPhases] = useState({});
   const [open, setOpen] = useState(() => new Set());
-  const [procSel, setProcSel] = useState(null);   // stage selected in the process matrix
+  const [procSel, setProcSel] = useState(null);
+  const [answering, setAnswering] = useState(null);   // token of the questions link whose form is open over the report
+  const [reload, setReload] = useState(0);   // stage selected in the process matrix
   const toggle = k => setOpen(p => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const dark = usePublicTheme(true);
   const mainRef = useRef(null);
@@ -92,7 +95,7 @@ export default function CaseHoursReportView({ token }) {
       if (e || !d || d.expired) { setError(true); return; }
       setData(d);
     });
-  }, [token]);
+  }, [token, reload]);
 
   const lang = (() => {
     const l = data?.platform?.lang;
@@ -158,10 +161,13 @@ export default function CaseHoursReportView({ token }) {
   const qCats = [...new Set(qs.map(q => q.area || 'functional'))];
   const qOf = a => qs.filter(q => (q.area || 'functional') === a);
   const qTone = q => q.status === 'answered' ? 'ok' : q.status === 'acknowledged' ? 'partial' : 'pending';
-  const qLabel = q => q.status === 'answered' ? L.qAnswered : q.status === 'acknowledged' ? L.qAssumed : L.qOpen;
+  // Answered through a questions link and not applied by the team yet: in review (no longer pending on the customer).
+  const inReview = q => q.status !== 'answered' && !!String(q.customer_answer ?? '').trim();
+  const qLabel = q => q.status === 'answered' ? L.qAnswered : inReview(q) ? L.qReview : q.status === 'acknowledged' ? L.qAssumed : L.qOpen;
   // A question with an assumption the customer never confirmed is still open: it counts as pending on their side.
-  const catTone = list => list.every(q => q.status === 'answered') ? 'ok' : 'pending';
-  const openQs = qs.filter(q => q.status !== 'answered');
+  const catTone = list => list.every(q => q.status === 'answered') ? 'ok' : list.every(q => q.status === 'answered' || inReview(q)) ? 'partial' : 'pending';
+  const openQs = qs.filter(q => q.status !== 'answered' && !inReview(q));
+  const ansLink = openQs.length && data.answer_link?.token ? data.answer_link : null;
   const proc = data.process?.stages?.length ? data.process : null;
   // What we wait for from the customer (with its links) and the Clean Core result.
   const waiting = data.waiting ?? [];
@@ -258,7 +264,7 @@ export default function CaseHoursReportView({ token }) {
           : <div className="rounded-xl border border-green-500/40 bg-green-500/10 p-3 flex items-start gap-2"><CheckCircle2 size={18} className="text-green-400 flex-shrink-0" /><p className="text-sm text-green-300">{L.noPending}</p></div>}
         {waiting.map(waitLink)}
         {qPending && (
-          <button type="button" onClick={() => setSlide('questions')}
+          <button type="button" onClick={() => (ansLink ? setAnswering(ansLink.token) : setSlide('questions'))}
             className="w-full text-left flex items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 hover:bg-amber-500/15 transition">
             <HelpCircle size={16} className="text-amber-300 flex-shrink-0" />
             <span className="min-w-0 flex-1">
@@ -331,6 +337,13 @@ export default function CaseHoursReportView({ token }) {
     ...(qs.length ? [{ id: 'questions', label: `${L.questions} · ${qs.filter(q => q.status === 'answered').length}/${qs.length}`, Icon: HelpCircle, content: (
       <div className="space-y-2">
         <p className="text-sm text-slate-300">{L.questionsM}</p>
+        {ansLink && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
+            <p className="text-xs text-slate-300">{L.answerM}</p>
+            <button type="button" onClick={() => setAnswering(ansLink.token)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold px-3 py-1.5"><HelpCircle size={14} />{L.answerBtn(openQs.length)}</button>
+          </div>
+        )}
         {qCats.map(a => {
           const list = qOf(a);
           return (
@@ -339,9 +352,10 @@ export default function CaseHoursReportView({ token }) {
               {list.map(q => (
                 <div key={q.id} className="rounded-lg border border-white/10 p-2 space-y-1">
                   <p className="text-xs text-slate-100"><span className="text-slate-400 mr-1">{q.id}</span>{q.text}</p>
-                  <p className="text-[11px]"><span className={q.status === 'answered' ? 'text-green-300' : q.status === 'acknowledged' ? 'text-amber-300' : 'text-slate-400'}>{qLabel(q)}</span></p>
+                  <p className="text-[11px]"><span className={q.status === 'answered' ? 'text-green-300' : inReview(q) ? 'text-blue-300' : q.status === 'acknowledged' ? 'text-amber-300' : 'text-slate-400'}>{qLabel(q)}</span></p>
                   {q.status === 'answered' && q.answer && <p className="text-xs text-slate-300 whitespace-pre-wrap"><span className="text-slate-400">{L.answer}:</span> {String(q.answer).trim()}</p>}
-                  {q.status !== 'answered' && q.assumption && <p className="text-xs text-slate-300 whitespace-pre-wrap"><span className="text-slate-400">{L.assumptionL}:</span> {String(q.assumption).trim()}</p>}
+                  {inReview(q) && <p className="text-xs text-slate-300 whitespace-pre-wrap"><span className="text-slate-400">{L.yourAnswer}:</span> {String(q.customer_answer).trim()}</p>}
+                  {q.status !== 'answered' && !inReview(q) && q.assumption && <p className="text-xs text-slate-300 whitespace-pre-wrap"><span className="text-slate-400">{L.assumptionL}:</span> {String(q.assumption).trim()}</p>}
                 </div>
               ))}
             </Fold>
@@ -444,7 +458,8 @@ export default function CaseHoursReportView({ token }) {
   ];
   // With nothing pending, that tab goes last (it stays, with its "nothing pending" note).
   if (!nPending) { const i = slides.findIndex(x => x.id === 'pending'); if (i >= 0) slides.push(...slides.splice(i, 1)); }
-  const cardH = Math.max(320, mainH - 24);
+  // The section pills sit above the cards inside <main>: discount them so the card ends inside the visible area.
+  const cardH = Math.max(320, mainH - 64);
 
   return (
     <div className={dark ? 'arena-dark' : 'tr-light'} style={shell}>
@@ -496,6 +511,14 @@ export default function CaseHoursReportView({ token }) {
           </div>
         </main>
       </div>
+      {/* Questions form (the same page as the questions link) over the report; on sending, the report reloads. */}
+      {answering && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-6" style={{ background: 'rgba(0,0,0,0.6)' }} onClick={() => { setAnswering(null); setReload(r => r + 1); }}>
+          <div className="w-full max-w-5xl" onClick={e => e.stopPropagation()}>
+            <CustomerQuestionsView token={answering} embedded onBack={() => { setAnswering(null); setReload(r => r + 1); }} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
