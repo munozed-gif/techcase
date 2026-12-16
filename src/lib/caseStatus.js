@@ -155,7 +155,7 @@ export function caseMilestones({ caseData, data, activities = [], blueprint = []
   return rows;
 }
 
-/** Progress per phase of the plan: customer tests count by their result, the rest by hours / progress. */
+/** Progress per phase of the plan: customer tests count by their result, the rest by the hours worked against the estimate. */
 export function phaseProgress({ activities = [], allActivities = null, timeEntries = [], phases = [], labelOf }) {
   const acts = activities.filter(a => a.status !== "cancelled" && a.status !== "superseded");
   const loggedOf = a => timeEntries.filter(e => e.activity_id === a.id).reduce((s, e) => s + (Number(e.hours) || 0), 0);
@@ -170,9 +170,10 @@ export function phaseProgress({ activities = [], allActivities = null, timeEntri
   const pctOf = a => {
     if (a.customer_run) return a.test_outcome || a.status === "completed" ? 100 : 0;
     if (a.previous) return a.est_hours > 0 ? Math.min(100, Math.round((billableOf(a) / a.est_hours) * 100)) : 100;
-    const logged = loggedOf(a);
-    const t = a.est_hours > 0 ? Math.min(100, Math.round((logged / a.est_hours) * 100)) : 0;
-    return a.status === "completed" ? 100 : Math.max(a.progress_pct ?? 0, t);
+    // Only the hours worked (billable or not) against the estimate; completed = 100 %. The manual % does not count.
+    if (a.status === "completed") return 100;
+    if (a.hours_pct != null) return Math.min(100, Math.round(Number(a.hours_pct) || 0));   // computed by the server (customer link)
+    return a.est_hours > 0 ? Math.min(100, Math.round((loggedOf(a) / a.est_hours) * 100)) : 0;
   };
   const weight = a => (a.customer_run ? 1 : (Number(a.est_hours) || 1));
   const avg = list => (list.length ? Math.round(list.reduce((s, a) => s + pctOf(a) * weight(a), 0) / list.reduce((s, a) => s + weight(a), 0)) : 0);
@@ -182,14 +183,16 @@ export function phaseProgress({ activities = [], allActivities = null, timeEntri
     const customer = pa.every(a => a.customer_run);
     const billable = pa.filter(a => !a.customer_run);
     return { key: ph.key, label: labelOf?.(ph) ?? ph.label, color: ph.color, pct: avg(pa), count: pa.length, done: pa.filter(a => pctOf(a) === 100).length,
-      estHours: r1(billable.reduce((s, a) => s + (Number(a.est_hours) || 0), 0)), hours: r1(billable.reduce((s, a) => s + billableOf(a), 0)), customer,
+      estHours: r1(billable.reduce((s, a) => s + (Number(a.est_hours) || 0), 0)), hours: r1(billable.reduce((s, a) => s + billableOf(a), 0)),
+      worked: r1(billable.reduce((s, a) => s + loggedOf(a), 0)), customer,
       // Detail per activity: first the previous plan's, then the current plan's, each in their order.
       items: pa.map(a => ({ id: a.id, no: a.task_no ?? null, title: a.title, status: a.status, previous: !!a.previous, customer: !!a.customer_run,
-        outcome: a.test_outcome ?? null, pct: pctOf(a), estHours: a.customer_run ? null : r1(Number(a.est_hours) || 0), hours: a.customer_run ? null : r1(billableOf(a)) })) };
+        outcome: a.test_outcome ?? null, pct: pctOf(a), estHours: a.customer_run ? null : r1(Number(a.est_hours) || 0), hours: a.customer_run ? null : r1(billableOf(a)),
+        worked: a.customer_run ? null : r1(loggedOf(a)) })) };
   }).filter(Boolean);
   const plan = [...prev, ...acts.filter(a => !a.customer_run)];
   return { phases: out, overall: avg(plan), estHours: r1(plan.reduce((s, a) => s + (Number(a.est_hours) || 0), 0)),
-    hours: r1(plan.reduce((s, a) => s + billableOf(a), 0)) };
+    hours: r1(plan.reduce((s, a) => s + billableOf(a), 0)), worked: r1(plan.reduce((s, a) => s + loggedOf(a), 0)) };
 }
 
 /** Hours shown to the customer: the approved proposal's when there is one, else the plan's estimate. */

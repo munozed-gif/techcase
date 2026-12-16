@@ -141,7 +141,7 @@ export function CaseStatusTab({ caseData, auth, lang, activities, allActivities,
             <div className="flex items-center gap-3 flex-wrap">{progressActions}<span className="text-lg font-bold text-blue-700 dark:text-blue-300">{progress.overall}%</span></div>
           </div>
           <div className="h-2.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden"><div className="h-full bg-blue-500 rounded-full transition-all" style={{ width: `${progress.overall}%` }} /></div>
-          <p className="text-xs text-gray-400 mt-1">{progress.hours} h {L("of", "de")} {progress.estHours} h {L("estimated", "estimadas")}{milestonePct != null ? ` · ${L("Milestones", "Hitos")} ${milestonePct}%` : ""}</p>
+          <p className="text-xs text-gray-400 mt-1">{progress.worked} h {L("worked of", "trabajadas de")} {progress.estHours} h {L("estimated", "estimadas")} · {progress.hours} h {L("billable", "facturables")}{milestonePct != null ? ` · ${L("Milestones", "Hitos")} ${milestonePct}%` : ""}</p>
         </div>
         {progress.phases.length > 0 && (
           <div className="space-y-2 pt-2 border-t border-gray-200 dark:border-white/10">
@@ -157,7 +157,7 @@ export function CaseStatusTab({ caseData, auth, lang, activities, allActivities,
                   </span>
                   <div className="h-2 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden"><div className="h-full rounded-full transition-all" style={{ width: `${p.pct}%`, background: p.color }} /></div>
                   <span className="text-xs text-right whitespace-nowrap"><b style={{ color: p.color }}>{p.pct}%</b>
-                    <span className="text-gray-400 ml-2">{p.customer ? `${p.done}/${p.count} · ${L("customer", "cliente")}` : `${p.done}/${p.count} · ${p.hours}/${p.estHours} h`}</span></span>
+                    <span className="text-gray-400 ml-2">{p.customer ? `${p.done}/${p.count} · ${L("customer", "cliente")}` : `${p.done}/${p.count} · ${p.worked}/${p.estHours} h${p.hours !== p.worked ? ` · ${L("bill.", "fact.")} ${p.hours} h` : ""}`}</span></span>
                 </button>
                 {isOpen && (p.items?.length ?? 0) > 0 && (
                   <div className="mt-1.5 mb-2 ml-4 pl-3 border-l-2 space-y-1.5" style={{ borderColor: p.color }}>
@@ -174,7 +174,7 @@ export function CaseStatusTab({ caseData, auth, lang, activities, allActivities,
                           {it.pct != null && <b className="text-gray-500 dark:text-gray-300 mr-2">{it.pct}%</b>}
                           {it.customer
                             ? (it.outcome === "passed" ? L("Passed", "Satisfactoria") : it.outcome === "needs_adjustment" ? L("Needs adjustment", "Requiere ajuste") : L("Pending", "Pendiente"))
-                            : it.estHours != null ? `${it.hours}/${it.estHours} h` : `${it.hours} h`}
+                            : `${it.estHours != null ? `${it.worked}/${it.estHours} h` : `${it.worked} h`}${it.hours !== it.worked ? ` · ${L("bill.", "fact.")} ${it.hours} h` : ""}`}
                         </span>
                       </div>
                     ))}

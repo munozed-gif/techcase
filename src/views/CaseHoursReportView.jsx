@@ -138,7 +138,7 @@ export default function CaseHoursReportView({ token }) {
   const prog = (() => {
     const defs = [...(snap.phaseDefs ?? snap.progress?.phases ?? [])];
     for (const a of acts) if (a.phase && !defs.some(d => d.key === a.phase)) defs.push({ key: a.phase, label: a.phase, color: '#64748b' });
-    const all = acts.map(a => ({ ...a, task_no: a.no, progress_pct: a.progress, est_hours: a.est_hours }));
+    const all = acts.map(a => ({ ...a, task_no: a.no, progress_pct: a.progress, est_hours: a.est_hours, hours_pct: a.pct ?? null }));
     const entries = all.filter(a => Number(a.logged) > 0).map(a => ({ activity_id: a.id, hours: Number(a.logged) }));
     try { return phaseProgress({ activities: all.filter(a => !a.previous), allActivities: all, timeEntries: entries, phases: defs }); }
     catch { return snap.progress ?? {}; }

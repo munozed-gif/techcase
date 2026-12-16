@@ -2613,15 +2613,15 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
   }
 
   // Activities-derived progress — time-logged hours blend in when est_hours is set.
-  // effectivePct = max(manual progress_pct, time-derived pct from logged/est_hours).
+  // effectivePct = hours worked (billable or not) / est_hours, capped at 100; a completed activity is 100 %.
   // Hours and progress: without cancelled activities and tests the customer runs (no hours, only their result).
   const planActs = activities.filter(countsInPlan);
   const totalEstHours = planActs.reduce((s, a) => s + (a.est_hours || 0), 0);
   function actEffectivePct(act) {
     if (act.activity_type === "sub_case") return act.sub_progress ?? 0;
     const logged = timeEntries.filter(e => e.activity_id === act.id).reduce((s, e) => s + (e.hours ?? 0), 0);
-    const timePct = act.est_hours > 0 ? Math.min(100, Math.round((logged / act.est_hours) * 100)) : 0;
-    return Math.max(act.progress_pct ?? 0, timePct);
+    if (act.status === "completed") return 100;
+    return act.est_hours > 0 ? Math.min(100, Math.round((logged / act.est_hours) * 100)) : 0;
   }
   const caseProgress  = planActs.length === 0 ? (caseData.progress_pct ?? 0) :
     Math.round(
@@ -5482,7 +5482,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                   const actEntries = timeEntries.filter(e => e.activity_id === act.id);
                   const actHours   = actEntries.reduce((s, e) => s + (e.hours ?? 0), 0);
                   const dispPct    = act.activity_type !== "sub_case"
-                    ? Math.max(act.progress_pct ?? 0, act.est_hours > 0 ? Math.min(100, Math.round((actHours / act.est_hours) * 100)) : 0)
+                    ? actEffectivePct(act)
                     : (act.sub_progress ?? 0);
                   const adh        = activityAdherence({ ...act, progress_pct: dispPct });
                   const adhInfo    = adh ? ADHERENCE[adh] : null;
