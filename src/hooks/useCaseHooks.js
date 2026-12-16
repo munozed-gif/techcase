@@ -9,11 +9,12 @@ function useCases(filters = {}) {
   const [loading, setLoading]     = useState(true);
   const [error, setError]         = useState(null);
   const [totalCount, setTotalCount] = useState(0);
-  const [limit, setLimit]         = useState(20);
+  const pageSize = filters.page_size || 20;
+  const [limit, setLimit]         = useState(pageSize);
   const filterKey = JSON.stringify(filters);
 
   // Reset to first page whenever filters change
-  useEffect(() => { setLimit(20); }, [filterKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setLimit(pageSize); }, [filterKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fetchCases = useCallback(async () => {
     setLoading(true);

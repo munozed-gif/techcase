@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import {
   Building2, Calendar, CalendarDays, CalendarRange, CheckCircle2,
   ChevronDown, ClipboardList, Code2, Download, FolderKanban, FolderOpen,
-  Inbox, Layers, ListChecks, PauseCircle, Search, Star, Tag, Trash2,
+  FileText, HelpCircle, Hourglass, Inbox, Layers, ListChecks, PauseCircle, Search, Star, Tag, Trash2,
   UserCheck, Users, XCircle, Zap,
 } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
@@ -64,6 +64,8 @@ function CasesView({ auth, initialCaseId }) {
     client_id: (auth.isClient || auth.isInvitedClient) ? auth.user?.id : undefined,
     key_user_id: auth.isKeyUser ? auth.user?.id : undefined,
     assigned_to: auth.isConsultant ? auth.user?.id : undefined,
+    // The status tiles and filters work on the loaded list, so load every visible case (RLS still limits rows).
+    page_size: 1000,
   });
   const _casesViewVisCfg = useVisibilitySettings();
 
@@ -410,13 +412,22 @@ function CasesView({ auth, initialCaseId }) {
           { val: "estimated",      label: t("status.estimated"),      color: "#2dd4bf", bg: "rgba(45,212,191,0.09)",  border: "rgba(45,212,191,0.38)",  activeBg: "rgba(45,212,191,0.18)",  Icon: ClipboardList },
           { val: "assigned",       label: t("status.assigned"),       color: "#a78bfa", bg: "rgba(167,139,250,0.09)", border: "rgba(167,139,250,0.38)", activeBg: "rgba(167,139,250,0.18)", Icon: UserCheck },
           { val: "in_progress",    label: t("status.in_progress"),    color: "#60a5fa", bg: "rgba(96,165,250,0.09)",  border: "rgba(96,165,250,0.38)",  activeBg: "rgba(96,165,250,0.18)",  Icon: Zap },
+          { val: "proposal_pending", label: t("status.proposal_pending"), color: "#c084fc", bg: "rgba(192,132,252,0.09)", border: "rgba(192,132,252,0.38)", activeBg: "rgba(192,132,252,0.18)", Icon: FileText },
+          { val: "standby",        label: t("status.standby"),        color: "#f59e0b", bg: "rgba(245,158,11,0.09)",  border: "rgba(245,158,11,0.38)",  activeBg: "rgba(245,158,11,0.18)",  Icon: Hourglass },
           { val: "on_hold",        label: t("status.on_hold"),        color: "#fcd34d", bg: "rgba(252,211,77,0.09)",  border: "rgba(252,211,77,0.38)",  activeBg: "rgba(252,211,77,0.18)",  Icon: PauseCircle },
           { val: "technical_test", label: t("status.technical_test"), color: "#22d3ee", bg: "rgba(34,211,238,0.09)",  border: "rgba(34,211,238,0.38)",  activeBg: "rgba(34,211,238,0.18)",  Icon: Code2 },
           { val: "functional_test",label: t("status.functional_test"),color: "#fbbf24", bg: "rgba(251,191,36,0.09)",  border: "rgba(251,191,36,0.38)",  activeBg: "rgba(251,191,36,0.18)",  Icon: ListChecks },
           { val: "user_test",      label: t("status.user_test"),      color: "#fb923c", bg: "rgba(251,146,60,0.09)",  border: "rgba(251,146,60,0.38)",  activeBg: "rgba(251,146,60,0.18)",  Icon: Users },
           { val: "completed",      label: t("status.completed"),      color: "#2dd4bf", bg: "rgba(45,212,191,0.09)",  border: "rgba(45,212,191,0.38)",  activeBg: "rgba(45,212,191,0.18)",  Icon: CheckCircle2 },
           { val: "cancelled",      label: t("status.cancelled"),      color: "#f87171", bg: "rgba(248,113,113,0.09)", border: "rgba(248,113,113,0.38)", activeBg: "rgba(248,113,113,0.18)", Icon: XCircle },
-        ]
+        ];
+        // Any status without its own tile (custom lifecycle stages) still gets one, so every case is reachable.
+        const _known = new Set(STATUS_DEFS.map(s => s.val));
+        [...new Set(projectFiltered2.map(c => c.status).filter(st => st && !_known.has(st)))].forEach(st => {
+          const lbl = t(`status.${st}`);
+          STATUS_DEFS.push({ val: st, label: lbl && lbl !== `status.${st}` ? lbl : st.replace(/_/g, " "), color: "#94a3b8", bg: "rgba(148,163,184,0.09)", border: "rgba(148,163,184,0.38)", activeBg: "rgba(148,163,184,0.18)", Icon: HelpCircle });
+        });
+        const STATUS_TILES = STATUS_DEFS
           .map(s => ({ ...s, count: projectFiltered2.filter(c => c.status === s.val).length }))
           .filter(s => s.count > 0);
 
@@ -430,7 +441,7 @@ function CasesView({ auth, initialCaseId }) {
         return (
           <div className="space-y-2 mb-5">
             {/* Status buttons — auto-wrap grid, min 110px per button */}
-            {STATUS_DEFS.length > 0 && (
+            {STATUS_TILES.length > 0 && (
               <div className="grid gap-1.5" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(110px, 1fr))" }}>
                 <button
                   onClick={() => setStatus("")}
@@ -441,7 +452,7 @@ function CasesView({ auth, initialCaseId }) {
                   <Layers size={16} />
                   <span className="text-xs leading-none">All <span className="opacity-70">{projectFiltered2.length}</span></span>
                 </button>
-                {STATUS_DEFS.map(s => {
+                {STATUS_TILES.map(s => {
                   const active = statusFilter === s.val;
                   const { Icon } = s;
                   return (

@@ -2740,6 +2740,7 @@ const TRANSLATIONS = {
     "status.technical_test": "Technical Test",
     "status.functional_test": "Functional Test",
     "status.user_test":    "User Test",
+    "status.standby":      "Standby",
     // Application status labels
     "status.pending":      "Pending",
     "status.under_review": "Under Review",
@@ -6158,6 +6159,7 @@ const TRANSLATIONS = {
     "status.technical_test": "Prueba Técnica",
     "status.functional_test": "Prueba Funcional",
     "status.user_test":    "Prueba de Usuario",
+    "status.standby":      "En pausa (standby)",
     // Application status labels
     "status.pending":      "Pendiente",
     "status.under_review": "En Revisión",
