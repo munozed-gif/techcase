@@ -215,8 +215,8 @@ function NotificationsView() {
                   n.is_read ? "bg-white border-gray-100 hover:bg-gray-50" : "bg-blue-50 border-blue-100 hover:bg-blue-100"}`}>
                 <div className={`w-2 h-2 rounded-full mt-2 flex-shrink-0 ${n.is_read ? "bg-gray-200" : "bg-blue-500"}`} />
                 <div className="flex-1 min-w-0">
-                  <div className="font-medium text-sm text-gray-900">{n.title}</div>
-                  {n.body && <div className="text-sm text-gray-500 mt-0.5">{n.body}</div>}
+                  <div className="font-medium text-sm text-gray-900 [overflow-wrap:anywhere]">{n.title}</div>
+                  {n.body && <div className="text-sm text-gray-500 mt-0.5 [overflow-wrap:anywhere]">{n.body}</div>}
                   <div className="flex items-center gap-2 mt-1">
                     <span className="text-xs text-gray-400">{fmtDate(n.created_at)}</span>
                     {nav && <span className="text-[10px] text-blue-500">Tap to view →</span>}

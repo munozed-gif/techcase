@@ -55,8 +55,8 @@ function NotificationBell({ auth }) {
                   className={`px-4 py-3 cursor-pointer hover:bg-gray-50 transition-colors flex items-start gap-2.5 ${!n.is_read ? 'bg-blue-50' : ''}`}>
                   {!n.is_read && <span className="mt-2 w-2 h-2 rounded-full bg-blue-500 shrink-0" />}
                   <div className={`flex-1 min-w-0 ${!n.is_read ? '' : 'pl-4'}`}>
-                    <p className="text-sm font-medium text-gray-800 leading-snug">{n.title}</p>
-                    {n.body && <p className="text-xs text-gray-500 mt-0.5 leading-relaxed">{n.body}</p>}
+                    <p className="text-sm font-medium text-gray-800 leading-snug [overflow-wrap:anywhere]">{n.title}</p>
+                    {n.body && <p className="text-xs text-gray-500 mt-0.5 leading-relaxed [overflow-wrap:anywhere]">{n.body}</p>}
                     <div className="flex items-center gap-2 mt-1">
                       <p className="text-xs text-gray-400">{new Date(n.created_at).toLocaleString()}</p>
                       {nav && <span className="text-[10px] text-blue-500">Tap to view →</span>}

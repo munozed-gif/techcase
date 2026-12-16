@@ -2167,7 +2167,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
     { id: "consultants",  label: t("project.tab_consultants"),   icon: UserCheck,         count: consultants.length },
     { id: "requirements", label: t("project.tab_requirements"),  icon: SlidersHorizontal, count: null },
     { id: "cases",        label: t("project.tab_cases"),         icon: FolderOpen,        count: projCases.length },
-    ...((canProposals || auth.isAdmin || auth.isManager || consultants.some(c => c.user_id === auth.user?.id)) ? [{ id: "status", label: lang === "es" ? "Estatus" : "Status", icon: BarChart2, count: null }] : []),
+    ...((canProposals || auth.isAdmin || auth.isManager || consultants.some(c => c.id === auth.user?.id)) ? [{ id: "status", label: lang === "es" ? "Estatus" : "Status", icon: BarChart2, count: null }] : []),
     { id: "documents",    label: t("project.tab_documents"),     icon: FileText,          count: null },
     ...((canProposals || isProjectCustomer) ? [{ id: "proposals", label: t("project.tab_proposals"), icon: FileSignature, count: null }] : []),
     ...((canProposals || (isProjectCustomer && contractCount > 0)) ? [{ id: "service", label: lang === "es" ? "Servicio" : "Service", icon: Gauge, count: contractCount || null }] : []),
@@ -2175,7 +2175,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
     ...(canEdit ? [{ id: "lifecycle", label: t("project.tab_lifecycle"), icon: TrendingUp, count: null }] : []),
     ...(canEdit ? [{ id: "spec_gen",  label: "Spec Gen",                 icon: Sparkles,   count: null }] : []),
     ...((auth.isAdmin || auth.isManager || projPartnerManage) ? [{ id: "validations", label: "Validations", icon: Shield, count: null }] : []),
-    ...((auth.isAdmin || auth.isManager || auth.isClient || auth.isKeyUser || project.created_by === auth.user?.id || consultants.some(c => c.user_id === auth.user?.id)) ? [{ id: "sap", label: t("project.tab_sap"), icon: Code2, count: null }] : []),
+    ...((auth.isAdmin || auth.isManager || auth.isClient || auth.isKeyUser || project.created_by === auth.user?.id || projPartnerManage || consultants.some(c => c.id === auth.user?.id)) ? [{ id: "sap", label: t("project.tab_sap"), icon: Code2, count: null }] : []),
     ...((auth.isAdmin || auth.isManager || auth.isConsultant || auth.isKeyUser || perms.can("release_transports") || perms.can("confirm_transport_imports")) ? [{ id: "transport", label: "Transports", icon: Truck, count: null }] : []),
   ];
 
@@ -3332,8 +3332,8 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
         {/* SAP Setup */}
         {tab.id === "sap" && (
           project.client_id
-            ? <ProjectSapEnvPanel projectId={project.id} clientId={project.client_id} auth={auth} />
-            : <ProjectOwnSapPanel projectId={project.id} auth={auth} createdBy={project.created_by} />
+            ? <ProjectSapEnvPanel projectId={project.id} clientId={project.client_id} auth={auth} partnerManage={projPartnerManage} />
+            : <ProjectOwnSapPanel projectId={project.id} auth={auth} createdBy={project.created_by} partnerManage={projPartnerManage} />
         )}
 
         {/* Transports */}
