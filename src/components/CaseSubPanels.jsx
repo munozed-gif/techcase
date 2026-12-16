@@ -2784,9 +2784,11 @@ Respond with ONLY a JSON array, one item per requirement, no markdown fences:
     return { title, html };
   }
   async function revokeCleanCoreLink(l) {
-    if (!window.confirm(L('Revoke this link? The customer will not be able to open it.', '¿Revocar este enlace? El cliente ya no podrá abrirlo.'))) return;
-    await supabase.from('clean_core_links').update({ status: 'revoked' }).eq('id', l.id);
+    if (!window.confirm(L('Revoke this link? The customer will not be able to open it.', '¿Revocar este enlace? El cliente ya no podrá abrirlo.'))) return false;
+    const { error } = await supabase.from('clean_core_links').update({ status: 'revoked' }).eq('id', l.id);
+    if (error) { window.alert(L(`The link could not be revoked: ${error.message}`, `No se pudo revocar el enlace: ${error.message}`)); return false; }
     await loadCleanCoreLinks();
+    return true;
   }
   // ── Questions checked in the connected SAP system ──────────
   // The questions step has no system access; this step gives the open questions to the AI with the
@@ -3123,9 +3125,11 @@ ${md.slice(0, pol.review_spec_chars)}`;
     setQCopied(l.id); setTimeout(() => setQCopied(null), 2500);
   }
   async function revokeQuestionsLink(l) {
-    if (!window.confirm(L('Revoke this link? The customer will not be able to answer with it.', '¿Revocar este enlace? El cliente ya no podrá responder con él.'))) return;
-    await supabase.from('spec_question_links').update({ status: 'revoked' }).eq('id', l.id);
+    if (!window.confirm(L('Revoke this link? The customer will not be able to answer with it.', '¿Revocar este enlace? El cliente ya no podrá responder con él.'))) return false;
+    const { error } = await supabase.from('spec_question_links').update({ status: 'revoked' }).eq('id', l.id);
+    if (error) { window.alert(L(`The link could not be revoked: ${error.message}`, `No se pudo revocar el enlace: ${error.message}`)); return false; }
     await loadQuestionLinks();
+    return true;
   }
   // Open questions at generation: ask whether to generate on their assumptions (recorded as acknowledged).
   function openQuestionsOk() {
@@ -8508,7 +8512,7 @@ ${sapObjResult}`;
                       } : null}
                       sendCard={ccSend && <QuestionsSendCard key={`cc:${ccSend.version}:${ccSend.link?.id ?? 'new'}`} target={{ area: null, link: ccSend.link, count: ccQuestionsFor(ccSend.version).length }}
                         caseData={caseData} L={L} lang={lang} areas={pol.question_areas} settings={ssCtx.settings} senderName={auth.profile?.full_name ?? ''}
-                        ensureLink={() => createCleanCoreLink(ccSend.version)} onClose={() => setCcSend(null)} onDone={() => loadCleanCoreLinks()}
+                        ensureLink={() => createCleanCoreLink(ccSend.version)} onClose={() => setCcSend(null)} onDone={() => loadCleanCoreLinks()} onRevoke={revokeCleanCoreLink}
                         variant={{ table: 'clean_core_links', path: 'clean-core', rpc: 'clean_core_send', Icon: ShieldCheck, buildEmail: cleanCoreEmail,
                           title: ccSend.version === 'limited' ? L('Send the Clean Core result — limited version', 'Enviar el resultado Clean Core — versión limitada') : L('Send the Clean Core result — full version', 'Enviar el resultado Clean Core — versión completa'),
                           subtitle: L(`Level ${ccCheck?.level ?? '?'} · ${ccQuestionsFor(ccSend.version).length} pending questions opened on acceptance${ccSend.version === 'limited' ? ' (no ABAP / Basis)' : ''}`, `Nivel ${ccCheck?.level ?? '?'} · ${ccQuestionsFor(ccSend.version).length} preguntas pendientes se abren al aceptar${ccSend.version === 'limited' ? ' (sin ABAP / Basis)' : ''}`),
@@ -8521,7 +8525,7 @@ ${sapObjResult}`;
                       who={{ id: auth.user?.id ?? null, name: auth.profile?.full_name ?? null }} links={qLinks}
                       onSendLink={sendQuestionsLink} onCopyLink={copyQuestionsLink} onRevokeLink={revokeQuestionsLink} copiedId={qCopied}
                     sendCard={qSend && <QuestionsSendCard key={`${qSend.area ?? 'all'}:${qSend.link?.id ?? 'new'}`} target={qSend} caseData={caseData} L={L} lang={lang} areas={pol.question_areas} settings={ssCtx.settings}
-                      senderName={auth.profile?.full_name ?? ''} ensureLink={createQuestionsLink} onClose={() => setQSend(null)} onDone={() => loadQuestionLinks()} />}
+                      senderName={auth.profile?.full_name ?? ''} ensureLink={createQuestionsLink} onClose={() => setQSend(null)} onDone={() => loadQuestionLinks()} onRevoke={canEditReqs() ? revokeQuestionsLink : null} />}
                       onVerifySap={() => verifyQuestionsInSap()} sapCheck={qVerify ?? notesRef.current?.questionsSapCheck ?? null} />
                   {/* Global review and next steps (runs after the questions) */}
                   <div id="global-review" className="bg-white border border-gray-200 rounded-xl p-4 space-y-3 scroll-mt-4">
@@ -8692,7 +8696,7 @@ ${sapObjResult}`;
                     who={{ id: auth.user?.id ?? null, name: auth.profile?.full_name ?? null }} links={qLinks}
                     onSendLink={sendQuestionsLink} onCopyLink={copyQuestionsLink} onRevokeLink={revokeQuestionsLink} copiedId={qCopied}
                     sendCard={qSend && <QuestionsSendCard key={`${qSend.area ?? 'all'}:${qSend.link?.id ?? 'new'}`} target={qSend} caseData={caseData} L={L} lang={lang} areas={pol.question_areas} settings={ssCtx.settings}
-                      senderName={auth.profile?.full_name ?? ''} ensureLink={createQuestionsLink} onClose={() => setQSend(null)} onDone={() => loadQuestionLinks()} />}
+                      senderName={auth.profile?.full_name ?? ''} ensureLink={createQuestionsLink} onClose={() => setQSend(null)} onDone={() => loadQuestionLinks()} onRevoke={canEditReqs() ? revokeQuestionsLink : null} />}
                       onVerifySap={() => verifyQuestionsInSap()} sapCheck={qVerify ?? notesRef.current?.questionsSapCheck ?? null} />
               </div>
             )}

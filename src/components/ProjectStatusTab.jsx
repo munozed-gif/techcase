@@ -85,9 +85,11 @@ export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpen
     };
   }
   async function revoke(l) {
-    if (!window.confirm(L("Revoke this link? The customer will not be able to open it.", "¿Revocar este enlace? El cliente ya no podrá abrirlo."))) return;
-    await supabase.from("project_status_links").update({ status: "revoked" }).eq("id", l.id);
+    if (!window.confirm(L("Revoke this link? The customer will not be able to open it.", "¿Revocar este enlace? El cliente ya no podrá abrirlo."))) return false;
+    const { error } = await supabase.from("project_status_links").update({ status: "revoked" }).eq("id", l.id);
+    if (error) { window.alert(L(`The link could not be revoked: ${error.message}`, `No se pudo revocar el enlace: ${error.message}`)); return false; }
     loadLinks();
+    return true;
   }
   const copy = async l => { try { await navigator.clipboard.writeText(`${window.location.origin}/project-status/${l.token}`); } catch { /* shown in the list */ } setCopied(l.id); setTimeout(() => setCopied(null), 2500); };
 
@@ -202,7 +204,7 @@ export function ProjectStatusTab({ project, auth, cases, stages, labelOf, onOpen
         {send && (
           <QuestionsSendCard key={send.key} target={{ area: null, link: send.link, count: sel.length }} caseData={{ id: null, title: project.name }}
             L={L} lang={lang} areas={[]} settings={settings} senderName={auth.profile?.full_name ?? ""}
-            ensureLink={createLink} onClose={() => setSend(null)} onDone={loadLinks}
+            ensureLink={createLink} onClose={() => setSend(null)} onDone={loadLinks} onRevoke={revoke}
             variant={{ table: "project_status_links", path: "project-status", rpc: "project_status_send", Icon: BarChart2, loadPeople,
               buildEmail: () => statusEmail({ project, cases: sel, map, waiting, lang, note, senderName: auth.profile?.full_name, platformName: settings.platform_name }),
               title: L("Send the project status", "Enviar el estatus del proyecto"),

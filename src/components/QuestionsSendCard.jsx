@@ -3,7 +3,7 @@
 // and send it by e-mail. The link is created on the first copy / send; the page opens in the language of the
 // user who copies or sends it.
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, HelpCircle, Loader2, Mail, Plus, X } from "lucide-react";
+import { Ban, Check, Copy, HelpCircle, Loader2, Mail, Plus, X } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { buildEmailHtml } from "../lib/utils.js";
 import { qAreaName } from "../lib/questions.js";
@@ -16,13 +16,14 @@ const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').re
 
 // target: { area, link?, count } — link: an existing pending link (else it is created by ensureLink()).
 // variant (optional): the same card for another kind of link — { table, path, rpc, title, subtitle, note, Icon, buildEmail(link) → { title, html } }.
-export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, senderName, ensureLink, onClose, onDone, variant = null }) {
+// onRevoke(link) → true when revoked: shown once the link exists; the card closes after revoking.
+export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, senderName, ensureLink, onClose, onDone, onRevoke = null, variant = null }) {
   const caseId = caseData.id;
   const [link, setLink] = useState(target.link ?? null);
   const [people, setPeople] = useState([]);
   const [extra, setExtra] = useState([{ name: '', email: '' }]);
   const [customerId, setCustomerId] = useState(null);
-  const [busy, setBusy] = useState(null);        // 'copy' | 'send'
+  const [busy, setBusy] = useState(null);        // 'copy' | 'send' | 'revoke'
   const [copied, setCopied] = useState(false);
   const [msg, setMsg] = useState(null);
   const [err, setErr] = useState(null);
@@ -209,6 +210,12 @@ export function QuestionsSendCard({ target, caseData, L, lang, areas, settings, 
         {msg && <p className="text-xs text-emerald-600 dark:text-emerald-300">{msg}</p>}
 
         <div className="flex flex-wrap justify-end gap-2 pt-1">
+          {link && onRevoke && link.status !== 'revoked' && (
+            <button onClick={async () => { setBusy('revoke'); try { if (await onRevoke(link)) onClose?.(); } finally { setBusy(null); } }} disabled={!!busy}
+              className="mr-auto inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-red-200 dark:border-red-500/30 text-red-600 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-500/10 disabled:opacity-50">
+              {busy === 'revoke' ? <Loader2 size={13} className="animate-spin" /> : <Ban size={13} />}{L('Revoke link', 'Revocar enlace')}
+            </button>
+          )}
           <button onClick={copy} disabled={!!busy} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-gray-200 dark:border-white/15 text-gray-700 dark:text-white/85 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-50">
             {busy === 'copy' ? <Loader2 size={13} className="animate-spin" /> : copied ? <Check size={13} /> : <Copy size={13} />}{copied ? L('Copied', 'Copiado') : L('Copy link', 'Copiar enlace')}
           </button>
