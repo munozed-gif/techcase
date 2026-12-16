@@ -2505,7 +2505,7 @@ function EnvOverrideForm({ env, override, onSave, onClear }) {
   );
 }
 
-function ProjectSapEnvPanel({ projectId, clientId, auth }) {
+function ProjectSapEnvPanel({ projectId, clientId, auth, partnerManage = false }) {
   const { t } = useT();
   const ssCtx = useSystemSettings();
   const [standardsOpen, setStandardsOpen] = useState(false);
@@ -2585,7 +2585,8 @@ function ProjectSapEnvPanel({ projectId, clientId, auth }) {
     catch (e) { alert(e.message); }
   }
 
-  const canEdit = usePermissions(auth).can('edit_sap_setup');
+  // Owner / admin of the project's partner may manage it too (the server allows it: _can_manage_sap_scope).
+  const canEdit = usePermissions(auth).can('edit_sap_setup') || partnerManage;
 
   if (!rawEnvs.length) {
     return (
@@ -4469,7 +4470,7 @@ function VpnStatusBanner({ linkedConn, isVpn, mcpUrl, env }) {
 
 // PROJECT-OWNED SAP PANEL (no client linked)
 // ============================================================
-function ProjectOwnSapPanel({ projectId, auth, createdBy }) {
+function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false }) {
   const { t, lang } = useT();
   const ssCtx = useSystemSettings();
   const allConfigs = ssCtx.settings['sap_integration'] ?? {};
@@ -4495,7 +4496,7 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy }) {
   const sapProjectEnv = ssCtx.settings['sap_project_env'] ?? {};
   const selectedEnvId = sapProjectEnv[projectId] ?? '';
 
-  const canEdit = usePermissions(auth).can('edit_sap_setup') || createdBy === auth.user?.id;
+  const canEdit = usePermissions(auth).can('edit_sap_setup') || createdBy === auth.user?.id || partnerManage;
 
   async function saveEnvironments(envs) {
     setSaving(true);
