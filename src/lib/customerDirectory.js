@@ -15,10 +15,11 @@ export async function caseCustomerId(caseId) {
  * People of a customer: [{ email, full_name, role, user_id, has_account, has_access, invite_status, invited_at, contact_id, source }].
  * caseId: read from a case (its consultants can read the people of the case's customer).
  */
-export async function loadCustomerDirectory(customerId, caseId = null) {
+export async function loadCustomerDirectory(customerId, caseId = null, projectId = null) {
   const cid = customerId ?? await caseCustomerId(caseId);
   if (!cid) return { customerId: null, people: [] };
-  const { data, error } = await supabase.rpc('customer_directory', { p_customer: cid, p_case: caseId });
+  // From a case or a project: only the people assigned to that project (and the customer's admins).
+  const { data, error } = await supabase.rpc('customer_directory', { p_customer: cid, p_case: caseId, p_project: projectId });
   if (error) return { customerId: cid, people: [], error };
   return { customerId: cid, people: data ?? [] };
 }

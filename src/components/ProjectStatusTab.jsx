@@ -281,7 +281,7 @@ Rules: NEVER write prices, rates, amounts or hours. Use only facts from the docu
     return data;
   }
   async function loadPeople() {
-    const dir = await loadCustomerDirectory(project.customer_id ?? null).catch(() => ({ people: [] }));
+    const dir = await loadCustomerDirectory(project.customer_id ?? null, null, project.id ?? null).catch(() => ({ people: [] }));
     return {
       customerId: dir.customerId ?? null,
       people: (dir.people ?? []).map(d => ({ key: `d:${d.email}`, name: d.full_name ?? "", email: d.email, role: d.role || "key_user",
