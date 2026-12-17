@@ -20,7 +20,7 @@ export function withMySapUser(scope, env, creds, scopeCfg = null) {
 export function SapVpnCredentialModeSelect({ value, onChange, disabled, lang }) {
   const es = lang === "es";
   return (
-    <div className="flex flex-wrap items-center gap-2 bg-white dark:bg-white/5 shadow-sm rounded-xl border border-gray-200 dark:border-white/10 px-4 py-3 mt-3">
+    <div className="flex flex-wrap items-center gap-2 bg-gray-50 dark:bg-white/5 rounded-xl border border-blue-500/30 px-4 py-3 mt-3">
       <span className="text-xs font-semibold text-gray-800 dark:text-gray-100">{es ? "Usuario VPN" : "VPN user"}</span>
       <select value={value ?? "shared"} onChange={e => onChange(e.target.value)} disabled={disabled}
         className="border border-gray-200 dark:border-gray-600 rounded-lg px-2 py-1 text-xs bg-white dark:bg-gray-700 dark:text-gray-100 disabled:opacity-60">
@@ -104,7 +104,7 @@ export function MySapCredentialBox({ scope, env, lang, compact = false, onSaved,
   const label = "block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1";
 
   return (
-    <div className={`bg-white dark:bg-white/5 shadow-sm rounded-xl border border-gray-200 dark:border-white/10 border-l-4 ${allOk ? "border-l-emerald-500" : "border-l-amber-500"} ${compact ? "p-3" : "p-4"}`}>
+    <div className={`bg-gray-50 dark:bg-white/5 rounded-xl border border-blue-500/30 border-l-4 ${allOk ? "border-l-emerald-500" : "border-l-amber-500"} ${compact ? "p-3" : "p-4"}`}>
       <div className="flex items-center gap-2 mb-2">
         <KeyRound size={14} className={allOk ? "text-emerald-600" : "text-amber-600"} />
         <span className="text-xs font-semibold text-gray-800 dark:text-gray-100">
@@ -169,7 +169,7 @@ export function SapScopeCredentialsList({ scope, envs, lang, vpnRequired = false
   }, [scope, personalEnvs.length, ss.mySapCreds]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!personalEnvs.length || !rows) return null;
   return (
-    <div className="bg-white dark:bg-white/5 shadow-sm rounded-xl border border-gray-200 dark:border-white/10 p-4 mt-3">
+    <div className="bg-gray-50 dark:bg-white/5 rounded-xl border border-blue-500/30 p-4 mt-3">
       <div className="flex items-center gap-2 mb-2">
         <Users size={14} className="text-gray-500 dark:text-gray-400" />
         <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">{es ? "Credenciales personales registradas" : "Personal credentials on file"}</span>
