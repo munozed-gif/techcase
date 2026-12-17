@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   BarChart2, Building2, Check, CheckCircle2, Clock, CreditCard, Crown, Handshake, Layers, Mail, Pencil,
   Plus, RefreshCw, Rocket, Send, Server, Shield, ShieldAlert, UserPlus, Users, X, XCircle, Camera, Trash2, IdCard, ChevronDown, ChevronUp,
-  Sparkles,
+  Sparkles, ArrowLeft, Search,
 } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { CountrySelect, EmptyState, Input, Modal, Select, Textarea } from "../components/ui.jsx";
@@ -1189,7 +1189,10 @@ function PartnerView({ auth, onNavigate }) {
   }, [isStaff, nonce]);
   const choices = [...visible, ...allPartners.filter(a => !visible.some(v => v.id === a.id))
     .map(a => ({ ...a, role: "platform", limits: staffLimits[a.id] ?? null }))];
-  const partner = choices.find(p => p.id === selectedId) ?? visible.find(p => p.status === "approved") ?? choices.find(p => p.status === "approved") ?? choices[0] ?? null;
+  // Staff start on the list of all partners and open one; owners go straight to their own partner.
+  const partner = isStaff
+    ? (choices.find(p => p.id === selectedId) ?? null)
+    : (choices.find(p => p.id === selectedId) ?? visible.find(p => p.status === "approved") ?? choices[0] ?? null);
   useEffect(() => {
     if (!partner || partner.role !== "platform" || staffLimits[partner.id]) return;
     supabase.rpc("partner_limits", { p: partner.id }).then(({ data }) => { if (data) setStaffLimits(m => ({ ...m, [partner.id]: data })); });
@@ -1197,6 +1200,10 @@ function PartnerView({ auth, onNavigate }) {
   const usage = usePartnerUsage(partner?.status === "approved" ? partner.id : null, nonce);
 
   if (ctx.loading) return <Spinner />;
+
+  if (isStaff && !partner) {
+    return <StaffPartnerList partners={choices} nonce={nonce} onOpen={id => { setSelectedId(id); setTab("profile"); }} />;
+  }
 
   const rejected = owned.find(p => p.status === "rejected");
   if (!partner) {
@@ -1214,6 +1221,7 @@ function PartnerView({ auth, onNavigate }) {
   return (
     <PartnerArea partner={partner} auth={auth} onNavigate={onNavigate} onChanged={changed} usage={usage}
       tab={tab} setTab={setTab}
+      onBack={isStaff ? () => setSelectedId(null) : null}
       selector={choices.length > 1 && (
         <select value={partner.id} onChange={e => setSelectedId(e.target.value)} className="border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white max-w-[260px]">
           {choices.map(p => <option key={p.id} value={p.id}>{p.name}{p.role === "platform" ? " · (vista admin)" : ""}</option>)}
@@ -1222,8 +1230,76 @@ function PartnerView({ auth, onNavigate }) {
   );
 }
 
+// ─── Staff: every partner, to open its area ──────────────────────────────────
+function StaffPartnerList({ partners, nonce, onOpen }) {
+  const [counts, setCounts] = useState({});
+  const [owners, setOwners] = useState({});
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("approved");
+  useEffect(() => {
+    (async () => {
+      const [{ data: cu }, { data: pr }, { data: me }, { data: ps }] = await Promise.all([
+        supabase.from("customers").select("partner_id").eq("archived", false),
+        supabase.from("projects").select("partner_id"),
+        supabase.from("partner_members").select("partner_id"),
+        supabase.from("partners").select("id, owner_id"),
+      ]);
+      const c = {};
+      const bump = (list, k) => (list ?? []).forEach(r => { if (!r.partner_id) return; c[r.partner_id] = c[r.partner_id] ?? { customers: 0, projects: 0, members: 0 }; c[r.partner_id][k]++; });
+      bump(cu, "customers"); bump(pr, "projects"); bump(me, "members");
+      setCounts(c);
+      const byPartner = Object.fromEntries((ps ?? []).map(p => [p.id, p.owner_id]));
+      const users = await loadUsers(Object.values(byPartner));
+      setOwners(Object.fromEntries(Object.entries(byPartner).map(([pid, uid]) => [pid, users[uid]])));
+    })();
+  }, [nonce]);
+  const statuses = ["approved", "pending", "suspended", "all"];
+  const shown = partners.filter(p => (status === "all" || p.status === status)
+    && (!query || `${p.name} ${owners[p.id]?.full_name ?? ""}`.toLowerCase().includes(query.toLowerCase())));
+  return (
+    <div>
+      <h1 className="text-2xl font-bold text-gray-900 mb-1">Partners</h1>
+      <p className="text-sm text-gray-500 mb-4">Vista de administrador: abre un partner para ver su estructura (clientes, proyectos, equipo y plan).</p>
+      <div className="flex flex-wrap items-center gap-2 mb-4">
+        {statuses.map(s => (
+          <button key={s} onClick={() => setStatus(s)}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-full border capitalize ${status === s ? "bg-blue-600 text-white border-blue-600" : "bg-white text-gray-600 border-gray-200"}`}>
+            {s} ({s === "all" ? partners.length : partners.filter(p => p.status === s).length})
+          </button>
+        ))}
+        <div className="relative ml-auto">
+          <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar…" className="border border-gray-200 rounded-lg pl-8 pr-3 py-1.5 text-sm" />
+        </div>
+      </div>
+      {!shown.length && <EmptyState Icon={Handshake} title="No partners" />}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {shown.map(p => {
+          const c = counts[p.id] ?? {};
+          const o = owners[p.id];
+          return (
+            <button key={p.id} onClick={() => onOpen(p.id)}
+              className="text-left bg-white rounded-2xl border border-gray-200 hover:border-blue-400 px-4 py-4 transition-colors">
+              <div className="flex items-center gap-3">
+                <PartnerAvatar partner={p} size={38} />
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-gray-900 truncate">{p.name}</div>
+                  <div className="flex items-center gap-1.5 mt-0.5"><PlanBadge plan={p.plan} /><StatusBadge status={p.status} />{p.role !== "platform" && <span className="text-[10px] text-gray-500">tu rol: {p.role}</span>}</div>
+                </div>
+              </div>
+              <div className="text-xs text-gray-500 mt-3">
+                {o?.full_name ? `Owner: ${o.full_name} · ` : ""}{c.customers ?? 0} clientes · {c.projects ?? 0} proyectos · {c.members ?? 0} miembros
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 // ─── One partner's area (owner, or platform admin / manager looking at any partner) ──
-function PartnerArea({ partner, auth, onNavigate, onChanged, usage, tab, setTab, selector }) {
+function PartnerArea({ partner, auth, onNavigate, onChanged, usage, tab, setTab, selector, onBack }) {
   const canManage = partner.role === "owner" || partner.role === "admin" || auth.isAdmin || auth.isManager;
   const changed = onChanged;
   const TABS = [
@@ -1241,6 +1317,11 @@ function PartnerArea({ partner, auth, onNavigate, onChanged, usage, tab, setTab,
   ];
   return (
     <div>
+      {onBack && (
+        <button onClick={onBack} className="inline-flex items-center gap-1.5 mb-3 text-sm font-semibold text-blue-600 hover:text-blue-800">
+          <ArrowLeft size={15} />Todos los partners
+        </button>
+      )}
       <div className="flex flex-wrap items-center gap-3 mb-6">
         <PartnerAvatar partner={partner} size={44} />
         <div className="flex-1 min-w-0">
