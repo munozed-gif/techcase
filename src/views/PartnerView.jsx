@@ -1168,7 +1168,8 @@ function PartnerView({ auth, onNavigate }) {
   const ctx = usePartnerContext(auth.user?.id);
   const { settings: _ss } = useSystemSettings() ?? {};
   const partnerProgramOpen = !Array.isArray(_ss?.signup_roles_visible) || _ss.signup_roles_visible.includes("partner") || auth.isAdmin || auth.isManager;
-  const [selectedId, setSelectedId] = useState(null);
+  // An admin opening "Ver estructura" in Settings -> Partners lands on that partner.
+  const [selectedId, setSelectedId] = useState(() => { try { const v = localStorage.getItem("partner_area_selected"); localStorage.removeItem("partner_area_selected"); return v; } catch { return null; } });
   // The open tab survives leaving the view (e.g. opening a project and coming back).
   const [tab, setTab] = useState(() => { try { return localStorage.getItem("partner_area_slide") || "profile"; } catch { return "profile"; } });
   const [nonce, setNonce] = useState(0);
@@ -1177,7 +1178,22 @@ function PartnerView({ auth, onNavigate }) {
   // profile and settings here (a member can still ask for a partner of their own).
   const owned = ctx.partners.filter(p => p.role === "owner");
   const visible = owned.filter(p => p.status !== "rejected");
-  const partner = visible.find(p => p.id === selectedId) ?? visible.find(p => p.status === "approved") ?? visible[0] ?? null;
+  // Platform admins and managers can open any partner's area (its structure: customers, projects, team, plan).
+  const isStaff = auth.isAdmin || auth.isManager;
+  const [allPartners, setAllPartners] = useState([]);
+  const [staffLimits, setStaffLimits] = useState({});
+  useEffect(() => {
+    if (!isStaff) return;
+    supabase.from("partners").select("id, name, kind, plan, status, review_note, logo_url").neq("status", "rejected").order("name")
+      .then(({ data }) => setAllPartners(data ?? []));
+  }, [isStaff, nonce]);
+  const choices = [...visible, ...allPartners.filter(a => !visible.some(v => v.id === a.id))
+    .map(a => ({ ...a, role: "platform", limits: staffLimits[a.id] ?? null }))];
+  const partner = choices.find(p => p.id === selectedId) ?? visible.find(p => p.status === "approved") ?? choices.find(p => p.status === "approved") ?? choices[0] ?? null;
+  useEffect(() => {
+    if (!partner || partner.role !== "platform" || staffLimits[partner.id]) return;
+    supabase.rpc("partner_limits", { p: partner.id }).then(({ data }) => { if (data) setStaffLimits(m => ({ ...m, [partner.id]: data })); });
+  }, [partner?.id, partner?.role]); // eslint-disable-line react-hooks/exhaustive-deps
   const usage = usePartnerUsage(partner?.status === "approved" ? partner.id : null, nonce);
 
   if (ctx.loading) return <Spinner />;
@@ -1194,8 +1210,22 @@ function PartnerView({ auth, onNavigate }) {
     );
   }
 
-  const canManage = partner.role === "owner" || partner.role === "admin" || auth.isAdmin || auth.isManager;
   const changed = () => { setNonce(n => n + 1); ctx.refresh(); };
+  return (
+    <PartnerArea partner={partner} auth={auth} onNavigate={onNavigate} onChanged={changed} usage={usage}
+      tab={tab} setTab={setTab}
+      selector={choices.length > 1 && (
+        <select value={partner.id} onChange={e => setSelectedId(e.target.value)} className="border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white max-w-[260px]">
+          {choices.map(p => <option key={p.id} value={p.id}>{p.name}{p.role === "platform" ? " · (vista admin)" : ""}</option>)}
+        </select>
+      )} />
+  );
+}
+
+// ─── One partner's area (owner, or platform admin / manager looking at any partner) ──
+function PartnerArea({ partner, auth, onNavigate, onChanged, usage, tab, setTab, selector }) {
+  const canManage = partner.role === "owner" || partner.role === "admin" || auth.isAdmin || auth.isManager;
+  const changed = onChanged;
   const TABS = [
     { id: "profile",   label: "Profile",   Icon: IdCard },
     { id: "customers", label: "Customers", Icon: Building2 },
@@ -1205,10 +1235,10 @@ function PartnerView({ auth, onNavigate }) {
     { id: "plan",      label: "Plan",      Icon: CreditCard },
     { id: "service_plans", label: "Service plans", Icon: Layers },
     { id: "solutions", label: "Solutions", Icon: Rocket },
-    { id: "deliveries", label: "Deliveries", Icon: Send },
+    // Deliveries are the signed-in user's own, not the partner's: hidden in the admin view of another partner.
+    ...(partner.role !== "platform" ? [{ id: "deliveries", label: "Deliveries", Icon: Send }] : []),
     ...(canManage ? [{ id: "ai", label: "AI", Icon: Sparkles }] : []),
   ];
-
   return (
     <div>
       <div className="flex flex-wrap items-center gap-3 mb-6">
@@ -1217,14 +1247,10 @@ function PartnerView({ auth, onNavigate }) {
           <h1 className="text-2xl font-bold text-gray-900 truncate">{partner.name}</h1>
           <div className="flex items-center gap-2 mt-0.5">
             <PlanBadge plan={partner.plan} /><StatusBadge status={partner.status} />
-            <span className="text-xs text-gray-500">{partner.kind === "individual" ? "Independent consultant" : partner.kind === "firm" ? "Consulting firm" : "Direct customer"} · your role: {partner.role}</span>
+            <span className="text-xs text-gray-500">{partner.kind === "individual" ? "Independent consultant" : partner.kind === "firm" ? "Consulting firm" : "Direct customer"} · {partner.role === "platform" ? "admin view of the platform" : `your role: ${partner.role}`}</span>
           </div>
         </div>
-        {visible.length > 1 && (
-          <select value={partner.id} onChange={e => setSelectedId(e.target.value)} className="border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
-            {visible.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
-        )}
+        {selector}
       </div>
 
       {partner.status === "pending" && <PendingCard partner={partner} />}
@@ -1236,7 +1262,7 @@ function PartnerView({ auth, onNavigate }) {
         <>
           <UsageStrip limits={partner.limits} usage={usage} />
           <CardCarousel key={partner.id} storageKey="partner_area_slide" height={760} active={tab} onActiveChange={setTab}
-            slides={TABS.map(({ id, label, Icon }) => ({ id, label, Icon, content: {
+            slides={TABS.filter(x => x).map(({ id, label, Icon }) => ({ id, label, Icon, content: {
               profile:       <PartnerProfileTab partner={partner} canManage={canManage} onChanged={changed} />,
               customers:     <CustomersTab partner={partner} canManage={canManage} onChanged={changed} auth={auth} />,
               projects:      <ProjectsTab partner={partner} onNavigate={onNavigate} />,
@@ -1255,7 +1281,7 @@ function PartnerView({ auth, onNavigate }) {
 }
 
 // ─── Admin: review partners ─────────────────────────────────────────────────
-function PartnersAdminPanel() {
+function PartnersAdminPanel({ onOpenArea }) {
   const [rows, setRows] = useState(null);
   const [owners, setOwners] = useState({});
   const [counts, setCounts] = useState({});
@@ -1339,8 +1365,14 @@ function PartnersAdminPanel() {
                     className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg border border-red-200 text-red-700"><XCircle size={13} />Reject</button>
                 </>
               ) : (
+                <>
+                {onOpenArea && p.status !== "rejected" && (
+                  <button onClick={() => { try { localStorage.setItem("partner_area_selected", p.id); } catch { /* ignore */ } onOpenArea(); }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg border border-blue-200 text-blue-700"><Layers size={13} />Ver estructura</button>
+                )}
                 <button onClick={() => setReview({ partner: p, status: p.status, plan: p.plan, note: "" })}
                   className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 text-gray-700"><Pencil size={13} />Change</button>
+                </>
               )}
             </div>
           );

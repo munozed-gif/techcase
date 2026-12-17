@@ -6613,7 +6613,7 @@ function SystemSettingsView({ auth, onNavigate }) {
 
       {activeTab === "people"      && <SettingsPeopleTab ssCtx={ssCtx} auth={auth} onNavigate={onNavigate} />}
       {activeTab === "security" && auth?.profile?.role === "admin" && <SettingsSecurityTab ssCtx={ssCtx} />}
-      {activeTab === "partners"    && <PartnersAdminPanel />}
+      {activeTab === "partners"    && <PartnersAdminPanel onOpenArea={() => onNavigate?.({ view: "partner" })} />}
       {activeTab === "roles"       && <SettingsRolesTab ssCtx={ssCtx} />}
       {activeTab === "plans"       && <SettingsPlansTab ssCtx={ssCtx} auth={auth} />}
       {activeTab === "pricing"     && <SettingsPricingTab ssCtx={ssCtx} auth={auth} />}

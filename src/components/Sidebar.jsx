@@ -211,7 +211,9 @@ function Sidebar({ role, activeView, onNav, onSignOut, profile, unreadCount, aut
   if (!items.some(i => i.id === "partner")
       && ((['consultant', 'internal_consultant', 'project_manager'].includes(role) && partnerProgramOpen)
           // Partner area = the owner's profile and settings: team members of a partner do not see it.
-          || partnerCtx.partners.some(p => p.status !== 'rejected' && p.role === 'owner'))) {
+          || partnerCtx.partners.some(p => p.status !== 'rejected' && p.role === 'owner')
+          // Platform admins / managers open any partner's area from here (admin view of its structure).
+          || ['admin', 'manager'].includes(role))) {
     const at = items.findIndex(i => i.id === "projects");
     items = at >= 0 ? [...items.slice(0, at + 1), PARTNER_NAV, ...items.slice(at + 1)] : [...items, PARTNER_NAV];
   }
