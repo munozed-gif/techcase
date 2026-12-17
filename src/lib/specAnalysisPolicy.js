@@ -100,7 +100,7 @@ export const SPEC_ANALYSIS_DEFAULTS = {
     reconnect_attempts: 3,   // with the live check on: reconnections when SAP drops during a step, then the step stops   // classic API list (Cloudification Repository) for Clean Core level B; '' = not used
   },
   // What the customer copy of Specs C / D leaves out (lib/customerSpec.js).
-  customer_export: { strip_preamble: true, hide_arena: true, gate_estimate_on_clean_core: true },
+  customer_export: { strip_preamble: true, hide_arena: false, gate_estimate_on_clean_core: true },
   doc_summary: { enabled: true, model: '', max_tokens: 200, input_chars: 3000 },   // model '' = DOC_SUMMARY_DEFAULT_MODEL; 'analysis' = analysis_model
   video: { ...VIDEO_DEFAULTS },   // max_frames 40, batch_frames 12, batch_mb 3, max_mb 200, max_tokens 4000, summary_max_tokens 1500
 };

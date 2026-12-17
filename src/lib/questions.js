@@ -97,6 +97,9 @@ export function mergeLinkAnswers(qs, links) {
     if (q.status === 'answered') return q;
     for (const l of links ?? []) {
       if (l.status !== 'answered') continue;
+      // Only a link that sent this very question: ids are reused when the questions are rebuilt from scratch.
+      const sent = (l.questions ?? []).find(x => x.id === q.id);
+      if (!sent || String(sent.text ?? '').trim() !== String(q.text ?? '').trim()) continue;
       const a = l.answers?.[q.id]?.answer;
       if (a?.trim()) { changed = true; return { ...q, status: 'answered', answer: a.trim(), via: 'customer', name: l.customer_name ?? null, at: l.answered_at ?? new Date().toISOString(), linkId: l.id }; }
     }

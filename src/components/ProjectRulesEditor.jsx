@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
-import { DEFAULT_PROJECT_RULES, RULE_CHECK_LABEL } from "../lib/projectRules.js";
+import { DEFAULT_PROJECT_RULES, RULE_CHECK_LABEL, INTEGRATION_FLOW_TEMPLATE } from "../lib/projectRules.js";
 
 export function ProjectRulesEditor({ ssCtx }) {
   const cfg = ssCtx.settings?.spec_project_rules ?? {};
@@ -57,7 +57,8 @@ export function ProjectRulesEditor({ ssCtx }) {
           <div key={r.id ?? i} className="p-3 bg-gray-50 rounded-xl border border-gray-100 flex items-start gap-3">
             <input type="checkbox" checked={r.enabled !== false} onChange={e => upd(i, { enabled: e.target.checked })} className="mt-1 accent-blue-600" />
             <div className="flex-1 space-y-1">
-              <textarea rows={2} value={r.text} onChange={e => upd(i, { text: e.target.value })}
+              {r.check === 'integration_flow' && <p className="text-xs font-semibold text-gray-700">Flujo de integraciones del cliente (va dentro del Clean Core de la Spec C)</p>}
+              <textarea rows={r.check === 'integration_flow' ? 8 : 2} value={r.text} onChange={e => upd(i, { text: e.target.value })}
                 className="w-full px-2 py-1 border border-gray-200 rounded-lg text-xs bg-white" />
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-gray-500">
                 {r.check ? <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold">{RULE_CHECK_LABEL[r.check]}</span> : <span>Solo instrucción (no se verifica automáticamente)</span>}
@@ -75,8 +76,14 @@ export function ProjectRulesEditor({ ssCtx }) {
         ))}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-2">
         <button onClick={() => setDraft(d => [...d, { id: `custom_${Date.now()}`, enabled: true, text: '' }])}
           className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50"><Plus size={13} />Agregar regla</button>
+        {!draft.some(r => r.check === 'integration_flow') && (
+          <button onClick={() => setDraft(d => [...d, { id: 'integration_flow', enabled: true, check: 'integration_flow', text: INTEGRATION_FLOW_TEMPLATE }])}
+            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50"><Plus size={13} />Agregar flujo de integraciones</button>
+        )}
+        </div>
         <div className="flex gap-2">
           {scope !== 'defaults' && !usesDefaults && (
             <button onClick={backToDefaults} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50">Usar las reglas de la plataforma</button>
