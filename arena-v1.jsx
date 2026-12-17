@@ -122,10 +122,7 @@ import { HeadhunterDashboard, HeadhunterCandidates, HeadhunterPipeline, Headhunt
 import DispatchView from "./src/views/DispatchView.jsx";
 import AreaLeaderView from "./src/views/AreaLeaderView.jsx";
 import SpecReviewView from "./src/views/SpecReviewView.jsx";
-import { MigrationHub } from "./src/views/MigrationViews.jsx";
-import { TransportView } from "./src/views/TransportView.jsx";
-import { FitGapView } from "./src/views/FitGapView.jsx";
-import { TestingView } from "./src/views/TestingView.jsx";
+import { MigrationWorkspace } from "./src/views/MigrationWorkspace.jsx";
 
 
 import { NotificationBell } from "./src/components/NotificationBell.jsx";
@@ -1147,10 +1144,11 @@ export default function App() {
       case "dispatch-queue": return (auth.role === 'dispatch' || auth.isAdmin || auth.isManager) ? <DispatchView auth={auth} /> : <Dashboard auth={auth} />;
       case "leader-cases":   return <AreaLeaderView auth={auth} onNavigate={({ view, caseId }) => { setPendingCaseId(caseId ?? null); setActiveView(view); }} />;
       case "spec-review":    return <SpecReviewView auth={auth} onNavigate={({ view, caseId }) => { setPendingCaseId(caseId ?? null); setActiveView(view); }} />;
-      case "migration":      return (auth.isAdmin || auth.isManager) ? <MigrationHub auth={auth} /> : <Dashboard auth={auth} />;
-      case "transport":      return (auth.isAdmin || auth.isManager) ? <TransportView auth={auth} /> : <Dashboard auth={auth} />;
-      case "fitgap":         return (auth.isAdmin || auth.isManager) ? <FitGapView auth={auth} /> : <Dashboard auth={auth} />;
-      case "testing":        return (auth.isAdmin || auth.isManager) ? <TestingView auth={auth} /> : <Dashboard auth={auth} />;
+      // SAP migration: one entry with tabs; the old view ids open the matching tab.
+      case "migration":      return (auth.isAdmin || auth.isManager) ? <MigrationWorkspace auth={auth} initialTab="projects" /> : <Dashboard auth={auth} />;
+      case "transport":      return (auth.isAdmin || auth.isManager) ? <MigrationWorkspace auth={auth} initialTab="transport" /> : <Dashboard auth={auth} />;
+      case "fitgap":         return (auth.isAdmin || auth.isManager) ? <MigrationWorkspace auth={auth} initialTab="fitgap" /> : <Dashboard auth={auth} />;
+      case "testing":        return (auth.isAdmin || auth.isManager) ? <MigrationWorkspace auth={auth} initialTab="testing" /> : <Dashboard auth={auth} />;
       default:               return <Dashboard auth={auth} />;
     }
   }

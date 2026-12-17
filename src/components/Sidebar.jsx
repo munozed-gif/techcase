@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import {
-  ArrowRightLeft, BarChart2, Bell, ClipboardCheck, ClipboardList, Clock, Database, FlaskConical,
-  FolderOpen, GitCompare, Handshake,
+  BarChart2, Bell, ClipboardCheck, ClipboardList, Clock, Database,
+  FolderOpen, Handshake,
   Inbox, Layers, LayoutDashboard, LayoutGrid, LayoutTemplate, Mail, Milestone, Receipt, Search,
   ShieldCheck, SlidersHorizontal, Target, Timer, Recycle, TrendingUp, User, UserCheck, UsersRound,
 } from "lucide-react";
@@ -96,9 +96,6 @@ function Sidebar({ role, activeView, onNav, onSignOut, profile, unreadCount, aut
       { id: "approvals",       Icon: UserCheck,         labelKey: "nav.approvals" },
       { id: "sla",             Icon: ShieldCheck,       labelKey: "nav.sla" },
       { id: "migration",       Icon: Milestone,         labelKey: "nav.migration" },
-      { id: "transport",       Icon: ArrowRightLeft,    labelKey: "nav.transport" },
-      { id: "fitgap",          Icon: GitCompare,        labelKey: "nav.fitgap" },
-      { id: "testing",         Icon: FlaskConical,      labelKey: "nav.testing" },
       { id: "dispatch-queue", Icon: Inbox,            labelKey: "nav.dispatch_queue" },
       { id: "users",          Icon: UsersRound,        labelKey: "nav.users" },
       { id: "settings",        Icon: SlidersHorizontal, labelKey: "nav.settings" },
@@ -120,9 +117,6 @@ function Sidebar({ role, activeView, onNav, onSignOut, profile, unreadCount, aut
       { id: "approvals",       Icon: UserCheck,         labelKey: "nav.approvals" },
       { id: "sla",             Icon: ShieldCheck,       labelKey: "nav.sla" },
       { id: "migration",       Icon: Milestone,         labelKey: "nav.migration" },
-      { id: "transport",       Icon: ArrowRightLeft,    labelKey: "nav.transport" },
-      { id: "fitgap",          Icon: GitCompare,        labelKey: "nav.fitgap" },
-      { id: "testing",         Icon: FlaskConical,      labelKey: "nav.testing" },
       { id: "settings",        Icon: SlidersHorizontal, labelKey: "nav.settings" },
     ],
     consultant: [

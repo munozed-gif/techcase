@@ -3058,7 +3058,8 @@ const TRANSLATIONS = {
     "invite.go_case":           "Go to My Case",
     "invite.skip":              "Skip for now",
     // Migration Hub (mig.*)
-    "nav.migration":                  "Migration Hub",
+    "nav.migration":                  "SAP Migration",
+    "migws.tab_projects":             "Migration projects",
     "mig.title":                      "Migration Hub",
     "mig.subtitle":                   "SAP Migration Projects",
     "mig.new_project":                "New Migration Project",
@@ -6477,7 +6478,8 @@ const TRANSLATIONS = {
     "invite.go_case":           "Ir a Mi Caso",
     "invite.skip":              "Omitir por ahora",
     // Migration Hub (mig.*)
-    "nav.migration":                  "Hub de Migración",
+    "nav.migration":                  "Migración SAP",
+    "migws.tab_projects":             "Proyectos de migración",
     "mig.title":                      "Hub de Migración",
     "mig.subtitle":                   "Proyectos de Migración SAP",
     "mig.new_project":                "Nuevo Proyecto de Migración",
