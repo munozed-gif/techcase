@@ -77,7 +77,7 @@ export function customerSafeSpec(md, { lang = 'es', cleanCoreLevel = null, polic
   if (!out) return out;
   const es = lang === 'es';
   if (policy.strip_preamble !== false) out = stripPreamble(out);
-  if (policy.hide_arena !== false) {
+  if (policy.hide_arena === true) {
     out = dropColumns(out, /arena/i);
     out = out.split('\n').filter(l => !/^\s*(horas calculadas por la plataforma|hours calculated by the platform)/i.test(l)
       && !/^\s*(con arena|with arena)\b/i.test(l)).join('\n');
