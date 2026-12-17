@@ -7424,7 +7424,7 @@ Respond with ONLY a valid JSON object, no markdown fences:
                 )}
 
                 {!sapConnLoading && sapConnCfg?.personal_mode && sapConnCfg?.personal_missing && sapConnCfg?._scope && (
-                  <MySapCredentialBox scope={sapConnCfg._scope} env={sapConnCfg} lang={lang} compact onSaved={() => loadSapConnInfo(true)} />
+                  <MySapCredentialBox scope={sapConnCfg._scope} env={sapConnCfg} lang={lang} compact vpnRequired={!!sapConnCfg.vpn_required} onSaved={() => loadSapConnInfo(true)} />
                 )}
 
                 {(effectiveBaseCheck || caseLiveCheck === true) && !sapConnLoading && sapConnInfo?.notFound && (

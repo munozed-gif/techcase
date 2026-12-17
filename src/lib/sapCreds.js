@@ -56,27 +56,45 @@ export async function storeSapEnvPasswords(scopeKey, envs) {
 // user (saved with set_my_sap_credential; the password stays server-side). The settings every screen
 // reads are overlaid here: username = the user's own SAP user, has_password = theirs. The original
 // shared user is kept in shared_username so the setup screen and saves never pick up the overlay.
-const OVERLAY_KEYS = ['shared_username', 'shared_has_password', 'personal_mode', 'personal_missing'];
+const OVERLAY_KEYS = ['shared_username', 'shared_has_password', 'personal_mode', 'personal_missing', 'vpn_required', 'vpn_missing'];
 
 export function isPersonalSapEnv(env) {
   return (env?.credential_mode ?? 'shared') === 'personal';
+}
+
+/** The scope asks each Arena user for their own VPN user (environments that go through a VPN). */
+export function isPersonalVpnScope(cfg) {
+  return (cfg?.vpn_credential_mode ?? 'shared') === 'personal';
+}
+
+/** The environment needs something from the user: their SAP user, or their VPN user. */
+export function needsMyCredentials(cfg, env) {
+  return isPersonalSapEnv(env) || (isPersonalVpnScope(cfg) && !!env?.vpn_profile_id);
 }
 
 export function applyMySapCredentials(sapIntegration, creds) {
   const byKey = new Map((creds ?? []).map(c => [`${c.scope}|${c.env_id}`, c]));
   const out = {};
   for (const [scope, cfg] of Object.entries(sapIntegration ?? {})) {
-    if (!cfg || !Array.isArray(cfg.environments) || !cfg.environments.some(isPersonalSapEnv)) { out[scope] = cfg; continue; }
+    if (!cfg || !Array.isArray(cfg.environments) || !cfg.environments.some(e => needsMyCredentials(cfg, e))) { out[scope] = cfg; continue; }
     out[scope] = {
       ...cfg,
       environments: cfg.environments.map(env => {
-        if (!isPersonalSapEnv(env)) return env;
+        if (!needsMyCredentials(cfg, env)) return env;
         const mine = byKey.get(`${scope}|${env.id}`);
+        const sapPersonal = isPersonalSapEnv(env);
+        const vpnRequired = isPersonalVpnScope(cfg) && !!env.vpn_profile_id;
+        const vpnMissing = vpnRequired && !(mine?.vpn_username && mine?.has_vpn_secret);
+        const sapMissing = sapPersonal && !mine?.has_password;
+        const username = sapPersonal ? (mine?.sap_username ?? '') : (env.username ?? '');
+        const hasPw = sapPersonal ? !!mine?.has_password : !!env.has_password;
         return {
           ...env,
           shared_username: env.username ?? '', shared_has_password: !!env.has_password,
-          personal_mode: true, personal_missing: !mine?.has_password,
-          username: mine?.sap_username ?? '', has_password: !!mine?.has_password,
+          personal_mode: true, personal_missing: sapMissing || vpnMissing,
+          vpn_required: vpnRequired, vpn_missing: vpnMissing,
+          // Without the user's own VPN account the environment cannot be used: no password to connect with.
+          username, has_password: hasPw && !vpnMissing,
         };
       }),
     };
@@ -103,7 +121,7 @@ export function stripSapCredentialOverlay(value, rawEntry) {
 /** Same overlay for code that reads sap_integration straight from the database. */
 export async function sapIntegrationForMe(value) {
   if (!value || typeof value !== 'object') return value;
-  const anyPersonal = Object.values(value).some(c => Array.isArray(c?.environments) && c.environments.some(isPersonalSapEnv));
+  const anyPersonal = Object.values(value).some(c => Array.isArray(c?.environments) && c.environments.some(e => needsMyCredentials(c, e)));
   if (!anyPersonal) return value;
   const { data } = await supabase.rpc('my_sap_credentials');
   return applyMySapCredentials(value, Array.isArray(data) ? data : []);

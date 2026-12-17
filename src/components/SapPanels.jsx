@@ -21,8 +21,8 @@ import { bridgeAuthHeaders, appAccessToken, resolveVmUrl } from "../lib/bridgeAu
 import { AUTOCFG_CLASS, isTransactionObject, transactionPlan, transactionPlanProblems, transactionClassSource, autoConfigOutcome,
   isViewRowsObject, viewRowsPlan, viewRowsPlanProblems, viewRowsClassSource, withCustomizingRequest, customizingRequestOf,
   isBadiCheckObject, badiCheckPlan, badiCheckPlanProblems, badiCheckClassSource } from "../lib/sapAutoConfig.js";
-import { sapHasPassword, sapMcpAuthToken, storeSapEnvPasswords, isPersonalSapEnv } from "../lib/sapCreds.js";
-import { SapCredentialModeSelect, MySapCredentialBox, SapScopeCredentialsList, withMySapUser } from "./SapPersonalCredentials.jsx";
+import { sapHasPassword, sapMcpAuthToken, storeSapEnvPasswords, isPersonalSapEnv, isPersonalVpnScope, needsMyCredentials } from "../lib/sapCreds.js";
+import { SapCredentialModeSelect, MySapCredentialBox, SapScopeCredentialsList, withMySapUser, SapVpnCredentialModeSelect } from "./SapPersonalCredentials.jsx";
 import { ProjectVpnSelector, projectVpnAction } from "./SapVpnProfiles.jsx";
 import { useT } from "../i18n/index.jsx";
 import { useAuth } from "../hooks/useAuth.jsx";
@@ -1756,7 +1756,7 @@ function SapIntegrationPanel({ clientId, auth, editable = null }) {
   }
 
   async function testConnection(env) {
-    env = withMySapUser(clientId, env, ssCtx.mySapCreds);
+    env = withMySapUser(clientId, env, ssCtx.mySapCreds, allConfigs[clientId]);
     setTestStates(p => ({ ...p, [env.id]: 'testing' }));
     setTestErrors(p => ({ ...p, [env.id]: null }));
     setAdtWarnings(p => ({ ...p, [env.id]: null }));
@@ -1979,8 +1979,8 @@ function SapIntegrationPanel({ clientId, auth, editable = null }) {
                             </button>
                           </div>
                         </div>
-                        {isPersonalSapEnv(env) && env.id && (
-                          <div className="sm:col-span-full"><MySapCredentialBox scope={clientId} env={env} lang={lang} compact /></div>
+                        {needsMyCredentials(allConfigs[clientId], env) && env.id && (
+                          <div className="sm:col-span-full"><MySapCredentialBox scope={clientId} env={env} lang={lang} compact vpnRequired={isPersonalVpnScope(allConfigs[clientId]) && !!env.vpn_profile_id} /></div>
                         )}
                         <div>
                           <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{t('sap.conn_type')}</label>
@@ -4572,7 +4572,7 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
 
   async function checkInfra(env, e) {
     e.stopPropagation();
-    env = withMySapUser(storageKey, env, ssCtx.mySapCreds);
+    env = withMySapUser(storageKey, env, ssCtx.mySapCreds, allConfigs[storageKey]);
     const linkedConn = env.connectionId ? projectConns.find(c => c.id === env.connectionId) : null;
     const isVpn = linkedConn?.db_type === 'vpn';
     const mcpUrl = (env.mcp_server_url?.trim() || ssCtx.settings['sap_mcp_server_url'] || '').trim().replace(/\/mcp\/?$/, '').replace(/\/$/, '');
@@ -4602,7 +4602,7 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
   }
 
   async function testConnection(env) {
-    env = withMySapUser(storageKey, env, ssCtx.mySapCreds);
+    env = withMySapUser(storageKey, env, ssCtx.mySapCreds, allConfigs[storageKey]);
     setTestStates(p => ({ ...p, [env.id]: 'testing' }));
     setTestErrors(p => ({ ...p, [env.id]: null }));
     setAdtWarnings(p => ({ ...p, [env.id]: null }));
@@ -4667,7 +4667,10 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
           )}
         </div>
 
-        {canEdit && <SapScopeCredentialsList scope={storageKey} envs={environments} lang={lang} />}
+        <SapVpnCredentialModeSelect lang={lang} value={allConfigs[storageKey]?.vpn_credential_mode} disabled={!canEdit}
+          onChange={v => ssCtx.setSapIntegrationEntry(storageKey, { ...(allConfigs[storageKey] ?? {}), vpn_credential_mode: v }).catch(e => alert(e.message))} />
+
+        {canEdit && <SapScopeCredentialsList scope={storageKey} envs={environments} lang={lang} vpnRequired={isPersonalVpnScope(allConfigs[storageKey])} />}
 
         {environments.length === 0 ? (
           <div className="text-center py-10 border border-dashed border-gray-200 rounded-xl text-gray-400 text-sm">
@@ -4798,8 +4801,8 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                               </button>
                             </div>
                           </div>
-                          {isPersonalSapEnv(env) && env.id && (
-                            <div className="sm:col-span-full"><MySapCredentialBox scope={storageKey} env={env} lang={lang} compact /></div>
+                          {needsMyCredentials(allConfigs[storageKey], env) && env.id && (
+                            <div className="sm:col-span-full"><MySapCredentialBox scope={storageKey} env={env} lang={lang} compact vpnRequired={isPersonalVpnScope(allConfigs[storageKey]) && !!env.vpn_profile_id} /></div>
                           )}
                           <div>
                             <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{t('sap.conn_type')}</label>

@@ -5,14 +5,35 @@ import { useEffect, useState } from "react";
 import { KeyRound, Users } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
-import { applyMySapCredentials, isPersonalSapEnv } from "../lib/sapCreds.js";
+import { applyMySapCredentials, isPersonalSapEnv, needsMyCredentials } from "../lib/sapCreds.js";
 
 const inputCls = "w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 bg-white dark:bg-gray-700 dark:text-gray-100 disabled:bg-gray-50";
 
 /** The environment as the signed-in user connects to it (their own SAP user in personal mode). */
-export function withMySapUser(scope, env, creds) {
-  if (!isPersonalSapEnv(env)) return env;
-  return applyMySapCredentials({ [scope]: { environments: [env] } }, creds)[scope].environments[0];
+export function withMySapUser(scope, env, creds, scopeCfg = null) {
+  const cfg = { ...(scopeCfg ?? {}), environments: [env] };
+  if (!needsMyCredentials(cfg, env)) return env;
+  return applyMySapCredentials({ [scope]: cfg }, creds)[scope].environments[0];
+}
+
+/** Project-level choice: one VPN user for everyone, or each Arena user's own VPN user (required). */
+export function SapVpnCredentialModeSelect({ value, onChange, disabled, lang }) {
+  const es = lang === "es";
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 dark:border-gray-700 px-3 py-2">
+      <span className="text-xs font-semibold text-gray-700 dark:text-gray-200">{es ? "Usuario VPN" : "VPN user"}</span>
+      <select value={value ?? "shared"} onChange={e => onChange(e.target.value)} disabled={disabled}
+        className="border border-gray-200 dark:border-gray-600 rounded-lg px-2 py-1 text-xs bg-white dark:bg-gray-700 dark:text-gray-100 disabled:opacity-60">
+        <option value="shared">{es ? "Uno general para todos los del proyecto" : "One for everyone on the project"}</option>
+        <option value="personal">{es ? "Uno por usuario Arena (requerido)" : "One per Arena user (required)"}</option>
+      </select>
+      <span className="text-[11px] text-gray-500">
+        {value === "personal"
+          ? (es ? "Cada usuario registra su usuario VPN en \"Mis credenciales\"; sin él no puede conectarse a los ambientes con VPN." : "Each user adds their VPN user in \"My credentials\"; without it they cannot use the environments behind the VPN.")
+          : (es ? "Todos usan el usuario del perfil VPN del ambiente." : "Everyone uses the environment's VPN profile account.")}
+      </span>
+    </div>
+  );
 }
 
 export function SapCredentialModeSelect({ value, onChange, disabled, lang }) {
@@ -30,27 +51,41 @@ export function SapCredentialModeSelect({ value, onChange, disabled, lang }) {
   );
 }
 
-/** The signed-in user's own SAP user + password for one environment in personal mode. */
-export function MySapCredentialBox({ scope, env, lang, compact = false, onSaved }) {
+/**
+ * The signed-in user's own credentials for one environment: their SAP user + password (environment in
+ * personal SAP mode) and/or their VPN user + password (optional, or required by the project's
+ * "VPN user per Arena user" setting). An environment in shared SAP mode keeps its shared SAP user.
+ */
+export function MySapCredentialBox({ scope, env, lang, compact = false, onSaved, vpnRequired = false }) {
   const es = lang === "es";
   const ss = useSystemSettings();
   const mine = (ss.mySapCreds ?? []).find(c => c.scope === scope && c.env_id === env.id);
+  const sapPersonal = isPersonalSapEnv(env);
+  const hasVpn = !!env.vpn_profile_id;
+  const sharedUser = env.shared_username ?? env.username ?? "";
   const [user, setUser] = useState(mine?.sap_username ?? "");
   const [pw, setPw] = useState("");
-  const hasVpn = !!env.vpn_profile_id;
   const [vpnUser, setVpnUser] = useState(mine?.vpn_username ?? "");
   const [vpnPw, setVpnPw] = useState("");
-  useEffect(() => { setVpnUser(mine?.vpn_username ?? ""); }, [mine?.vpn_username]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   useEffect(() => { setUser(mine?.sap_username ?? ""); }, [mine?.sap_username]);
+  useEffect(() => { setVpnUser(mine?.vpn_username ?? ""); }, [mine?.vpn_username]);
+
+  const sapOk = !sapPersonal || !!mine?.has_password;
+  const vpnOk = !vpnRequired || !!(mine?.vpn_username && mine?.has_vpn_secret);
+  const allOk = sapOk && vpnOk;
 
   async function save() {
     setBusy(true); setMsg(null);
     try {
-      if (!mine?.has_password && !pw) throw new Error(es ? "Escribe tu clave SAP" : "Type your SAP password");
+      if (sapPersonal && !user.trim()) throw new Error(es ? "Escribe tu usuario SAP" : "Type your SAP user");
+      if (sapPersonal && !mine?.has_password && !pw) throw new Error(es ? "Escribe tu clave SAP" : "Type your SAP password");
+      if (vpnRequired && !vpnUser.trim()) throw new Error(es ? "Este proyecto pide tu propio usuario VPN" : "This project requires your own VPN user");
       if (hasVpn && vpnUser.trim() && !mine?.has_vpn_secret && !vpnPw) throw new Error(es ? "Escribe tu clave VPN" : "Type your VPN password");
-      await ss.setMySapCredential(scope, env.id, user, pw, false, hasVpn ? vpnUser.trim() : undefined, vpnPw);
+      // Shared SAP mode: the row only carries the VPN account; it keeps the environment's SAP user, no SAP password.
+      await ss.setMySapCredential(scope, env.id, sapPersonal ? user : sharedUser, sapPersonal ? pw : null, false,
+        hasVpn ? vpnUser.trim() : undefined, vpnPw);
       setPw(""); setVpnPw(""); setMsg({ ok: true, text: es ? "Guardado" : "Saved" }); onSaved?.();
     } catch (e) { setMsg({ ok: false, text: e.message }); }
     setBusy(false);
@@ -58,71 +93,76 @@ export function MySapCredentialBox({ scope, env, lang, compact = false, onSaved 
   async function remove() {
     if (!window.confirm(es ? "¿Quitar tus credenciales de este ambiente?" : "Remove your credentials for this environment?")) return;
     setBusy(true); setMsg(null);
-    try { await ss.setMySapCredential(scope, env.id, "", null, true); setUser(""); }
+    try { await ss.setMySapCredential(scope, env.id, "", null, true); setUser(""); setVpnUser(""); onSaved?.(); }
     catch (e) { setMsg({ ok: false, text: e.message }); }
     setBusy(false);
   }
 
+  const status = allOk
+    ? (es ? `Configuradas${sapPersonal && mine?.sap_username ? ` · ${mine.sap_username}` : ""}` : `Set${sapPersonal && mine?.sap_username ? ` · ${mine.sap_username}` : ""}`)
+    : (es ? "Pendientes" : "Missing");
+  const label = "block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1";
+
   return (
-    <div className={`rounded-xl border ${mine?.has_password ? "border-emerald-200 bg-emerald-50/60 dark:bg-emerald-900/10" : "border-amber-200 bg-amber-50/70 dark:bg-amber-900/10"} ${compact ? "p-3" : "p-4"}`}>
+    <div className={`rounded-xl border ${allOk ? "border-emerald-200 bg-emerald-50/60 dark:bg-emerald-900/10" : "border-amber-200 bg-amber-50/70 dark:bg-amber-900/10"} ${compact ? "p-3" : "p-4"}`}>
       <div className="flex items-center gap-2 mb-2">
-        <KeyRound size={14} className={mine?.has_password ? "text-emerald-600" : "text-amber-600"} />
+        <KeyRound size={14} className={allOk ? "text-emerald-600" : "text-amber-600"} />
         <span className="text-xs font-semibold text-gray-800 dark:text-gray-100">
           {es ? "Mis credenciales" : "My credentials"} · {env.name ?? env.id}{env.client ? ` (${es ? "mandante" : "client"} ${env.client})` : ""}
         </span>
-        <span className={`ml-auto text-[11px] font-semibold ${mine?.has_password ? "text-emerald-700" : "text-amber-700"}`}>
-          {mine?.has_password ? (es ? `Configuradas · ${mine.sap_username}` : `Set · ${mine.sap_username}`) : (es ? "Pendientes" : "Missing")}
-        </span>
+        <span className={`ml-auto text-[11px] font-semibold ${allOk ? "text-emerald-700" : "text-amber-700"}`}>{status}</span>
       </div>
-      {!mine?.has_password && (
+      {!allOk && (
         <p className="text-[11px] text-amber-800 dark:text-amber-300 mb-2">
-          {es ? "Este ambiente usa el usuario SAP de cada consultor. Registra el tuyo para conectarte: lo que hagas en SAP quedará a tu nombre."
-              : "This environment uses each consultant's own SAP user. Add yours to connect: what you do in SAP is recorded under it."}
+          {!sapOk && (es ? "Este ambiente usa el usuario SAP de cada consultor: lo que hagas en SAP quedará a tu nombre. " : "This environment uses each consultant's own SAP user: what you do in SAP is recorded under it. ")}
+          {!vpnOk && (es ? "El proyecto pide el usuario VPN de cada usuario Arena: sin él no puedes conectarte a este ambiente." : "The project requires each Arena user's own VPN user: without it you cannot connect to this environment.")}
         </p>
       )}
-      <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] items-end">
-        <div>
-          <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1">{es ? "Mi usuario SAP" : "My SAP user"}</label>
-          <input value={user} onChange={e => setUser(e.target.value.toUpperCase())} className={inputCls} autoComplete="off" />
-        </div>
-        <div>
-          <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1">{es ? "Mi clave SAP" : "My SAP password"}</label>
-          <input type="password" value={pw} onChange={e => setPw(e.target.value)} className={inputCls} autoComplete="new-password"
-            placeholder={mine?.has_password ? (es ? "Guardada — escribe para cambiarla" : "Saved — type to replace") : ""} />
-        </div>
-        <div className="flex gap-1.5">
-          <button onClick={save} disabled={busy || !user.trim()} className="px-3 py-2 text-xs font-semibold rounded-xl bg-blue-600 text-white disabled:opacity-50">{es ? "Guardar" : "Save"}</button>
-          {mine && <button onClick={remove} disabled={busy} className="px-3 py-2 text-xs font-semibold rounded-xl border border-gray-200 text-gray-600">{es ? "Quitar" : "Remove"}</button>}
-        </div>
-      </div>
-      {hasVpn && (
-        <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] items-end mt-2">
+      {sapPersonal ? (
+        <div className="grid gap-2 sm:grid-cols-2 items-end">
           <div>
-            <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1">{es ? "Mi usuario VPN (opcional)" : "My VPN user (optional)"}</label>
-            <input value={vpnUser} onChange={e => setVpnUser(e.target.value)} className={inputCls} autoComplete="off"
-              placeholder={es ? "Vacío: VPN del ambiente" : "Empty: the environment's VPN"} />
+            <label className={label}>{es ? "Mi usuario SAP" : "My SAP user"}</label>
+            <input value={user} onChange={e => setUser(e.target.value.toUpperCase())} className={inputCls} autoComplete="off" />
           </div>
           <div>
-            <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1">{es ? "Mi clave VPN" : "My VPN password"}</label>
+            <label className={label}>{es ? "Mi clave SAP" : "My SAP password"}</label>
+            <input type="password" value={pw} onChange={e => setPw(e.target.value)} className={inputCls} autoComplete="new-password"
+              placeholder={mine?.has_password ? (es ? "Guardada — escribe para cambiarla" : "Saved — type to replace") : ""} />
+          </div>
+        </div>
+      ) : (
+        <p className="text-[11px] text-gray-500">{es ? `Usuario SAP del ambiente (compartido): ${sharedUser || "—"}` : `Environment SAP user (shared): ${sharedUser || "—"}`}</p>
+      )}
+      {hasVpn && (
+        <div className="grid gap-2 sm:grid-cols-2 items-end mt-2">
+          <div>
+            <label className={label}>{vpnRequired ? (es ? "Mi usuario VPN (requerido)" : "My VPN user (required)") : (es ? "Mi usuario VPN (opcional)" : "My VPN user (optional)")}</label>
+            <input value={vpnUser} onChange={e => setVpnUser(e.target.value)} className={inputCls} autoComplete="off"
+              placeholder={vpnRequired ? "" : (es ? "Vacío: VPN general del proyecto" : "Empty: the project's general VPN")} />
+          </div>
+          <div>
+            <label className={label}>{es ? "Mi clave VPN" : "My VPN password"}</label>
             <input type="password" value={vpnPw} onChange={e => setVpnPw(e.target.value)} className={inputCls} autoComplete="new-password" disabled={!vpnUser.trim()}
               placeholder={mine?.has_vpn_secret ? (es ? "Guardada — escribe para cambiarla" : "Saved — type to replace") : ""} />
           </div>
-          <div className="text-[10px] text-gray-500 max-w-[150px] pb-1">
-            {es ? "Misma VPN del ambiente (gateway y ajustes), con tu usuario." : "Same VPN as the environment (gateway, settings), with your user."}
-          </div>
         </div>
       )}
+      <div className="flex items-center gap-1.5 mt-2">
+        <button onClick={save} disabled={busy} className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-blue-600 text-white disabled:opacity-50">{es ? "Guardar" : "Save"}</button>
+        {mine && <button onClick={remove} disabled={busy} className="px-3 py-1.5 text-xs font-semibold rounded-xl border border-gray-200 text-gray-600">{es ? "Quitar" : "Remove"}</button>}
+        {hasVpn && <span className="text-[10px] text-gray-500 ml-2">{es ? "Tu VPN usa el mismo gateway y ajustes del perfil VPN del ambiente." : "Your VPN uses the gateway and settings of the environment's VPN profile."}</span>}
+      </div>
       {msg && <p className={`text-[11px] mt-1.5 ${msg.ok ? "text-emerald-700" : "text-red-600"}`}>{msg.text}</p>}
     </div>
   );
 }
 
 /** For the people managing the SAP setup: who has registered their own SAP user, per environment. */
-export function SapScopeCredentialsList({ scope, envs, lang }) {
+export function SapScopeCredentialsList({ scope, envs, lang, vpnRequired = false }) {
   const es = lang === "es";
   const ss = useSystemSettings();
   const [rows, setRows] = useState(null);
-  const personalEnvs = (envs ?? []).filter(isPersonalSapEnv);
+  const personalEnvs = (envs ?? []).filter(e => isPersonalSapEnv(e) || (vpnRequired && e.vpn_profile_id));
   useEffect(() => {
     if (!personalEnvs.length) return;
     supabase.rpc("sap_scope_credentials", { p_scope: scope }).then(({ data }) => setRows(Array.isArray(data) ? data : []));
@@ -144,8 +184,9 @@ export function SapScopeCredentialsList({ scope, envs, lang }) {
             {list.map(r => (
               <div key={r.user_id} className="text-xs text-gray-600 dark:text-gray-400 flex gap-2">
                 <span className="min-w-[160px]">{r.full_name ?? r.user_id}</span>
-                <span className="font-mono">{r.sap_username}</span>
-                {!r.has_password && <span className="text-amber-600">{es ? "sin clave" : "no password"}</span>}
+                {isPersonalSapEnv(env) && <span className="font-mono">SAP {r.sap_username}</span>}
+                {isPersonalSapEnv(env) && !r.has_password && <span className="text-amber-600">{es ? "sin clave SAP" : "no SAP password"}</span>}
+                {r.vpn_username ? <span className="font-mono">VPN {r.vpn_username}</span> : (vpnRequired && env.vpn_profile_id && <span className="text-amber-600">{es ? "sin usuario VPN" : "no VPN user"}</span>)}
               </div>
             ))}
           </div>
@@ -177,7 +218,7 @@ export function MySapCredentialsPanel({ lang }) {
         <div key={g.scope}>
           <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100 mb-2">{g.label}</h3>
           <div className="space-y-2">
-            {g.envs.map(env => <MySapCredentialBox key={env.id} scope={g.scope} env={env} lang={lang} compact />)}
+            {g.envs.map(env => <MySapCredentialBox key={env.id} scope={g.scope} env={env} lang={lang} compact vpnRequired={!!rows.find(r => r.scope === g.scope && r.env.id === env.id)?.vpn_required} />)}
           </div>
         </div>
       ))}
