@@ -2,12 +2,41 @@
 // consultant with their own SAP user. The password is saved server-side (set_my_sap_credential) and
 // never read back; the bridge resolves it for the signed-in user when they connect.
 import { useEffect, useState } from "react";
-import { KeyRound, Pencil, Plus, Users } from "lucide-react";
+import { KeyRound, Pencil, Plus, Server, Users } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
 import { applyMySapCredentials, isPersonalSapEnv, needsMyCredentials } from "../lib/sapCreds.js";
 
 const inputCls = "w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 bg-white dark:bg-gray-700 dark:text-gray-100 disabled:bg-gray-50";
+
+const ENV_TYPE = {
+  dev: { label: "Development (DEV)", cls: "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300" },
+  qas: { label: "Quality (QAS)",     cls: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300" },
+  prd: { label: "Production (PRD)",  cls: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300" },
+  snd: { label: "Sandbox (SND)",     cls: "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300" },
+};
+const AVATAR_COLORS = ["#2563EB", "#7C3AED", "#059669", "#D97706", "#DC2626", "#0891B2", "#DB2777"];
+
+/** Project (or customer) avatar: its picture, else the initials on a colour picked from the name. */
+function ScopeAvatar({ name, url, size = 28 }) {
+  const n = name || "?";
+  if (url) return <img src={url} alt={n} title={n} style={{ width: size, height: size }} className="rounded-lg object-cover flex-shrink-0" />;
+  const initials = n.trim().split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
+  return (
+    <span title={n} style={{ width: size, height: size, background: AVATAR_COLORS[n.charCodeAt(0) % AVATAR_COLORS.length], fontSize: Math.round(size * 0.38) }}
+      className="rounded-lg flex items-center justify-center text-white font-bold flex-shrink-0">{initials}</span>
+  );
+}
+
+/** SAP environment icon, coloured by its type (DEV / QAS / PRD / SND). */
+function EnvIcon({ envType, size = 28 }) {
+  const tm = ENV_TYPE[envType] ?? ENV_TYPE.dev;
+  return (
+    <span title={tm.label} style={{ width: size, height: size }} className={`rounded-lg flex items-center justify-center flex-shrink-0 ${tm.cls}`}>
+      <Server size={Math.round(size * 0.55)} />
+    </span>
+  );
+}
 
 /** The environment as the signed-in user connects to it (their own SAP user in personal mode). */
 export function withMySapUser(scope, env, creds, scopeCfg = null) {
@@ -203,6 +232,7 @@ export function MySapCredentialsPanel({ lang }) {
   const [rows, setRows] = useState(null);
   const [adding, setAdding] = useState(false);
   const [pick, setPick] = useState("");
+  const [pickScope, setPickScope] = useState("");
   const [open, setOpen] = useState({}); // key -> expanded
   const load = () => supabase.rpc("my_sap_environments").then(({ data, error }) => setRows(!error && Array.isArray(data) ? data : []));
   useEffect(() => { load(); }, []);
@@ -221,6 +251,12 @@ export function MySapCredentialsPanel({ lang }) {
   const saved = rows.filter(r => credOf(r));
   const pending = rows.filter(r => !isSet(r));
   const picked = rows.find(r => keyOf(r) === pick);
+  const projects = [...new Set(rows.map(r => r.scope))].map(scope => {
+    const r = rows.find(x => x.scope === scope);
+    return { scope, label: r.scope_label ?? scope, avatar: r.scope_avatar ?? null };
+  });
+  const scopeOf = r => projects.find(p => p.scope === r.scope);
+  function closeAdd() { setAdding(false); setPick(""); setPickScope(""); }
   const btn = "inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl";
 
   return (
@@ -230,29 +266,54 @@ export function MySapCredentialsPanel({ lang }) {
           {es ? "Aquí registras tu propio usuario SAP (y tu usuario VPN si el cliente te dio uno) para los ambientes que lo piden: lo que hagas en SAP queda a tu nombre. Las claves se guardan cifradas en el servidor y no se pueden volver a ver."
               : "Add your own SAP user (and your VPN user if the customer gave you one) for the environments that ask for it: what you do in SAP is recorded under your name. Passwords are kept encrypted server-side and cannot be read back."}
         </p>
-        <button onClick={() => { setAdding(a => !a); setPick(""); }} disabled={!rows.length}
+        <button onClick={() => { if (adding) closeAdd(); else { setAdding(true); if (projects.length === 1) setPickScope(projects[0].scope); } }} disabled={!rows.length}
           className={`${btn} bg-blue-600 text-white disabled:opacity-50 shrink-0`}>
           <Plus size={13} /> {es ? "Agregar credenciales" : "Add credentials"}
         </button>
       </div>
 
       {!rows.length && (
-        <p className="text-sm text-gray-500">{es ? "Ninguno de tus proyectos o casos tiene ambientes SAP que pidan tu propio usuario. Cuando te asignen un caso o proyecto con un ambiente así, aparecerá aquí."
-                                                : "None of your projects or cases has SAP environments that ask for your own user. When you are assigned one, it will show up here."}</p>
+        <p className="text-sm text-gray-500">{es ? "No tienes casos asignados en proyectos con ambientes SAP que pidan tu propio usuario. Cuando te asignen un caso en uno de esos proyectos, aparecerá aquí."
+                                                : "You have no case assigned in a project whose SAP environments ask for your own user. When you are assigned one, it will show up here."}</p>
       )}
 
       {adding && (
-        <div className="bg-gray-50 dark:bg-white/5 rounded-xl border border-blue-500/30 p-4 space-y-3">
+        <div className="bg-gray-50 dark:bg-white/5 rounded-xl border border-blue-500/30 p-4 space-y-4">
           <div>
-            <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1">{es ? "Proyecto y ambiente SAP" : "Project and SAP environment"}</label>
-            <select value={pick} onChange={e => setPick(e.target.value)} className={inputCls}>
-              <option value="">{es ? "Elige un ambiente…" : "Choose an environment…"}</option>
-              {rows.map(r => <option key={keyOf(r)} value={keyOf(r)}>{envLabel(r)}{isSet(r) ? (es ? " — ya configurado" : " — already set") : ""}</option>)}
-            </select>
+            <div className="text-[11px] font-semibold text-gray-600 dark:text-gray-400 mb-2">{es ? "1. Proyecto (solo los que tienen un caso asignado a ti)" : "1. Project (only those with a case assigned to you)"}</div>
+            <div className="flex flex-wrap gap-2">
+              {projects.map(p => (
+                <button key={p.scope} onClick={() => { setPickScope(p.scope); setPick(""); }}
+                  className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-left transition-colors ${pickScope === p.scope ? "border-blue-500 bg-blue-500/10" : "border-gray-200 dark:border-gray-600 hover:border-blue-400"}`}>
+                  <ScopeAvatar name={p.label} url={p.avatar} size={28} />
+                  <span className="text-xs font-semibold text-gray-800 dark:text-gray-100">{p.label}</span>
+                </button>
+              ))}
+            </div>
           </div>
+          {pickScope && (
+            <div>
+              <div className="text-[11px] font-semibold text-gray-600 dark:text-gray-400 mb-2">{es ? "2. Ambiente SAP" : "2. SAP environment"}</div>
+              <div className="flex flex-wrap gap-2">
+                {rows.filter(r => r.scope === pickScope).map(r => {
+                  const tm = ENV_TYPE[r.env.envType] ?? ENV_TYPE.dev;
+                  return (
+                    <button key={keyOf(r)} onClick={() => setPick(keyOf(r))}
+                      className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-left transition-colors ${pick === keyOf(r) ? "border-blue-500 bg-blue-500/10" : "border-gray-200 dark:border-gray-600 hover:border-blue-400"}`}>
+                      <EnvIcon envType={r.env.envType} />
+                      <span>
+                        <span className="block text-xs font-semibold text-gray-800 dark:text-gray-100">{r.env.name ?? r.env.id}{r.env.client ? ` · ${es ? "mandante" : "client"} ${r.env.client}` : ""}</span>
+                        <span className="block text-[10px] text-gray-500">{tm.label}{isSet(r) ? (es ? " · ya configurado" : " · already set") : ""}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           {picked && <MySapCredentialBox key={keyOf(picked)} scope={picked.scope} env={picked.env} lang={lang} compact vpnRequired={!!picked.vpn_required}
-            onSaved={() => { setAdding(false); setPick(""); }} />}
-          <div><button onClick={() => { setAdding(false); setPick(""); }} className={`${btn} border border-gray-200 text-gray-600 dark:text-gray-300`}>{es ? "Cancelar" : "Cancel"}</button></div>
+            onSaved={closeAdd} />}
+          <div><button onClick={closeAdd} className={`${btn} border border-gray-200 text-gray-600 dark:text-gray-300`}>{es ? "Cancelar" : "Cancel"}</button></div>
         </div>
       )}
 
@@ -268,8 +329,10 @@ export function MySapCredentialsPanel({ lang }) {
                   <button onClick={() => setOpen(o => ({ ...o, [k]: false }))} className="text-[11px] text-gray-500 hover:underline">{es ? "Cerrar" : "Close"}</button>
                 </div>
               : <div key={k} className={`bg-gray-50 dark:bg-white/5 rounded-xl border border-blue-500/30 border-l-4 ${ok ? "border-l-emerald-500" : "border-l-amber-500"} px-4 py-2.5 flex items-center gap-3 flex-wrap`}>
-                  <KeyRound size={14} className={ok ? "text-emerald-600" : "text-amber-600"} />
+                  <ScopeAvatar name={scopeOf(r)?.label} url={scopeOf(r)?.avatar} size={26} />
+                  <EnvIcon envType={r.env.envType} />
                   <span className="text-xs font-semibold text-gray-800 dark:text-gray-100">{envLabel(r)}</span>
+                  <KeyRound size={13} className={ok ? "text-emerald-600" : "text-amber-600"} />
                   {isPersonalSapEnv(r.env) && <span className="text-xs font-mono text-gray-600 dark:text-gray-300">SAP {c.sap_username}</span>}
                   {c.vpn_username && <span className="text-xs font-mono text-gray-600 dark:text-gray-300">VPN {c.vpn_username}</span>}
                   {!ok && <span className="text-[11px] font-semibold text-amber-700">{es ? "Incompletas" : "Incomplete"}</span>}
@@ -287,7 +350,11 @@ export function MySapCredentialsPanel({ lang }) {
           <div className="space-y-2">
             {pending.filter(r => !credOf(r)).map(r => (
               <div key={keyOf(r)}>
-                <div className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 mb-1">{r.scope_label ?? r.scope}</div>
+                <div className="flex items-center gap-2 mb-1">
+                  <ScopeAvatar name={scopeOf(r)?.label} url={scopeOf(r)?.avatar} size={22} />
+                  <EnvIcon envType={r.env.envType} size={22} />
+                  <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">{r.scope_label ?? r.scope}</span>
+                </div>
                 <MySapCredentialBox scope={r.scope} env={r.env} lang={lang} compact vpnRequired={!!r.vpn_required} />
               </div>
             ))}
