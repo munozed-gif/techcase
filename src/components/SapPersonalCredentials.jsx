@@ -2,7 +2,7 @@
 // consultant with their own SAP user. The password is saved server-side (set_my_sap_credential) and
 // never read back; the bridge resolves it for the signed-in user when they connect.
 import { useEffect, useState } from "react";
-import { KeyRound, Users } from "lucide-react";
+import { KeyRound, Pencil, Plus, Users } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { useSystemSettings } from "../hooks/useSystemSettings.jsx";
 import { applyMySapCredentials, isPersonalSapEnv, needsMyCredentials } from "../lib/sapCreds.js";
@@ -196,32 +196,104 @@ export function SapScopeCredentialsList({ scope, envs, lang, vpnRequired = false
   );
 }
 
-/** Every SAP environment in personal mode the user works with (projects and cases), to register their credentials. */
+/** Every SAP environment the user works with that asks for their own SAP or VPN user (projects and cases). */
 export function MySapCredentialsPanel({ lang }) {
   const es = lang === "es";
+  const ss = useSystemSettings();
   const [rows, setRows] = useState(null);
-  useEffect(() => {
-    supabase.rpc("my_sap_environments").then(({ data, error }) => setRows(!error && Array.isArray(data) ? data : []));
-  }, []);
+  const [adding, setAdding] = useState(false);
+  const [pick, setPick] = useState("");
+  const [open, setOpen] = useState({}); // key -> expanded
+  const load = () => supabase.rpc("my_sap_environments").then(({ data, error }) => setRows(!error && Array.isArray(data) ? data : []));
+  useEffect(() => { load(); }, []);
   if (!rows) return <p className="text-sm text-gray-400">{es ? "Cargando…" : "Loading…"}</p>;
-  if (!rows.length) {
-    return <p className="text-sm text-gray-500">{es ? "Ninguno de tus proyectos o casos tiene ambientes SAP que pidan tu propio usuario." : "None of your projects or cases has SAP environments that ask for your own user."}</p>;
-  }
-  const groups = [...new Set(rows.map(r => r.scope))].map(scope => ({ scope, label: rows.find(r => r.scope === scope)?.scope_label, envs: rows.filter(r => r.scope === scope).map(r => r.env) }));
+
+  const keyOf = r => `${r.scope}|${r.env.id}`;
+  const credOf = r => (ss.mySapCreds ?? []).find(c => c.scope === r.scope && c.env_id === r.env.id);
+  const isSet = r => {
+    const c = credOf(r);
+    if (!c) return false;
+    const sapOk = !isPersonalSapEnv(r.env) || !!c.has_password;
+    const vpnOk = !r.vpn_required || !!(c.vpn_username && c.has_vpn_secret);
+    return sapOk && vpnOk;
+  };
+  const envLabel = r => `${r.scope_label ?? r.scope} · ${r.env.name ?? r.env.id}${r.env.client ? ` (${es ? "mandante" : "client"} ${r.env.client})` : ""}`;
+  const saved = rows.filter(r => credOf(r));
+  const pending = rows.filter(r => !isSet(r));
+  const picked = rows.find(r => keyOf(r) === pick);
+  const btn = "inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl";
+
   return (
     <div className="space-y-5">
-      <p className="text-sm text-gray-600 dark:text-gray-300">
-        {es ? "Estos ambientes SAP se usan con el usuario de cada consultor: lo que hagas en SAP queda a tu nombre. Registra tu usuario y clave SAP (y tu usuario VPN si el cliente te dio uno). Las claves se guardan cifradas en el servidor y no se pueden volver a ver."
-            : "These SAP environments are used with each consultant's own user: what you do in SAP is recorded under yours. Add your SAP user and password (and your VPN user if the customer gave you one). Passwords are kept encrypted server-side and cannot be read back."}
-      </p>
-      {groups.map(g => (
-        <div key={g.scope}>
-          <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100 mb-2">{g.label}</h3>
+      <div className="flex items-start gap-3">
+        <p className="text-sm text-gray-600 dark:text-gray-300 flex-1">
+          {es ? "Aquí registras tu propio usuario SAP (y tu usuario VPN si el cliente te dio uno) para los ambientes que lo piden: lo que hagas en SAP queda a tu nombre. Las claves se guardan cifradas en el servidor y no se pueden volver a ver."
+              : "Add your own SAP user (and your VPN user if the customer gave you one) for the environments that ask for it: what you do in SAP is recorded under your name. Passwords are kept encrypted server-side and cannot be read back."}
+        </p>
+        <button onClick={() => { setAdding(a => !a); setPick(""); }} disabled={!rows.length}
+          className={`${btn} bg-blue-600 text-white disabled:opacity-50 shrink-0`}>
+          <Plus size={13} /> {es ? "Agregar credenciales" : "Add credentials"}
+        </button>
+      </div>
+
+      {!rows.length && (
+        <p className="text-sm text-gray-500">{es ? "Ninguno de tus proyectos o casos tiene ambientes SAP que pidan tu propio usuario. Cuando te asignen un caso o proyecto con un ambiente así, aparecerá aquí."
+                                                : "None of your projects or cases has SAP environments that ask for your own user. When you are assigned one, it will show up here."}</p>
+      )}
+
+      {adding && (
+        <div className="bg-gray-50 dark:bg-white/5 rounded-xl border border-blue-500/30 p-4 space-y-3">
+          <div>
+            <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1">{es ? "Proyecto y ambiente SAP" : "Project and SAP environment"}</label>
+            <select value={pick} onChange={e => setPick(e.target.value)} className={inputCls}>
+              <option value="">{es ? "Elige un ambiente…" : "Choose an environment…"}</option>
+              {rows.map(r => <option key={keyOf(r)} value={keyOf(r)}>{envLabel(r)}{isSet(r) ? (es ? " — ya configurado" : " — already set") : ""}</option>)}
+            </select>
+          </div>
+          {picked && <MySapCredentialBox key={keyOf(picked)} scope={picked.scope} env={picked.env} lang={lang} compact vpnRequired={!!picked.vpn_required}
+            onSaved={() => { setAdding(false); setPick(""); }} />}
+          <div><button onClick={() => { setAdding(false); setPick(""); }} className={`${btn} border border-gray-200 text-gray-600 dark:text-gray-300`}>{es ? "Cancelar" : "Cancel"}</button></div>
+        </div>
+      )}
+
+      <div>
+        <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100 mb-2">{es ? "Mis credenciales registradas" : "My saved credentials"}</h3>
+        {!saved.length && <p className="text-xs text-gray-500">{es ? "Todavía no has registrado ninguna." : "You have not added any yet."}</p>}
+        <div className="space-y-2">
+          {saved.map(r => {
+            const c = credOf(r); const k = keyOf(r); const ok = isSet(r);
+            return open[k]
+              ? <div key={k} className="space-y-1">
+                  <MySapCredentialBox scope={r.scope} env={r.env} lang={lang} compact vpnRequired={!!r.vpn_required} onSaved={() => setOpen(o => ({ ...o, [k]: false }))} />
+                  <button onClick={() => setOpen(o => ({ ...o, [k]: false }))} className="text-[11px] text-gray-500 hover:underline">{es ? "Cerrar" : "Close"}</button>
+                </div>
+              : <div key={k} className={`bg-gray-50 dark:bg-white/5 rounded-xl border border-blue-500/30 border-l-4 ${ok ? "border-l-emerald-500" : "border-l-amber-500"} px-4 py-2.5 flex items-center gap-3 flex-wrap`}>
+                  <KeyRound size={14} className={ok ? "text-emerald-600" : "text-amber-600"} />
+                  <span className="text-xs font-semibold text-gray-800 dark:text-gray-100">{envLabel(r)}</span>
+                  {isPersonalSapEnv(r.env) && <span className="text-xs font-mono text-gray-600 dark:text-gray-300">SAP {c.sap_username}</span>}
+                  {c.vpn_username && <span className="text-xs font-mono text-gray-600 dark:text-gray-300">VPN {c.vpn_username}</span>}
+                  {!ok && <span className="text-[11px] font-semibold text-amber-700">{es ? "Incompletas" : "Incomplete"}</span>}
+                  <button onClick={() => setOpen(o => ({ ...o, [k]: true }))} className={`${btn} ml-auto border border-gray-200 text-gray-600 dark:text-gray-300`}>
+                    <Pencil size={12} /> {es ? "Editar" : "Edit"}
+                  </button>
+                </div>;
+          })}
+        </div>
+      </div>
+
+      {pending.filter(r => !credOf(r)).length > 0 && (
+        <div>
+          <h3 className="text-sm font-bold text-amber-700 dark:text-amber-400 mb-2">{es ? "Ambientes que piden tus credenciales" : "Environments waiting for your credentials"}</h3>
           <div className="space-y-2">
-            {g.envs.map(env => <MySapCredentialBox key={env.id} scope={g.scope} env={env} lang={lang} compact vpnRequired={!!rows.find(r => r.scope === g.scope && r.env.id === env.id)?.vpn_required} />)}
+            {pending.filter(r => !credOf(r)).map(r => (
+              <div key={keyOf(r)}>
+                <div className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 mb-1">{r.scope_label ?? r.scope}</div>
+                <MySapCredentialBox scope={r.scope} env={r.env} lang={lang} compact vpnRequired={!!r.vpn_required} />
+              </div>
+            ))}
           </div>
         </div>
-      ))}
+      )}
     </div>
   );
 }
