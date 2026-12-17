@@ -21,7 +21,8 @@ import { bridgeAuthHeaders, appAccessToken, resolveVmUrl } from "../lib/bridgeAu
 import { AUTOCFG_CLASS, isTransactionObject, transactionPlan, transactionPlanProblems, transactionClassSource, autoConfigOutcome,
   isViewRowsObject, viewRowsPlan, viewRowsPlanProblems, viewRowsClassSource, withCustomizingRequest, customizingRequestOf,
   isBadiCheckObject, badiCheckPlan, badiCheckPlanProblems, badiCheckClassSource } from "../lib/sapAutoConfig.js";
-import { sapHasPassword, sapMcpAuthToken, storeSapEnvPasswords } from "../lib/sapCreds.js";
+import { sapHasPassword, sapMcpAuthToken, storeSapEnvPasswords, isPersonalSapEnv } from "../lib/sapCreds.js";
+import { SapCredentialModeSelect, MySapCredentialBox, SapScopeCredentialsList, withMySapUser } from "./SapPersonalCredentials.jsx";
 import { ProjectVpnSelector, projectVpnAction } from "./SapVpnProfiles.jsx";
 import { useT } from "../i18n/index.jsx";
 import { useAuth } from "../hooks/useAuth.jsx";
@@ -1666,7 +1667,7 @@ function EnvTransportDefaults({ env, canEdit, onChange }) {
 function SapIntegrationPanel({ clientId, auth, editable = null }) {
   const { t, lang } = useT();
   const ssCtx = useSystemSettings();
-  const allConfigs = ssCtx.settings['sap_integration'] ?? {};
+  const allConfigs = ssCtx.sapIntegrationRaw ?? ssCtx.settings['sap_integration'] ?? {};
   const clientRaw = allConfigs[clientId] ?? {};
 
   // Backward compat: old format was flat { host, client, ... } — migrate to environments array
@@ -1755,6 +1756,7 @@ function SapIntegrationPanel({ clientId, auth, editable = null }) {
   }
 
   async function testConnection(env) {
+    env = withMySapUser(clientId, env, ssCtx.mySapCreds);
     setTestStates(p => ({ ...p, [env.id]: 'testing' }));
     setTestErrors(p => ({ ...p, [env.id]: null }));
     setAdtWarnings(p => ({ ...p, [env.id]: null }));
@@ -1958,8 +1960,9 @@ function SapIntegrationPanel({ clientId, auth, editable = null }) {
                             {SAP_LOGON_LANGUAGES.map(l => <option key={l.code} value={l.code}>{l.code} — {lang === 'es' ? l.es : l.en}</option>)}
                           </select>
                         </div>
+                        <SapCredentialModeSelect lang={lang} value={env.credential_mode} disabled={!canEdit} onChange={v => updateEnvField(env.id, 'credential_mode', v)} />
                         <div>
-                          <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{t('sap.conn_username')}</label>
+                          <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{isPersonalSapEnv(env) ? (lang === 'es' ? 'Usuario compartido (solo modo compartido)' : 'Shared user (shared mode only)') : t('sap.conn_username')}</label>
                           <input value={env.username} onChange={e => updateEnvField(env.id, 'username', e.target.value)} disabled={!canEdit}
                             className="w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-gray-50 dark:disabled:bg-gray-800 bg-white dark:bg-gray-700 dark:text-gray-100"
                             autoComplete="off" />
@@ -1976,6 +1979,9 @@ function SapIntegrationPanel({ clientId, auth, editable = null }) {
                             </button>
                           </div>
                         </div>
+                        {isPersonalSapEnv(env) && env.id && (
+                          <div className="sm:col-span-full"><MySapCredentialBox scope={clientId} env={env} lang={lang} compact /></div>
+                        )}
                         <div>
                           <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{t('sap.conn_type')}</label>
                           <select value={env.type} onChange={e => updateEnvField(env.id, 'type', e.target.value)} disabled={!canEdit}
@@ -4473,7 +4479,7 @@ function VpnStatusBanner({ linkedConn, isVpn, mcpUrl, env }) {
 function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false }) {
   const { t, lang } = useT();
   const ssCtx = useSystemSettings();
-  const allConfigs = ssCtx.settings['sap_integration'] ?? {};
+  const allConfigs = ssCtx.sapIntegrationRaw ?? ssCtx.settings['sap_integration'] ?? {};
   const storageKey = `proj_${projectId}`;
   const projectRaw = allConfigs[storageKey] ?? {};
   const initialEnvs = projectRaw.environments ?? (projectRaw.host ? [{ id: 'default', name: 'Default', envType: 'dev', ...projectRaw }] : []);
@@ -4566,6 +4572,7 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
 
   async function checkInfra(env, e) {
     e.stopPropagation();
+    env = withMySapUser(storageKey, env, ssCtx.mySapCreds);
     const linkedConn = env.connectionId ? projectConns.find(c => c.id === env.connectionId) : null;
     const isVpn = linkedConn?.db_type === 'vpn';
     const mcpUrl = (env.mcp_server_url?.trim() || ssCtx.settings['sap_mcp_server_url'] || '').trim().replace(/\/mcp\/?$/, '').replace(/\/$/, '');
@@ -4595,6 +4602,7 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
   }
 
   async function testConnection(env) {
+    env = withMySapUser(storageKey, env, ssCtx.mySapCreds);
     setTestStates(p => ({ ...p, [env.id]: 'testing' }));
     setTestErrors(p => ({ ...p, [env.id]: null }));
     setAdtWarnings(p => ({ ...p, [env.id]: null }));
@@ -4658,6 +4666,8 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
             </button>
           )}
         </div>
+
+        {canEdit && <SapScopeCredentialsList scope={storageKey} envs={environments} lang={lang} />}
 
         {environments.length === 0 ? (
           <div className="text-center py-10 border border-dashed border-gray-200 rounded-xl text-gray-400 text-sm">
@@ -4769,8 +4779,9 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                               {SAP_LOGON_LANGUAGES.map(l => <option key={l.code} value={l.code}>{l.code} — {lang === 'es' ? l.es : l.en}</option>)}
                             </select>
                           </div>
+                          <SapCredentialModeSelect lang={lang} value={env.credential_mode} disabled={!canEdit} onChange={v => updateEnvField(env.id, 'credential_mode', v)} />
                           <div>
-                            <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{t('sap.conn_username')}</label>
+                            <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{isPersonalSapEnv(env) ? (lang === 'es' ? 'Usuario compartido (solo modo compartido)' : 'Shared user (shared mode only)') : t('sap.conn_username')}</label>
                             <input value={env.username} onChange={e => updateEnvField(env.id, 'username', e.target.value)} disabled={!canEdit}
                               className="w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-gray-50 dark:disabled:bg-gray-800 bg-white dark:bg-gray-700 dark:text-gray-100"
                               autoComplete="off" />
@@ -4787,6 +4798,9 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                               </button>
                             </div>
                           </div>
+                          {isPersonalSapEnv(env) && env.id && (
+                            <div className="sm:col-span-full"><MySapCredentialBox scope={storageKey} env={env} lang={lang} compact /></div>
+                          )}
                           <div>
                             <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{t('sap.conn_type')}</label>
                             <select value={env.type} onChange={e => updateEnvField(env.id, 'type', e.target.value)} disabled={!canEdit}

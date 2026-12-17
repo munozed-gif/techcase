@@ -47,7 +47,8 @@ import { docLinkClick } from "../lib/openDoc.js";
 import { bridgeAuthHeaders, resolveVmUrl } from "../lib/bridgeAuth.js";
 import { caseEstimationContext } from "../lib/estimationContext.js";
 import { SENIORITY_LABEL } from "../lib/estimation.js";
-import { sapMcpAuthToken } from "../lib/sapCreds.js";
+import { sapMcpAuthToken, sapIntegrationForMe } from "../lib/sapCreds.js";
+import { MySapCredentialBox } from "./SapPersonalCredentials.jsx";
 import { useT } from "../i18n/index.jsx";
 import { useAuth } from "../hooks/useAuth.jsx";
 import { usePlanConfig, useSystemSettings, usePermissions } from "../hooks/useSystemSettings.jsx";
@@ -4800,7 +4801,7 @@ Important: Use realistic Z object names, actual SAP table names (BKPF, BSEG, KNA
       ]);
       // Same chain as the SAP connection panel: the project's own environments first, then the
       // customer's (or the legacy client account's).
-      const _allSap = sapCfgRow?.value ?? {};
+      const _allSap = await sapIntegrationForMe(sapCfgRow?.value ?? {});
       const _envsOf = (e) => (e?.environments ?? (e?.host ? [e] : []));
       const _projEnvs = caseData.project_id ? _envsOf(_allSap[`proj_${caseData.project_id}`]) : [];
       const clientSapData = _allSap[caseData.customer_id ?? caseData.client_id] ?? _allSap[caseData.client_id] ?? {};
@@ -4952,7 +4953,7 @@ Important: Use realistic Z object names, actual SAP table names (BKPF, BSEG, KNA
         supabase.from('system_settings').select('value').eq('key', 'sap_project_env').maybeSingle(),
         supabase.from('system_settings').select('value').eq('key', 'sap_case_env').maybeSingle(),
       ]);
-      const allSapCfg = sapCfgRow?.value ?? {};
+      const allSapCfg = await sapIntegrationForMe(sapCfgRow?.value ?? {});
 
       // Inheritance chain: project environments (proj_<id>) → client environments (<client_id>)
       // Project-owned settings use the "proj_<projectId>" key in sap_integration
@@ -4996,7 +4997,7 @@ Important: Use realistic Z object names, actual SAP table names (BKPF, BSEG, KNA
         if (conn?.db_type === 'vpn') vpnUrl = conn.meta?.proxy_url?.trim() || null;
       }
       // Store full config (with credentials + proxy) for the test button
-      const freshCfg = { ...sapCfg, ...(vpnUrl ? { _vpnProxyUrl: vpnUrl } : {}) };
+      const freshCfg = { ...sapCfg, ...(vpnUrl ? { _vpnProxyUrl: vpnUrl } : {}), _scope: projEnvs.length > 0 ? `proj_${caseData.project_id}` : _custKey };
       setSapConnCfg(freshCfg);
       // Auto-run live test using the same routine as the infrastructure check
       testSapConnection(freshCfg);
@@ -7420,6 +7421,10 @@ Respond with ONLY a valid JSON object, no markdown fences:
                   <div className="flex items-center justify-center py-8 gap-2 text-gray-400">
                     <MiniSpin /><span className="text-sm">{t("spec.checking")}</span>
                   </div>
+                )}
+
+                {!sapConnLoading && sapConnCfg?.personal_mode && sapConnCfg?.personal_missing && sapConnCfg?._scope && (
+                  <MySapCredentialBox scope={sapConnCfg._scope} env={sapConnCfg} lang={lang} compact onSaved={() => loadSapConnInfo(true)} />
                 )}
 
                 {(effectiveBaseCheck || caseLiveCheck === true) && !sapConnLoading && sapConnInfo?.notFound && (

@@ -50,3 +50,61 @@ export async function storeSapEnvPasswords(scopeKey, envs) {
   }
   return out;
 }
+
+// ── Personal SAP credentials ─────────────────────────────────────────────────
+// An environment with credential_mode "personal" is used by each platform user with their own SAP
+// user (saved with set_my_sap_credential; the password stays server-side). The settings every screen
+// reads are overlaid here: username = the user's own SAP user, has_password = theirs. The original
+// shared user is kept in shared_username so the setup screen and saves never pick up the overlay.
+const OVERLAY_KEYS = ['shared_username', 'shared_has_password', 'personal_mode', 'personal_missing'];
+
+export function isPersonalSapEnv(env) {
+  return (env?.credential_mode ?? 'shared') === 'personal';
+}
+
+export function applyMySapCredentials(sapIntegration, creds) {
+  const byKey = new Map((creds ?? []).map(c => [`${c.scope}|${c.env_id}`, c]));
+  const out = {};
+  for (const [scope, cfg] of Object.entries(sapIntegration ?? {})) {
+    if (!cfg || !Array.isArray(cfg.environments) || !cfg.environments.some(isPersonalSapEnv)) { out[scope] = cfg; continue; }
+    out[scope] = {
+      ...cfg,
+      environments: cfg.environments.map(env => {
+        if (!isPersonalSapEnv(env)) return env;
+        const mine = byKey.get(`${scope}|${env.id}`);
+        return {
+          ...env,
+          shared_username: env.username ?? '', shared_has_password: !!env.has_password,
+          personal_mode: true, personal_missing: !mine?.has_password,
+          username: mine?.sap_username ?? '', has_password: !!mine?.has_password,
+        };
+      }),
+    };
+  }
+  return out;
+}
+
+/** The setup of one scope as stored: personal overlay removed, shared SAP user restored. */
+export function stripSapCredentialOverlay(value, rawEntry) {
+  if (!value || !Array.isArray(value.environments)) return value;
+  const rawEnvs = Array.isArray(rawEntry?.environments) ? rawEntry.environments : [];
+  return {
+    ...value,
+    environments: value.environments.map(env => {
+      if (!env || !('shared_username' in env)) return env;
+      const raw = rawEnvs.find(r => r.id === env.id);
+      const clean = { ...env, username: env.shared_username, has_password: raw?.has_password ?? env.shared_has_password };
+      OVERLAY_KEYS.forEach(k => delete clean[k]);
+      return clean;
+    }),
+  };
+}
+
+/** Same overlay for code that reads sap_integration straight from the database. */
+export async function sapIntegrationForMe(value) {
+  if (!value || typeof value !== 'object') return value;
+  const anyPersonal = Object.values(value).some(c => Array.isArray(c?.environments) && c.environments.some(isPersonalSapEnv));
+  if (!anyPersonal) return value;
+  const { data } = await supabase.rpc('my_sap_credentials');
+  return applyMySapCredentials(value, Array.isArray(data) ? data : []);
+}

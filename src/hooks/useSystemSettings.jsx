@@ -1,4 +1,5 @@
-import { useState, useEffect, useContext, createContext } from "react";
+import { useState, useEffect, useContext, createContext, useMemo } from "react";
+import { applyMySapCredentials, stripSapCredentialOverlay } from "../lib/sapCreds.js";
 import { supabase } from "../lib/supabase.js";
 import { ROLE_PERMISSIONS_DEFAULTS, WIZARD_MODE_DEFAULTS } from "../lib/constants.js";
 import { DEFAULT_PLAN_CONFIG, DEFAULT_PLAN_PRICES, ARENA_LOGO_URI } from "../lib/businessConstants.js";
@@ -187,6 +188,34 @@ function SystemSettingsProvider({ children }) {
 
   useEffect(() => { load(); }, []);
 
+  // The signed-in user's personal SAP credentials (user names only, never passwords). Environments in
+  // "personal" mode are shown to every screen with the user's own SAP user (applyMySapCredentials).
+  const [mySapCreds, setMySapCreds] = useState([]);
+  async function loadMySapCreds() {
+    const { data, error } = await supabase.rpc("my_sap_credentials");
+    setMySapCreds(!error && Array.isArray(data) ? data : []);
+  }
+  useEffect(() => {
+    loadMySapCreds();
+    const { data: sub } = supabase.auth.onAuthStateChange((ev) => {
+      if (ev === "SIGNED_IN" || ev === "SIGNED_OUT" || ev === "USER_UPDATED") loadMySapCreds();
+    });
+    return () => sub?.subscription?.unsubscribe?.();
+  }, []);
+  async function setMySapCredential(scope, envId, username, password, remove = false) {
+    const { error } = await supabase.rpc("set_my_sap_credential", {
+      p_scope: String(scope), p_env_id: String(envId), p_username: String(username ?? ""),
+      p_password: password ? String(password) : null, p_delete: !!remove,
+    });
+    if (error) throw error;
+    await loadMySapCreds();
+  }
+  const effectiveSettings = useMemo(() => (
+    settings.sap_integration
+      ? { ...settings, sap_integration: applyMySapCredentials(settings.sap_integration, mySapCreds) }
+      : settings
+  ), [settings, mySapCreds]);
+
   async function setSetting(key, value) {
     const { error } = await supabase.from("system_settings")
       .upsert({ key, value }, { onConflict: "key" });
@@ -222,9 +251,11 @@ function SystemSettingsProvider({ children }) {
   }
 
   async function setSapIntegrationEntry(scope, value) {
-    const { error } = await supabase.rpc("set_sap_integration_entry", { p_scope: String(scope), p_value: value ?? {} });
+    // Never save the personal overlay (the user's own SAP user) into the shared environment setup.
+    const clean = stripSapCredentialOverlay(value ?? {}, settings.sap_integration?.[scope]);
+    const { error } = await supabase.rpc("set_sap_integration_entry", { p_scope: String(scope), p_value: clean });
     if (error) throw error;
-    setSettings(prev => ({ ...prev, sap_integration: { ...(prev.sap_integration ?? {}), [scope]: value ?? {} } }));
+    setSettings(prev => ({ ...prev, sap_integration: { ...(prev.sap_integration ?? {}), [scope]: clean } }));
   }
 
   // Validation overrides of one partner / customer ('client') / project (Pro plan for partners).
@@ -239,7 +270,7 @@ function SystemSettingsProvider({ children }) {
   }
 
   return (
-    <SystemSettingsContext.Provider value={{ settings, loading, dbError, setSetting, setSettingEntry, setSapIntegrationEntry, setSapProjectSetting, setValidationOverride, reload: load }}>
+    <SystemSettingsContext.Provider value={{ settings: effectiveSettings, sapIntegrationRaw: settings.sap_integration ?? {}, mySapCreds, setMySapCredential, reloadMySapCreds: loadMySapCreds, loading, dbError, setSetting, setSettingEntry, setSapIntegrationEntry, setSapProjectSetting, setValidationOverride, reload: load }}>
       {children}
     </SystemSettingsContext.Provider>
   );
@@ -249,7 +280,7 @@ function useSystemSettings() {
   const ctx = useContext(SystemSettingsContext);
   if (!ctx) {
     // Fallback for components rendered outside the provider (e.g. AuthScreen)
-    return { settings: {}, loading: false, dbError: null, setSetting: async () => {}, setSettingEntry: async () => {}, setSapIntegrationEntry: async () => {}, setSapProjectSetting: async () => {}, setValidationOverride: async () => {}, reload: async () => {} };
+    return { settings: {}, sapIntegrationRaw: {}, mySapCreds: [], setMySapCredential: async () => {}, reloadMySapCreds: async () => {}, loading: false, dbError: null, setSetting: async () => {}, setSettingEntry: async () => {}, setSapIntegrationEntry: async () => {}, setSapProjectSetting: async () => {}, setValidationOverride: async () => {}, reload: async () => {} };
   }
   return ctx;
 }

@@ -1,4 +1,5 @@
 import { isVideoDoc, isVideoFile, VIDEO_EXTS, videoAnalysisName, analyzeVideoToDocument } from "../lib/videoAnalysis.js";
+import { sapIntegrationForMe } from "../lib/sapCreds.js";
 import { specAnalysisPolicy, modificationRegex } from "../lib/specAnalysisPolicy.js";
 import { Film as _LFilm, Sparkles as _LSparkles } from "lucide-react";
 import { PauseCircle as _LPauseCircle } from "lucide-react";
@@ -2022,7 +2023,7 @@ canvas{display:block;width:100%}
       ]);
       // Same chain as the SAP connection panel: the project's own environments first, then the
       // customer's (or the legacy client account's).
-      const _allSap = sapCfgRow?.value ?? {};
+      const _allSap = await sapIntegrationForMe(sapCfgRow?.value ?? {});
       const _envsOf = (e) => (e?.environments ?? (e?.host ? [e] : []));
       const _projEnvs = caseData.project_id ? _envsOf(_allSap[`proj_${caseData.project_id}`]) : [];
       const clientSapData = _allSap[caseData.customer_id ?? caseData.client_id] ?? _allSap[caseData.client_id] ?? {};
