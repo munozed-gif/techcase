@@ -1,11 +1,12 @@
 import { Moon as _LMoon } from "lucide-react";
 import { AiKeysPanel } from "../components/AiKeysPanel.jsx";
+import { MySapCredentialsPanel } from "../components/SapPersonalCredentials.jsx";
 import { Sun as _LSun } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { useTheme } from "../context/ThemeContext.jsx";
 import {
   Briefcase, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, DollarSign, Eye, Globe,
-  GraduationCap, Key, Mail, Pencil, Plane, Plus, Star, Trash2, UserMinus, Users, X, Zap,
+  GraduationCap, Key, KeyRound, Mail, Pencil, Plane, Plus, Star, Trash2, UserMinus, Users, X, Zap,
 } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { useT } from "../i18n/index.jsx";
@@ -223,6 +224,7 @@ function ProfileView({ auth, compact = false, initialTab = null }) {
     { id: "skills",     label: t("profile.tab_skills"),     icon: GraduationCap, count: profile?.skills?.length > 0 ? profile.skills.length : null },
     { id: "teams",      label: "Teams",                     icon: Users,          count: teams.length > 0 ? teams.length : null },
     { id: "ai",         label: t("profile.tab_ai"),         icon: Zap,            count: null },
+    { id: "sap_creds",  label: lang === "es" ? "Credenciales SAP" : "SAP credentials", icon: KeyRound, count: null },
   ];
 
   const pvTabStatus = (() => {
@@ -1375,6 +1377,9 @@ function ProfileView({ auth, compact = false, initialTab = null }) {
               </div>
             </div>
           )}
+
+          {/* Personal SAP credentials (environments that use each consultant's own SAP / VPN user) */}
+          {tab.id === "sap_creds" && <MySapCredentialsPanel lang={lang} />}
 
           {/* AI Settings */}
           {tab.id === "ai" && (

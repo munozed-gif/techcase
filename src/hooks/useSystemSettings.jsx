@@ -202,10 +202,12 @@ function SystemSettingsProvider({ children }) {
     });
     return () => sub?.subscription?.unsubscribe?.();
   }, []);
-  async function setMySapCredential(scope, envId, username, password, remove = false) {
+  // vpnUser: undefined keeps the saved VPN user, "" removes the personal VPN; vpnSecret empty keeps it.
+  async function setMySapCredential(scope, envId, username, password, remove = false, vpnUser = undefined, vpnSecret = null) {
     const { error } = await supabase.rpc("set_my_sap_credential", {
       p_scope: String(scope), p_env_id: String(envId), p_username: String(username ?? ""),
       p_password: password ? String(password) : null, p_delete: !!remove,
+      p_vpn_username: vpnUser === undefined ? null : String(vpnUser ?? ""), p_vpn_secret: vpnSecret ? String(vpnSecret) : null,
     });
     if (error) throw error;
     await loadMySapCreds();
