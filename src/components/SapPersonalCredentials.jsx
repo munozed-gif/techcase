@@ -20,14 +20,14 @@ export function withMySapUser(scope, env, creds, scopeCfg = null) {
 export function SapVpnCredentialModeSelect({ value, onChange, disabled, lang }) {
   const es = lang === "es";
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-xl border-2 border-indigo-300 dark:border-indigo-600 bg-indigo-50 dark:bg-indigo-900/20 px-3 py-2.5 mt-3">
-      <span className="text-xs font-bold text-indigo-800 dark:text-indigo-200">{es ? "Usuario VPN" : "VPN user"}</span>
+    <div className="flex flex-wrap items-center gap-2 bg-white dark:bg-white/5 shadow-sm rounded-xl border border-gray-200 dark:border-white/10 px-4 py-3 mt-3">
+      <span className="text-xs font-semibold text-gray-800 dark:text-gray-100">{es ? "Usuario VPN" : "VPN user"}</span>
       <select value={value ?? "shared"} onChange={e => onChange(e.target.value)} disabled={disabled}
         className="border border-gray-200 dark:border-gray-600 rounded-lg px-2 py-1 text-xs bg-white dark:bg-gray-700 dark:text-gray-100 disabled:opacity-60">
         <option value="shared">{es ? "Uno general para todos los del proyecto" : "One for everyone on the project"}</option>
         <option value="personal">{es ? "Uno por usuario Arena (requerido)" : "One per Arena user (required)"}</option>
       </select>
-      <span className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80">
+      <span className="text-[11px] text-gray-500 dark:text-gray-400">
         {value === "personal"
           ? (es ? "Cada usuario registra su usuario VPN en \"Mis credenciales\"; sin él no puede conectarse a los ambientes con VPN." : "Each user adds their VPN user in \"My credentials\"; without it they cannot use the environments behind the VPN.")
           : (es ? "Todos usan el usuario del perfil VPN del ambiente." : "Everyone uses the environment's VPN profile account.")}
@@ -104,7 +104,7 @@ export function MySapCredentialBox({ scope, env, lang, compact = false, onSaved,
   const label = "block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1";
 
   return (
-    <div className={`rounded-xl border-2 ${allOk ? "border-emerald-300 bg-emerald-50 dark:border-emerald-700 dark:bg-emerald-900/20" : "border-amber-300 bg-amber-50 dark:border-amber-600 dark:bg-amber-900/20"} ${compact ? "p-3" : "p-4"}`}>
+    <div className={`bg-white dark:bg-white/5 shadow-sm rounded-xl border border-gray-200 dark:border-white/10 border-l-4 ${allOk ? "border-l-emerald-500" : "border-l-amber-500"} ${compact ? "p-3" : "p-4"}`}>
       <div className="flex items-center gap-2 mb-2">
         <KeyRound size={14} className={allOk ? "text-emerald-600" : "text-amber-600"} />
         <span className="text-xs font-semibold text-gray-800 dark:text-gray-100">
@@ -169,10 +169,10 @@ export function SapScopeCredentialsList({ scope, envs, lang, vpnRequired = false
   }, [scope, personalEnvs.length, ss.mySapCreds]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!personalEnvs.length || !rows) return null;
   return (
-    <div className="rounded-xl border-2 border-violet-300 dark:border-violet-600 bg-violet-50 dark:bg-violet-900/20 p-4 mt-3">
+    <div className="bg-white dark:bg-white/5 shadow-sm rounded-xl border border-gray-200 dark:border-white/10 p-4 mt-3">
       <div className="flex items-center gap-2 mb-2">
-        <Users size={14} className="text-violet-600 dark:text-violet-300" />
-        <span className="text-sm font-bold text-violet-900 dark:text-violet-100">{es ? "Credenciales personales registradas" : "Personal credentials on file"}</span>
+        <Users size={14} className="text-gray-500 dark:text-gray-400" />
+        <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">{es ? "Credenciales personales registradas" : "Personal credentials on file"}</span>
       </div>
       {!rows.length && <p className="text-xs text-gray-500">{es ? "Nadie ha registrado su usuario SAP todavía." : "Nobody has added their SAP user yet."}</p>}
       {personalEnvs.map(env => {

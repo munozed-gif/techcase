@@ -1894,7 +1894,7 @@ function SapIntegrationPanel({ clientId, auth, editable = null }) {
             const testStatus = testStates[env.id];
             const testError  = testErrors[env.id];
             return (
-              <div key={env.id} className={`border rounded-xl overflow-hidden transition-all ${isExpanded ? 'border-blue-200' : 'border-gray-100 dark:border-gray-700'}`}>
+              <div key={env.id} className={`bg-white dark:bg-white/5 shadow-sm border rounded-xl overflow-hidden transition-all ${isExpanded ? 'border-blue-300 dark:border-blue-500/40' : 'border-gray-200 dark:border-white/10'}`}>
                 <div className="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
                   onClick={() => setExpandedId(isExpanded ? null : env.id)}>
                   <ChevronRight size={14} className={`flex-shrink-0 text-gray-400 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
@@ -2703,7 +2703,7 @@ function ProjectSapEnvPanel({ projectId, clientId, auth, partnerManage = false }
             const isExpanded = expandedEnvId === env.id;
             const hasOverride = isAssigned && Object.keys(projectOverrides[env.id] ?? {}).length > 0;
             return (
-              <div key={env.id} className={`border rounded-xl overflow-hidden transition-all ${isActive ? 'border-blue-200' : isAssigned ? 'border-green-100' : 'border-gray-100'}`}>
+              <div key={env.id} className={`bg-white dark:bg-white/5 shadow-sm border rounded-xl overflow-hidden transition-all ${isActive ? 'border-blue-300 dark:border-blue-500/40' : isAssigned ? 'border-green-200 dark:border-green-500/30' : 'border-gray-200 dark:border-white/10'}`}>
                 {/* Row header */}
                 <div className={`flex items-center gap-3 px-4 py-3 ${isActive ? 'bg-blue-50' : isAssigned ? 'bg-green-50' : 'bg-white'}`}>
                   {/* Toggle switch — enable/disable env for this project */}
@@ -4685,7 +4685,7 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
               const testError  = testErrors[env.id];
               const isDefault = env.id === (selectedEnvId || environments[0]?.id);
               return (
-                <div key={env.id} className={`border rounded-xl overflow-hidden transition-all ${isExpanded ? 'border-blue-200' : 'border-gray-100 dark:border-gray-700'}`}>
+                <div key={env.id} className={`bg-white dark:bg-white/5 shadow-sm border rounded-xl overflow-hidden transition-all ${isExpanded ? 'border-blue-300 dark:border-blue-500/40' : 'border-gray-200 dark:border-white/10'}`}>
                   <div className="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
                     onClick={() => setExpandedId(isExpanded ? null : env.id)}>
                     <ChevronRight size={14} className={`flex-shrink-0 text-gray-400 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
