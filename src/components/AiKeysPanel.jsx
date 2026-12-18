@@ -206,6 +206,23 @@ export function AiKeysPanel({ scope, partnerId = null }) {
 export function AiKeyAlertBanner({ userId }) {
   const [alerts, setAlerts] = useState([]);
   const [hidden, setHidden] = useState(false);
+  const [retesting, setRetesting] = useState(false);
+  const [retestMsg, setRetestMsg] = useState(null);
+  // After topping up: test each key again with Anthropic; a key that answers is marked OK and leaves the banner.
+  async function retest() {
+    setRetesting(true); setRetestMsg(null);
+    const still = [];
+    for (const a of alerts) {
+      try {
+        const r = await aiKeysApi("POST", { action: "test", scope: a.owner_type, partner_id: a.owner_type === "partner" ? a.owner_id : undefined, kind: a.kind });
+        if (r.status !== "ok") still.push(r.message || r.status);
+      } catch (e) { still.push(e.message); }
+    }
+    try { const r = await aiKeysApi("GET", { action: "alerts" }); setAlerts(r.alerts ?? []); } catch (_) { /* keep */ }
+    try { window.dispatchEvent(new CustomEvent("ai-keys-changed")); } catch (_) { /* ignore */ }
+    setRetestMsg(still.length ? `Anthropic sigue respondiendo: ${still.join(" · ")}` : null);
+    setRetesting(false);
+  }
   useEffect(() => {
     if (!userId) return;
     let stop = false;
@@ -232,7 +249,12 @@ export function AiKeyAlertBanner({ userId }) {
           <CreditCard size={12} /> Recargar saldo
         </a>
       )}
+      <button onClick={retest} disabled={retesting}
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-red-300 text-red-700 text-xs font-semibold rounded-lg disabled:opacity-50">
+        <RefreshCw size={12} className={retesting ? "animate-spin" : ""} /> Ya recargué: volver a probar
+      </button>
       <button onClick={() => setHidden(true)} className="text-xs text-red-700 underline">Ocultar</button>
+      {retestMsg && <p className="w-full text-xs text-red-700">{retestMsg}</p>}
     </div>
   );
 }
