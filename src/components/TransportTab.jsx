@@ -14,6 +14,7 @@ import { TRANSPORT_ENV_DEFAULTS } from "../lib/sapPipelineDefaults.js";
 import { packageCheckPolicy, packageCheckTargets } from "../lib/sapPackageCheck.js";
 import { PackageCheckCard, runPackageCheck } from "./PackageCheckCard.jsx";
 import { effortFetch } from "../lib/effort.js";
+import { useT } from "../i18n/index.jsx";
 
 // ── Release a transport in SAP (ADT CTS) through the ADT bridge ─────────
 // Importing into QA/PRD is not possible through ADT (it needs STMS/tp on the target
@@ -96,20 +97,24 @@ async function sapUploadAbapProgram(config, progName, source) {
 // ── Constants ────────────────────────────────────────────────
 
 const TR_STEPS = [
-  { label: 'Setup',    icon: <Settings size={13} />    },
-  { label: 'Requests', icon: <Package size={13} />     },
-  { label: 'Sequence', icon: <List size={13} />        },
-  { label: 'Approval', icon: <Eye size={13} />         },
-  { label: 'Run',      icon: <Play size={13} />        },
-  { label: 'Results',  icon: <CheckCircle2 size={13} />},
-  { label: 'Logs',     icon: <FileText size={13} />    },
+  { label: 'Setup',    es: 'Config.',    icon: <Settings size={13} />    },
+  { label: 'Requests', es: 'Órdenes',    icon: <Package size={13} />     },
+  { label: 'Sequence', es: 'Secuencia',  icon: <List size={13} />        },
+  { label: 'Approval', es: 'Aprobación', icon: <Eye size={13} />         },
+  { label: 'Run',      es: 'Ejecutar',   icon: <Play size={13} />        },
+  { label: 'Results',  es: 'Resultados', icon: <CheckCircle2 size={13} />},
+  { label: 'Logs',     es: 'Logs',       icon: <FileText size={13} />    },
 ];
 
 const BP_STEPS = [
-  { label: 'Packages', icon: <Package size={13} /> },
-  { label: 'Activate', icon: <Zap size={13} />     },
-  { label: 'Results',  icon: <CheckCircle2 size={13} /> },
+  { label: 'Packages', es: 'Paquetes',   icon: <Package size={13} /> },
+  { label: 'Activate', es: 'Activar',    icon: <Zap size={13} />     },
+  { label: 'Results',  es: 'Resultados', icon: <CheckCircle2 size={13} /> },
 ];
+
+// Status values (stored in the DB in English) shown translated to Spanish users.
+const STATUS_ES = { pending: 'pendiente', done: 'hecho', error: 'error', approved: 'aprobado', rejected: 'rechazado', importing: 'en curso' };
+const statusLabel = (status, lang) => (lang === 'es' ? (STATUS_ES[status] ?? status) : status);
 
 const TR_TYPE_META = {
   workbench:   { label: 'Workbench',   color: 'bg-blue-500/20 text-blue-700 dark:text-blue-300',   border: 'border-blue-500/30'  },
@@ -233,7 +238,11 @@ function TrToggleRow({ label, desc, value, onChange }) {
   );
 }
 
-function TrStepNav({ prev, next, onStep, prevLabel = '← Back', nextLabel = 'Continue →' }) {
+function TrStepNav({ prev, next, onStep, prevLabel, nextLabel }) {
+  const { lang } = useT();
+  const L = (en, es) => (lang === "es" ? es : en);
+  prevLabel = prevLabel ?? L('← Back', '← Atrás');
+  nextLabel = nextLabel ?? L('Continue →', 'Continuar →');
   return (
     <div className="flex gap-2 pt-2">
       {prev && <button onClick={() => onStep(prev)} className="px-4 py-2 text-xs font-semibold border border-gray-300 dark:border-white/15 rounded-lg hover:bg-gray-50 dark:hover:bg-white/5 text-gray-600 dark:text-white/60 transition-colors">{prevLabel}</button>}
@@ -242,7 +251,11 @@ function TrStepNav({ prev, next, onStep, prevLabel = '← Back', nextLabel = 'Co
   );
 }
 
-function BpStepNav({ prev, next, onStep, prevLabel = '← Back', nextLabel = 'Continue →' }) {
+function BpStepNav({ prev, next, onStep, prevLabel, nextLabel }) {
+  const { lang } = useT();
+  const L = (en, es) => (lang === "es" ? es : en);
+  prevLabel = prevLabel ?? L('← Back', '← Atrás');
+  nextLabel = nextLabel ?? L('Continue →', 'Continuar →');
   return (
     <div className="flex gap-2 pt-2">
       {prev && <button onClick={() => onStep(prev)} className="px-4 py-2 text-xs font-semibold border border-gray-300 dark:border-white/15 rounded-lg hover:bg-gray-50 dark:hover:bg-white/5 text-gray-600 dark:text-white/60 transition-colors">{prevLabel}</button>}
@@ -252,6 +265,7 @@ function BpStepNav({ prev, next, onStep, prevLabel = '← Back', nextLabel = 'Co
 }
 
 function TrStepper({ step, onStep }) {
+  const { lang } = useT();
   return (
     <div className="bg-white dark:bg-gray-900/60 rounded-2xl border border-gray-200 dark:border-white/10 px-4 py-3">
       <div className="flex items-start overflow-x-auto gap-0 pb-0.5">
@@ -264,7 +278,7 @@ function TrStepper({ step, onStep }) {
                 ${isActive ? 'border-blue-500 bg-blue-500/20 text-blue-600 dark:text-blue-400' : isDone ? 'border-green-500 bg-green-500/20 text-green-600 dark:text-green-400' : 'border-gray-300 dark:border-white/20 bg-gray-50 dark:bg-white/5 text-gray-500 dark:text-white/30'}`}>
                 {isDone ? <Check size={12} /> : s.icon}
               </div>
-              <span className={`text-[9px] font-bold mt-1 uppercase tracking-wider ${isActive ? 'text-blue-600 dark:text-blue-400' : isDone ? 'text-green-600 dark:text-green-400' : 'text-gray-500 dark:text-white/30'}`}>{s.label}</span>
+              <span className={`text-[9px] font-bold mt-1 uppercase tracking-wider ${isActive ? 'text-blue-600 dark:text-blue-400' : isDone ? 'text-green-600 dark:text-green-400' : 'text-gray-500 dark:text-white/30'}`}>{lang === 'es' ? s.es : s.label}</span>
             </button>
           );
         })}
@@ -274,6 +288,7 @@ function TrStepper({ step, onStep }) {
 }
 
 function BpStepper({ step, onStep }) {
+  const { lang } = useT();
   return (
     <div className="bg-white dark:bg-gray-900/60 rounded-2xl border border-violet-500/20 px-4 py-3">
       <div className="flex items-start overflow-x-auto gap-0 pb-0.5">
@@ -286,7 +301,7 @@ function BpStepper({ step, onStep }) {
                 ${isActive ? 'border-violet-500 bg-violet-500/20 text-violet-600 dark:text-violet-400' : isDone ? 'border-green-500 bg-green-500/20 text-green-600 dark:text-green-400' : 'border-gray-300 dark:border-white/20 bg-gray-50 dark:bg-white/5 text-gray-500 dark:text-white/30'}`}>
                 {isDone ? <Check size={12} /> : s.icon}
               </div>
-              <span className={`text-[9px] font-bold mt-1 uppercase tracking-wider ${isActive ? 'text-violet-600 dark:text-violet-400' : isDone ? 'text-green-600 dark:text-green-400' : 'text-gray-500 dark:text-white/30'}`}>{s.label}</span>
+              <span className={`text-[9px] font-bold mt-1 uppercase tracking-wider ${isActive ? 'text-violet-600 dark:text-violet-400' : isDone ? 'text-green-600 dark:text-green-400' : 'text-gray-500 dark:text-white/30'}`}>{lang === 'es' ? s.es : s.label}</span>
             </button>
           );
         })}
@@ -299,6 +314,8 @@ function TrRequestRow({ req, i, showStatus, importStates, caseId, projectCases, 
   const meta   = TR_TYPE_META[req.request_type] ?? TR_TYPE_META.workbench;
   const is     = importStates[req.id] ?? {};
   const status = is.status ?? req.status ?? 'pending';
+  const { lang } = useT();
+  const L = (en, es) => (lang === "es" ? es : en);
   return (
     <div className={`rounded-xl border ${meta.border} bg-gray-50 dark:bg-white/5 overflow-hidden`}>
       <div className="flex items-center gap-2.5 px-3 py-2.5">
@@ -308,7 +325,7 @@ function TrRequestRow({ req, i, showStatus, importStates, caseId, projectCases, 
           {req.description && <div className="text-xs text-gray-600 dark:text-white/50 truncate">{req.description}</div>}
           {(req.sap_objects?.length > 0) && (
             <div className="text-[10px] text-blue-300/70 truncate" title={req.sap_objects.map(o => `${o.name} (${o.type})`).join(', ')}>
-              SAP implementation · {req.sap_objects.map(o => o.name).join(', ')}
+              {L('SAP implementation', 'Implementación SAP')} · {req.sap_objects.map(o => o.name).join(', ')}
             </div>
           )}
           {!caseId && req.case_id && (
@@ -327,14 +344,14 @@ function TrRequestRow({ req, i, showStatus, importStates, caseId, projectCases, 
                                      'bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-white/40'
           }`}>
             {status === 'importing'
-              ? <span className="flex items-center gap-1"><Loader2 size={9} className="animate-spin" />Running</span>
-              : status}
+              ? <span className="flex items-center gap-1"><Loader2 size={9} className="animate-spin" />{L('Running', 'En curso')}</span>
+              : statusLabel(status, lang)}
           </span>
         )}
         {!showStatus && (
           req.cofile_path
-            ? <span className="text-[10px] text-green-600 dark:text-green-400 flex items-center gap-0.5 flex-shrink-0"><Check size={10} />Files</span>
-            : <span className="text-[10px] text-gray-400 dark:text-white/25 flex-shrink-0">No files</span>
+            ? <span className="text-[10px] text-green-600 dark:text-green-400 flex items-center gap-0.5 flex-shrink-0"><Check size={10} />{L('Files', 'Archivos')}</span>
+            : <span className="text-[10px] text-gray-400 dark:text-white/25 flex-shrink-0">{L('No files', 'Sin archivos')}</span>
         )}
         {!showStatus && (
           <button onClick={() => onDelete(req.id)} className="text-gray-400 dark:text-white/20 hover:text-red-400 flex-shrink-0 transition-colors"><Trash2 size={12} /></button>
@@ -356,6 +373,8 @@ function TrRequestRow({ req, i, showStatus, importStates, caseId, projectCases, 
 //   projectCases – array of case objects (project-level only, for grouping)
 //   auth        – auth context
 export function TransportTab({ caseData, projectData, projectCases = [], auth }) {
+  const { lang } = useT();
+  const L = (en, es) => (lang === "es" ? es : en);
   const ssCtx = useSystemSettings();
   const { settings } = ssCtx;
   const trPerms = usePermissions(auth);
@@ -480,7 +499,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
       await navigator.clipboard.writeText(link);
       setLinkCopied(true);
       setTimeout(() => setLinkCopied(false), 2500);
-    } catch (e) { alert('Link error: ' + e.message); }
+    } catch (e) { alert(L('Link error: ', 'Error del enlace: ') + e.message); }
     finally { setGenLinkLoading(false); }
   }
 
@@ -627,7 +646,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
   const pkgCheckCaseIds = [...new Set([caseId, ...requests.map(r => r.case_id)].filter(Boolean))];
 
   async function releaseOne(req) {
-    if (!canRelease) { alert('Your role is not allowed to release transports (Settings → Roles & Perms).'); return false; }
+    if (!canRelease) { alert(L('Your role is not allowed to release transports (Settings → Roles & Perms).', 'Tu rol no tiene permiso para liberar órdenes de transporte (Configuración → Roles y permisos).')); return false; }
     const _relPol = resolvePolicies(settings, { partnerId, clientId, projectId }).transport_release_requires_approval;
     if (_relPol.mode === 'block' && batchApproval?.status !== 'approved') {
       const msg = '✗ Validation: release requires the transport approval link to be approved first (Approval step).';
@@ -691,7 +710,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
 
   // QA / PRD imports are done by Basis in STMS; record them here.
   async function markImported(reqs, stage, value = true) {
-    if (!canConfirmImports) { alert('Your role is not allowed to confirm transport imports (Settings → Roles & Perms).'); return; }
+    if (!canConfirmImports) { alert(L('Your role is not allowed to confirm transport imports (Settings → Roles & Perms).', 'Tu rol no tiene permiso para confirmar importaciones de transporte (Configuración → Roles y permisos).')); return; }
     const { data: { user } } = await supabase.auth.getUser();
     const col = stage === 'qa' ? 'qa_imported' : 'prd_imported';
     const ids = reqs.map(r => r.id);
@@ -825,8 +844,8 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
       const script = bpScript || generateBcsetActivationScript(bpPackages, bpActivateMode);
       const result = await sapUploadAbapProgram(env, 'Z_TCBCSET_ACTIVATE', script);
       setBpUploadResult(result.ok
-        ? { ok: true, msg: 'Program Z_TCBCSET_ACTIVATE uploaded. Run it in SE38 to activate BCsets.' }
-        : { ok: false, msg: `Upload failed (HTTP ${result.status}). Check ADT connectivity.` });
+        ? { ok: true, msg: L('Program Z_TCBCSET_ACTIVATE uploaded. Run it in SE38 to activate BCsets.', 'Programa Z_TCBCSET_ACTIVATE subido. Ejecútalo en SE38 para activar los BCsets.') }
+        : { ok: false, msg: L(`Upload failed (HTTP ${result.status}). Check ADT connectivity.`, `Error al subir (HTTP ${result.status}). Revisa la conectividad ADT.`) });
     } catch (e) {
       setBpUploadResult({ ok: false, msg: e.message });
     } finally {
@@ -868,17 +887,17 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
         <button onClick={() => setTabMode('tr')}
           className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2 px-3 text-xs font-semibold rounded-lg transition-all
             ${tabMode === 'tr' ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-500 dark:text-white/40 hover:text-gray-800 dark:hover:text-white/70 hover:bg-gray-50 dark:hover:bg-white/5'}`}>
-          <Package size={12} />Transport Requests
+          <Package size={12} />{L('Transport Requests', 'Órdenes de transporte')}
         </button>
         <button onClick={() => setTabMode('pipeline')}
           className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2 px-3 text-xs font-semibold rounded-lg transition-all
             ${tabMode === 'pipeline' ? 'bg-emerald-600 text-white shadow-sm' : 'text-gray-500 dark:text-white/40 hover:text-gray-800 dark:hover:text-white/70 hover:bg-gray-50 dark:hover:bg-white/5'}`}>
-          <Play size={12} />Dev→QA→Prod Pipeline
+          <Play size={12} />{L('Dev→QA→Prod Pipeline', 'Pipeline Dev→QA→Prod')}
         </button>
         <button onClick={() => setTabMode('bcset')}
           className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2 px-3 text-xs font-semibold rounded-lg transition-all
             ${tabMode === 'bcset' ? 'bg-violet-600 text-white shadow-sm' : 'text-gray-500 dark:text-white/40 hover:text-gray-800 dark:hover:text-white/70 hover:bg-gray-50 dark:hover:bg-white/5'}`}>
-          <Zap size={12} />BCset &amp; Building Blocks
+          <Zap size={12} />{L('BCset & Building Blocks', 'BCset y Building Blocks')}
           {bpTotal > 0 && <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${tabMode === 'bcset' ? 'bg-gray-200 dark:bg-white/20' : 'bg-violet-500/30 text-violet-700 dark:text-violet-300'}`}>{bpTotal}</span>}
         </button>
       </div>
@@ -890,20 +909,22 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
 
           {/* ── Step 1: Setup ──────────────────────────────────── */}
           {trStep === 1 && (
-            <TrPanel icon={<Settings size={15} />} title="Transport Setup"
-              sub="Configure mode, environments and target client">
+            <TrPanel icon={<Settings size={15} />} title={L('Transport Setup', 'Configuración del transporte')}
+              sub={L('Configure mode, environments and target client', 'Configura el modo, los entornos y el mandante destino')}>
 
               {requests.length > 0 && (
                 <button onClick={() => setTrStep(2)}
                   className="w-full text-left p-3 rounded-xl bg-blue-500/10 border border-blue-500/30 text-xs text-blue-700 dark:text-blue-300 hover:bg-blue-500/15 transition-colors">
-                  <strong>{requests.length} transport request{requests.length === 1 ? '' : 's'}</strong> on this {caseId ? 'case' : 'project'}
-                  {' '}({requests.map(r => r.request_number).join(', ')}) — view them in Requests →
+                  {lang === 'es'
+                    ? <><strong>{requests.length} {requests.length === 1 ? 'orden' : 'órdenes'} de transporte</strong> en {caseId ? 'este caso' : 'este proyecto'}</>
+                    : <><strong>{requests.length} transport request{requests.length === 1 ? '' : 's'}</strong> on this {caseId ? 'case' : 'project'}</>}
+                  {' '}({requests.map(r => r.request_number).join(', ')}) — {L('view them in Requests →', 'míralas en Órdenes →')}
                 </button>
               )}
 
-              <TrSectionLabel>Transport Mode</TrSectionLabel>
+              <TrSectionLabel>{L('Transport Mode', 'Modo de transporte')}</TrSectionLabel>
               <div className="flex gap-2">
-                {[['external', 'External (different systems)'], ['internal', 'Internal (same system)']].map(([val, lbl]) => (
+                {[['external', L('External (different systems)', 'Externo (sistemas distintos)')], ['internal', L('Internal (same system)', 'Interno (mismo sistema)')]].map(([val, lbl]) => (
                   <button key={val} onClick={() => setTransportMode(val)}
                     className={`flex-1 py-2.5 text-xs font-semibold rounded-lg border transition-all
                       ${transportMode === val ? 'border-blue-500 bg-blue-500/20 text-blue-700 dark:text-blue-300' : 'border-gray-300 dark:border-white/15 text-gray-500 dark:text-white/40 hover:border-gray-400 dark:hover:border-white/25'}`}>
@@ -914,9 +935,14 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
 
               {transportMode === 'internal' && (
                 <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300 space-y-1">
-                  <p className="font-semibold flex items-center gap-1"><AlertTriangle size={11} />Internal transport notes</p>
+                  <p className="font-semibold flex items-center gap-1"><AlertTriangle size={11} />{L('Internal transport notes', 'Notas sobre el transporte interno')}</p>
+                  {lang === 'es' ? <>
+                  <p>• Las órdenes de transporte <strong>Customizing</strong> mueven la configuración dependiente de mandante entre mandantes.</p>
+                  <p>• Los objetos <strong>Workbench</strong> (ABAP, diccionario de datos) son independientes de mandante — no hace falta transportarlos entre mandantes del mismo sistema. Se marcarán como omitidos.</p>
+                  </> : <>
                   <p>• <strong>Customizing</strong> transports move client-specific settings between mandants (clients).</p>
                   <p>• <strong>Workbench</strong> objects (ABAP, data dictionary) are system-wide — no transport needed between clients on the same system. They will be flagged as skipped.</p>
+                  </>}
                 </div>
               )}
 
@@ -924,18 +950,18 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                 {transportMode === 'external' && (
                   <>
                     <div>
-                      <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mb-1">Source Environment</label>
+                      <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mb-1">{L('Source Environment', 'Entorno origen')}</label>
                       <select value={fromEnvId} onChange={e => setFromEnvId(e.target.value)}
                         className="w-full border border-gray-300 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-400">
-                        <option value="">— Select source —</option>
+                        <option value="">{L('— Select source —', '— Selecciona origen —')}</option>
                         {sapEnvironments.map(e => <option key={e.id} value={e.id}>{e.name ?? e.host}</option>)}
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mb-1">Target Environment</label>
+                      <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mb-1">{L('Target Environment', 'Entorno destino')}</label>
                       <select value={toEnvId} onChange={e => setToEnvId(e.target.value)}
                         className="w-full border border-gray-300 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-400">
-                        <option value="">— Select target —</option>
+                        <option value="">{L('— Select target —', '— Selecciona destino —')}</option>
                         {sapEnvironments.map(e => <option key={e.id} value={e.id}>{e.name ?? e.host}</option>)}
                       </select>
                     </div>
@@ -943,31 +969,31 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                 )}
                 <div>
                   <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mb-1">
-                    {transportMode === 'internal' ? 'Source Client (Mandant)' : 'Source Client'}
+                    {transportMode === 'internal' ? L('Source Client (Mandant)', 'Mandante origen') : L('Source Client', 'Mandante origen')}
                   </label>
                   <input value={fromClient} onChange={e => setFromClient(e.target.value)}
-                    placeholder="e.g. 100"
+                    placeholder={L('e.g. 100', 'p. ej. 100')}
                     className="w-full border border-gray-300 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm font-mono bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400" />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mb-1">
-                    {transportMode === 'internal' ? 'Target Client (Mandant)' : 'Target Client'}
+                    {transportMode === 'internal' ? L('Target Client (Mandant)', 'Mandante destino') : L('Target Client', 'Mandante destino')}
                   </label>
                   <input value={toClient} onChange={e => setToClient(e.target.value)}
-                    placeholder="e.g. 200"
+                    placeholder={L('e.g. 200', 'p. ej. 200')}
                     className="w-full border border-gray-300 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm font-mono bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400" />
                 </div>
               </div>
 
-              <TrToggleRow label="Stop on Error" desc="Pause the import sequence if any transport fails" value={stopOnError} onChange={setStopOnError} />
-              <TrStepNav next={2} onStep={setTrStep} nextLabel="Add Requests →" />
+              <TrToggleRow label={L('Stop on Error', 'Detener si hay error')} desc={L('Pause the import sequence if any transport fails', 'Pausa la secuencia de importación si falla algún transporte')} value={stopOnError} onChange={setStopOnError} />
+              <TrStepNav next={2} onStep={setTrStep} nextLabel={L('Add Requests →', 'Añadir órdenes →')} />
             </TrPanel>
           )}
 
           {/* ── Step 2: Requests ───────────────────────────────── */}
           {trStep === 2 && (
-            <TrPanel icon={<Package size={15} />} title="Transport Requests"
-              sub={`${totalCount} total · ${customizing.length} customizing · ${workbench.length} workbench`}>
+            <TrPanel icon={<Package size={15} />} title={L('Transport Requests', 'Órdenes de transporte')}
+              sub={L(`${totalCount} total · ${customizing.length} customizing · ${workbench.length} workbench`, `${totalCount} en total · ${customizing.length} customizing · ${workbench.length} workbench`)}>
 
               {/* Single add */}
               <div className="flex gap-2 flex-wrap">
@@ -976,7 +1002,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                   placeholder="DEVK900123" maxLength={20}
                   className="border border-gray-300 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm font-mono bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400 w-36" />
                 <input value={newDesc} onChange={e => setNewDesc(e.target.value)}
-                  placeholder="Description (optional)"
+                  placeholder={L('Description (optional)', 'Descripción (opcional)')}
                   className="flex-1 min-w-[140px] border border-gray-300 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400" />
                 <select value={newType} onChange={e => setNewType(e.target.value)}
                   className="border border-gray-300 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-400">
@@ -985,15 +1011,15 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                 </select>
                 <button onClick={addRequest} disabled={!newNumber.trim() || saving}
                   className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-lg disabled:opacity-50 transition-colors">
-                  <Plus size={12} />Add
+                  <Plus size={12} />{L('Add', 'Añadir')}
                 </button>
                 <button onClick={() => setShowBulk(p => !p)}
                   className="px-3 py-2 text-xs font-semibold border border-gray-300 dark:border-white/15 rounded-lg text-gray-600 dark:text-white/50 hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">
-                  Bulk
+                  {L('Bulk', 'En lote')}
                 </button>
                 <button onClick={() => bulkFileRef.current?.click()}
                   className="flex items-center gap-1 px-3 py-2 text-xs font-semibold border border-gray-300 dark:border-white/15 rounded-lg text-gray-600 dark:text-white/50 hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">
-                  <Upload size={11} />From file
+                  <Upload size={11} />{L('From file', 'Desde archivo')}
                 </button>
                 <input ref={bulkFileRef} type="file" accept=".csv,.txt,.tsv" className="hidden"
                   onChange={e => { handleBulkFile(e.target.files?.[0]); e.target.value = ''; }} />
@@ -1002,13 +1028,13 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
               {/* Bulk add */}
               {showBulk && (
                 <div className="space-y-2">
-                  <p className="text-xs text-gray-500 dark:text-white/40">One request number per line. Optionally add a description after a space.</p>
+                  <p className="text-xs text-gray-500 dark:text-white/40">{L('One request number per line. Optionally add a description after a space.', 'Un número de orden por línea. Opcionalmente añade una descripción después de un espacio.')}</p>
                   <textarea value={bulkText} onChange={e => setBulkText(e.target.value)} rows={5}
                     placeholder={"DEVK900123 HR Payroll config\nDEVK900124 Time management\nDEVK900125"}
                     className="w-full border border-gray-300 dark:border-white/15 rounded-lg px-3 py-2 text-sm font-mono bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400 resize-none" />
                   <button onClick={addBulk} disabled={!bulkText.trim() || saving}
                     className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-lg disabled:opacity-50 transition-colors">
-                    <Plus size={12} />Add {bulkText.split('\n').filter(l => l.trim()).length} requests
+                    <Plus size={12} />{L('Add', 'Añadir')} {bulkText.split('\n').filter(l => l.trim()).length} {L('requests', 'órdenes')}
                   </button>
                 </div>
               )}
@@ -1020,11 +1046,11 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                 onDrop={e => { e.preventDefault(); handleFileUpload(e.dataTransfer.files); }}
                 className="border-2 border-dashed border-gray-300 dark:border-white/15 rounded-xl p-5 text-center cursor-pointer hover:border-blue-500/40 hover:bg-blue-500/5 transition-colors">
                 <Upload size={20} className="mx-auto mb-2 text-gray-500 dark:text-white/30" />
-                <p className="text-xs font-semibold text-gray-600 dark:text-white/50">Drop .cofiles and .data files here</p>
-                <p className="text-[10px] text-gray-500 dark:text-white/30 mt-0.5">Auto-matched to requests by transport number. Multiple files OK.</p>
+                <p className="text-xs font-semibold text-gray-600 dark:text-white/50">{L('Drop .cofiles and .data files here', 'Suelta aquí los archivos .cofiles y .data')}</p>
+                <p className="text-[10px] text-gray-500 dark:text-white/30 mt-0.5">{L('Auto-matched to requests by transport number. Multiple files OK.', 'Se asocian automáticamente a las órdenes por número de transporte. Puedes subir varios archivos.')}</p>
                 {uploadingFiles && (
                   <p className="text-xs text-blue-600 dark:text-blue-400 mt-2 flex items-center justify-center gap-1">
-                    <Loader2 size={11} className="animate-spin" />Uploading…
+                    <Loader2 size={11} className="animate-spin" />{L('Uploading…', 'Subiendo…')}
                   </p>
                 )}
               </div>
@@ -1033,10 +1059,10 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
 
               {/* Requests list */}
               {requests.length === 0 ? (
-                <div className="text-center py-8 text-sm text-gray-500 dark:text-white/30">No transport requests yet.</div>
+                <div className="text-center py-8 text-sm text-gray-500 dark:text-white/30">{L('No transport requests yet.', 'Aún no hay órdenes de transporte.')}</div>
               ) : (
                 <>
-                  <TrSectionLabel>{totalCount} requests · customizing first at runtime</TrSectionLabel>
+                  <TrSectionLabel>{totalCount} {L('requests · customizing first at runtime', 'órdenes · customizing primero al ejecutar')}</TrSectionLabel>
                   <div className="space-y-2">
                     {sortedBySeq.map((req, i) => (
                       <TrRequestRow key={req.id} req={req} i={i}
@@ -1047,21 +1073,21 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                 </>
               )}
 
-              <TrStepNav prev={1} next={3} onStep={setTrStep} nextLabel="Set Sequence →" />
+              <TrStepNav prev={1} next={3} onStep={setTrStep} nextLabel={L('Set Sequence →', 'Definir secuencia →')} />
             </TrPanel>
           )}
 
           {/* ── Step 3: Sequence ──────────────────────────────── */}
           {trStep === 3 && (
-            <TrPanel icon={<List size={15} />} title="Import Sequence"
-              sub="Drag to reorder. Customizing always executes before workbench at runtime.">
+            <TrPanel icon={<List size={15} />} title={L('Import Sequence', 'Secuencia de importación')}
+              sub={L('Drag to reorder. Customizing always executes before workbench at runtime.', 'Arrastra para reordenar. Customizing siempre se ejecuta antes que workbench.')}>
 
               {requests.length === 0 ? (
-                <div className="text-center py-8 text-sm text-gray-500 dark:text-white/30">No transport requests to order.</div>
+                <div className="text-center py-8 text-sm text-gray-500 dark:text-white/30">{L('No transport requests to order.', 'No hay órdenes de transporte que ordenar.')}</div>
               ) : (
                 <>
                   <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300">
-                    <strong>Execution order:</strong> customizing transports always run before workbench, regardless of sequence. Use this step to set the order within each type group.
+                    <strong>{L('Execution order:', 'Orden de ejecución:')}</strong> {L('customizing transports always run before workbench, regardless of sequence. Use this step to set the order within each type group.', 'las órdenes customizing siempre se ejecutan antes que las workbench, sea cual sea la secuencia. Usa este paso para definir el orden dentro de cada tipo.')}
                   </div>
                   <div className="space-y-2">
                     {sortedBySeq.map((req, i, arr) => {
@@ -1085,7 +1111,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                             {req.description && <div className="text-xs text-gray-500 dark:text-white/40 truncate">{req.description}</div>}
                             {(req.sap_objects?.length > 0) && (
                                   <div className="text-[10px] text-blue-300/70 truncate" title={req.sap_objects.map(o => `${o.name} (${o.type})`).join(', ')}>
-                                    SAP implementation · {req.sap_objects.map(o => o.name).join(', ')}
+                                    {L('SAP implementation', 'Implementación SAP')} · {req.sap_objects.map(o => o.name).join(', ')}
                                   </div>
                                 )}
                           </div>
@@ -1101,20 +1127,20 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                 </>
               )}
 
-              <TrStepNav prev={2} next={4} onStep={setTrStep} nextLabel="Set Approval →" />
+              <TrStepNav prev={2} next={4} onStep={setTrStep} nextLabel={L('Set Approval →', 'Definir aprobación →')} />
             </TrPanel>
           )}
 
           {/* ── Step 4: Approval ───────────────────────────────── */}
           {trStep === 4 && (
-            <TrPanel icon={<Eye size={15} />} title="Approval"
-              sub="Assign a reviewer and send them the approval link">
+            <TrPanel icon={<Eye size={15} />} title={L('Approval', 'Aprobación')}
+              sub={L('Assign a reviewer and send them the approval link', 'Asigna un revisor y envíale el enlace de aprobación')}>
 
               <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/30 text-xs text-blue-700 dark:text-blue-300">
-                Generate a link to send to the reviewer before running the import. They can approve or reject the transport list.
+                {L('Generate a link to send to the reviewer before running the import. They can approve or reject the transport list.', 'Genera un enlace para enviar al revisor antes de ejecutar la importación. Podrá aprobar o rechazar la lista de transportes.')}
               </div>
 
-              <TrSectionLabel>Reviewer</TrSectionLabel>
+              <TrSectionLabel>{L('Reviewer', 'Revisor')}</TrSectionLabel>
               <div className="flex gap-3 items-start">
                 {reviewerProfile?.avatar_url ? (
                   <img src={reviewerProfile.avatar_url} className="w-9 h-9 rounded-full object-cover flex-shrink-0 mt-1" alt="" />
@@ -1128,28 +1154,28 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                     placeholder="reviewer@example.com"
                     className="w-full border border-gray-300 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400" />
                   <input value={reviewerName} onChange={e => setReviewerName(e.target.value)}
-                    placeholder={reviewerProfile?.full_name ?? 'Reviewer name (optional)'}
+                    placeholder={reviewerProfile?.full_name ?? L('Reviewer name (optional)', 'Nombre del revisor (opcional)')}
                     className="w-full border border-gray-300 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400" />
                   {reviewerChecking && (
-                    <p className="text-xs text-gray-500 dark:text-white/40 flex items-center gap-1.5"><Loader2 size={10} className="animate-spin" />Checking…</p>
+                    <p className="text-xs text-gray-500 dark:text-white/40 flex items-center gap-1.5"><Loader2 size={10} className="animate-spin" />{L('Checking…', 'Comprobando…')}</p>
                   )}
                   {!reviewerChecking && reviewerProfile && (
-                    <p className="text-xs text-green-600 dark:text-green-400 flex items-center gap-1.5"><Check size={10} />{reviewerProfile.full_name} is a platform user</p>
+                    <p className="text-xs text-green-600 dark:text-green-400 flex items-center gap-1.5"><Check size={10} />{reviewerProfile.full_name} {L('is a platform user', 'es usuario de la plataforma')}</p>
                   )}
                   {!reviewerChecking && !reviewerProfile && reviewerEmail.includes('@') && reviewerEmail.includes('.') && (
-                    <p className="text-xs text-gray-500 dark:text-white/30 flex items-center gap-1.5">Not a platform user — approval link will be sent by email</p>
+                    <p className="text-xs text-gray-500 dark:text-white/30 flex items-center gap-1.5">{L('Not a platform user — approval link will be sent by email', 'No es usuario de la plataforma — el enlace de aprobación se enviará por correo')}</p>
                   )}
                 </div>
               </div>
 
               {batchApproval.token && (
                 <div className="p-3 rounded-xl bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 space-y-1.5">
-                  <p className="text-[10px] font-bold text-gray-500 dark:text-white/40 uppercase tracking-widest">Current Link</p>
+                  <p className="text-[10px] font-bold text-gray-500 dark:text-white/40 uppercase tracking-widest">{L('Current Link', 'Enlace actual')}</p>
                   <p className="font-mono text-xs text-gray-600 dark:text-white/60 break-all">{window.location.origin}/transport-approve/{batchApproval.token}</p>
                   <div className="flex items-center gap-3 text-[10px] text-gray-500 dark:text-white/30">
-                    <span>Status: <span className={batchApproval.status === 'approved' ? 'text-green-600 dark:text-green-400' : 'text-amber-600 dark:text-amber-400'}>{batchApproval.status ?? 'pending'}</span></span>
-                    {batchApproval.reviewer_name && <span>Reviewer: {batchApproval.reviewer_name}</span>}
-                    {batchApproval.expires_at && <span>Expires: {new Date(batchApproval.expires_at).toLocaleDateString()}</span>}
+                    <span>{L('Status:', 'Estado:')} <span className={batchApproval.status === 'approved' ? 'text-green-600 dark:text-green-400' : 'text-amber-600 dark:text-amber-400'}>{statusLabel(batchApproval.status ?? 'pending', lang)}</span></span>
+                    {batchApproval.reviewer_name && <span>{L('Reviewer:', 'Revisor:')} {batchApproval.reviewer_name}</span>}
+                    {batchApproval.expires_at && <span>{L('Expires:', 'Expira:')} {new Date(batchApproval.expires_at).toLocaleDateString()}</span>}
                   </div>
                 </div>
               )}
@@ -1157,24 +1183,26 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
               <button onClick={generateApprovalLink} disabled={!reviewerEmail || genLinkLoading}
                 className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-lg disabled:opacity-50 transition-colors">
                 {genLinkLoading ? <Loader2 size={12} className="animate-spin" /> : linkCopied ? <Check size={12} /> : <Link2 size={12} />}
-                {linkCopied ? 'Copied to clipboard!' : genLinkLoading ? 'Generating…' : batchApproval.token ? 'Regenerate & Copy Link' : 'Generate & Copy Link'}
+                {linkCopied ? L('Copied to clipboard!', '¡Copiado al portapapeles!') : genLinkLoading ? L('Generating…', 'Generando…') : batchApproval.token ? L('Regenerate & Copy Link', 'Regenerar y copiar enlace') : L('Generate & Copy Link', 'Generar y copiar enlace')}
               </button>
 
-              <TrStepNav prev={3} next={5} onStep={setTrStep} nextLabel="Go to Run →" />
+              <TrStepNav prev={3} next={5} onStep={setTrStep} nextLabel={L('Go to Run →', 'Ir a ejecutar →')} />
             </TrPanel>
           )}
 
           {/* ── Step 5: Run ────────────────────────────────────── */}
           {trStep === 5 && (
-            <TrPanel icon={<Play size={15} />} title="Release in SAP"
-              sub={`${totalCount} requests · released in ${releaseEnv?.name ?? 'the case SAP system'} · customizing first`}>
+            <TrPanel icon={<Play size={15} />} title={L('Release in SAP', 'Liberar en SAP')}
+              sub={L(`${totalCount} requests · released in ${releaseEnv?.name ?? 'the case SAP system'} · customizing first`, `${totalCount} órdenes · se liberan en ${releaseEnv?.name ?? 'el sistema SAP del caso'} · customizing primero`)}>
               <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs text-blue-700 dark:text-blue-300">
-                Releases each request in SAP (like SE09 → Release). Importing into QA and PRD is done by Basis in STMS — confirm it in the <strong>Dev → QA → Prod Pipeline</strong> tab.
+                {lang === 'es'
+                  ? <>Libera cada orden en SAP (como SE09 → Liberar). La importación en QA y PRD la hace Basis en STMS — confírmala en la pestaña <strong>Pipeline Dev → QA → Prod</strong>.</>
+                  : <>Releases each request in SAP (like SE09 → Release). Importing into QA and PRD is done by Basis in STMS — confirm it in the <strong>Dev → QA → Prod Pipeline</strong> tab.</>}
               </div>
 
               <div className="flex justify-between text-xs text-gray-500 dark:text-white/40 mb-1.5">
-                <span>Progress</span>
-                <span>{requests.filter(r => r.released_at).length} / {totalCount} released</span>
+                <span>{L('Progress', 'Progreso')}</span>
+                <span>{requests.filter(r => r.released_at).length} / {totalCount} {L('released', 'liberadas')}</span>
               </div>
               <div className="w-full bg-gray-100 dark:bg-white/10 rounded-full h-2 mb-2">
                 <div className="bg-green-500 h-2 rounded-full transition-all"
@@ -1185,16 +1213,16 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                 <PackageCheckCard key={cid} env={releaseEnv} caseId={cid} settings={settings} ssCtx={ssCtx}
                   suffix={pkgCheckCaseIds.length > 1 ? (projectCases.find(c => c.id === cid)?.title ?? cid) : undefined} />
               ))}
-              <TrToggleRow label="Stop on Error" desc="Stop if a release fails" value={stopOnError} onChange={setStopOnError} />
+              <TrToggleRow label={L('Stop on Error', 'Detener si hay error')} desc={L('Stop if a release fails', 'Detener si falla una liberación')} value={stopOnError} onChange={setStopOnError} />
 
               <button onClick={runImport} disabled={!canRelease || requests.length === 0 || requests.every(r => r.released_at) || !releaseEnv}
                 className="flex items-center gap-2 px-5 py-2.5 text-sm font-semibold bg-green-600 hover:bg-green-700 text-white rounded-xl disabled:opacity-50 transition-colors">
-                <Play size={14} />Release in SAP
+                <Play size={14} />{L('Release in SAP', 'Liberar en SAP')}
               </button>
 
               {totalCount > 0 && (
                 <div className="space-y-2">
-                  <TrSectionLabel>Queue · customizing → workbench</TrSectionLabel>
+                  <TrSectionLabel>{L('Queue · customizing → workbench', 'Cola · customizing → workbench')}</TrSectionLabel>
                   {ordered.map((req, i) => (
                     <TrRequestRow key={req.id} req={req} i={i} showStatus
                       importStates={importStates} caseId={caseId} projectCases={projectCases}
@@ -1203,21 +1231,21 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                 </div>
               )}
 
-              <TrStepNav prev={4} next={6} onStep={setTrStep} nextLabel="See Results →" />
+              <TrStepNav prev={4} next={6} onStep={setTrStep} nextLabel={L('See Results →', 'Ver resultados →')} />
             </TrPanel>
           )}
 
           {/* ── Step 6: Results ────────────────────────────────── */}
           {trStep === 6 && (
-            <TrPanel icon={<CheckCircle2 size={15} />} title="Results"
-              sub={doneCount > 0 ? `Last import ${new Date(requests.find(r => r.applied_at)?.applied_at ?? Date.now()).toLocaleString()}` : 'No imports run yet'}>
+            <TrPanel icon={<CheckCircle2 size={15} />} title={L('Results', 'Resultados')}
+              sub={doneCount > 0 ? `${L('Last import', 'Última importación')} ${new Date(requests.find(r => r.applied_at)?.applied_at ?? Date.now()).toLocaleString()}` : L('No imports run yet', 'Aún no se ha ejecutado ninguna importación')}>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {[
-                  { label: 'Total',      value: totalCount,  color: 'text-blue-600 dark:text-blue-400' },
-                  { label: 'Done',       value: doneCount,   color: 'text-green-600 dark:text-green-400' },
-                  { label: 'Errors',     value: errorCount,  color: errorCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-white/30' },
-                  { label: '% Complete', value: totalCount ? `${Math.round(doneCount / totalCount * 100)}%` : '—', color: 'text-blue-600 dark:text-blue-400' },
+                  { label: L('Total', 'Total'),      value: totalCount,  color: 'text-blue-600 dark:text-blue-400' },
+                  { label: L('Done', 'Hechas'),       value: doneCount,   color: 'text-green-600 dark:text-green-400' },
+                  { label: L('Errors', 'Errores'),     value: errorCount,  color: errorCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-white/30' },
+                  { label: L('% Complete', '% Completado'), value: totalCount ? `${Math.round(doneCount / totalCount * 100)}%` : '—', color: 'text-blue-600 dark:text-blue-400' },
                 ].map(s => (
                   <div key={s.label} className="rounded-xl border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/5 p-3 text-center">
                     <p className={`text-2xl font-bold tabular-nums ${s.color}`}>{s.value}</p>
@@ -1228,7 +1256,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
 
               {requests.filter(r => r.status === 'done').length > 0 && (
                 <>
-                  <TrSectionLabel>Completed ({doneCount})</TrSectionLabel>
+                  <TrSectionLabel>{L('Completed', 'Completadas')} ({doneCount})</TrSectionLabel>
                   <div className="space-y-1.5">
                     {requests.filter(r => r.status === 'done').map(req => (
                       <div key={req.id} className="flex items-center gap-2.5 px-3 py-2 rounded-lg border border-green-500/30 bg-green-500/10">
@@ -1244,7 +1272,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
 
               {errorCount > 0 && (
                 <>
-                  <TrSectionLabel>Errors ({errorCount})</TrSectionLabel>
+                  <TrSectionLabel>{L('Errors', 'Errores')} ({errorCount})</TrSectionLabel>
                   <div className="space-y-1.5">
                     {requests.filter(r => r.status === 'error').map(req => (
                       <div key={req.id} className="flex items-center gap-2.5 px-3 py-2 rounded-lg border border-red-500/30 bg-red-500/10">
@@ -1257,17 +1285,17 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                 </>
               )}
 
-              <TrStepNav prev={5} next={7} onStep={setTrStep} nextLabel="View Logs →" />
+              <TrStepNav prev={5} next={7} onStep={setTrStep} nextLabel={L('View Logs →', 'Ver logs →')} />
             </TrPanel>
           )}
 
           {/* ── Step 7: Logs ───────────────────────────────────── */}
           {trStep === 7 && (
-            <TrPanel icon={<FileText size={15} />} title="Import Logs"
-              sub="Platform events and CTS response detail">
+            <TrPanel icon={<FileText size={15} />} title={L('Import Logs', 'Logs de importación')}
+              sub={L('Platform events and CTS response detail', 'Eventos de la plataforma y detalle de la respuesta CTS')}>
 
               <div className="flex gap-0 border-b border-gray-200 dark:border-white/10 -mt-2 mb-4">
-                {[['platform', 'Import Log'], ['detail', 'CTS Response']].map(([key, label]) => (
+                {[['platform', L('Import Log', 'Log de importación')], ['detail', L('CTS Response', 'Respuesta CTS')]].map(([key, label]) => (
                   <button key={key} onClick={() => setLogTab(key)}
                     className={`px-4 py-2 text-xs font-semibold border-b-2 transition-colors -mb-px
                       ${logTab === key ? 'border-blue-500 text-blue-600 dark:text-blue-400' : 'border-transparent text-gray-500 dark:text-white/30 hover:text-gray-700 dark:hover:text-white/60'}`}>
@@ -1278,7 +1306,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
 
               {logTab === 'platform' && (
                 requests.filter(r => r.import_log || importStates[r.id]?.log?.length).length === 0
-                  ? <p className="text-sm text-gray-500 dark:text-white/40 text-center py-6">No import events yet.</p>
+                  ? <p className="text-sm text-gray-500 dark:text-white/40 text-center py-6">{L('No import events yet.', 'Aún no hay eventos de importación.')}</p>
                   : (
                     <div className="space-y-1 font-mono text-xs max-h-80 overflow-y-auto">
                       {requests.filter(r => r.import_log || importStates[r.id]?.log?.length).map(req => {
@@ -1299,7 +1327,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
 
               {logTab === 'detail' && (
                 requests.filter(r => r.import_result).length === 0
-                  ? <p className="text-sm text-gray-500 dark:text-white/40 text-center py-6">No CTS response data yet.</p>
+                  ? <p className="text-sm text-gray-500 dark:text-white/40 text-center py-6">{L('No CTS response data yet.', 'Aún no hay datos de respuesta CTS.')}</p>
                   : (
                     <div className="space-y-3 max-h-80 overflow-y-auto">
                       {requests.filter(r => r.import_result).map(req => (
@@ -1337,14 +1365,14 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
         const running    = Object.values(importStates).some(st => st?.status === 'importing');
         const fmtAt = d => d ? new Date(d).toLocaleString() : '';
         const STAGES = [
-          { key: 'dev', label: 'Development', short: 'DEV', tone: 'blue',
-            help: `Release each request in ${releaseEnv?.name ?? 'the case SAP system'} (like SE09 → Release).`,
+          { key: 'dev', label: L('Development', 'Desarrollo'), short: 'DEV', tone: 'blue',
+            help: L(`Release each request in ${releaseEnv?.name ?? 'the case SAP system'} (like SE09 → Release).`, `Libera cada orden en ${releaseEnv?.name ?? 'el sistema SAP del caso'} (como SE09 → Liberar).`),
             done: r => !!r.released_at, at: r => r.released_at, ready: () => true },
-          { key: 'qa', label: 'Quality', short: 'QAS', tone: 'amber',
-            help: 'Basis imports the released requests into QA (STMS). Confirm here once they are imported.',
+          { key: 'qa', label: L('Quality', 'Calidad'), short: 'QAS', tone: 'amber',
+            help: L('Basis imports the released requests into QA (STMS). Confirm here once they are imported.', 'Basis importa las órdenes liberadas en QA (STMS). Confírmalo aquí cuando estén importadas.'),
             done: r => !!r.qa_imported_at, at: r => r.qa_imported_at, ready: r => !!r.released_at },
-          { key: 'prd', label: 'Production', short: 'PRD', tone: 'green',
-            help: 'After QA tests, Basis imports into Production (STMS). Confirm here once imported.',
+          { key: 'prd', label: L('Production', 'Producción'), short: 'PRD', tone: 'green',
+            help: L('After QA tests, Basis imports into Production (STMS). Confirm here once imported.', 'Tras las pruebas en QA, Basis importa en Producción (STMS). Confírmalo aquí cuando esté importado.'),
             done: r => !!r.prd_imported_at, at: r => r.prd_imported_at, ready: r => !!r.qa_imported_at },
         ];
         const TONE = {
@@ -1357,10 +1385,10 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
             <div className="bg-white dark:bg-gray-900/60 rounded-2xl border border-gray-200 dark:border-white/10 p-4">
               <div className="flex items-center gap-2 mb-1">
                 <Play size={14} className="text-emerald-600 dark:text-emerald-400" />
-                <span className="font-bold text-gray-900 dark:text-white text-sm">Transport Pipeline</span>
+                <span className="font-bold text-gray-900 dark:text-white text-sm">{L('Transport Pipeline', 'Pipeline de transporte')}</span>
               </div>
               <p className="text-xs text-gray-500 dark:text-white/40">
-                Release in DEV from here; imports into QA and PRD are done by Basis in STMS and confirmed here. The "Transport completed in QA" gate uses the QA confirmation.
+                {L('Release in DEV from here; imports into QA and PRD are done by Basis in STMS and confirmed here. The "Transport completed in QA" gate uses the QA confirmation.', 'Libera en DEV desde aquí; las importaciones en QA y PRD las hace Basis en STMS y se confirman aquí. La compuerta "Transporte completado en QA" usa la confirmación de QA.')}
               </p>
             </div>
 
@@ -1369,7 +1397,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                 suffix={pkgCheckCaseIds.length > 1 ? (projectCases.find(c => c.id === cid)?.title ?? cid) : undefined} />
             ))}
             {sorted.length === 0 ? (
-              <p className="text-sm text-gray-500 dark:text-white/40 text-center py-6">No transport requests for this {caseId ? 'case' : 'project'} yet.</p>
+              <p className="text-sm text-gray-500 dark:text-white/40 text-center py-6">{lang === 'es' ? `Aún no hay órdenes de transporte para ${caseId ? 'este caso' : 'este proyecto'}.` : `No transport requests for this ${caseId ? 'case' : 'project'} yet.`}</p>
             ) : STAGES.map((stage, idx) => {
               const doneN = sorted.filter(stage.done).length;
               const pending = sorted.filter(r => !stage.done(r) && stage.ready(r));
@@ -1384,7 +1412,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-bold text-gray-900 dark:text-white text-sm">{stage.label}</span>
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-current/30">{stage.short}</span>
-                        <span className="text-[10px] text-gray-500 dark:text-white/40">{doneN} / {sorted.length} {stage.key === 'dev' ? 'released' : 'imported'}</span>
+                        <span className="text-[10px] text-gray-500 dark:text-white/40">{doneN} / {sorted.length} {stage.key === 'dev' ? L('released', 'liberadas') : L('imported', 'importadas')}</span>
                       </div>
                       <p className="text-[11px] text-gray-500 dark:text-white/40 mt-0.5">{stage.help}</p>
                     </div>
@@ -1407,14 +1435,14 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                                 : stage.key === 'dev'
                                   ? <button disabled={!canRelease || !releaseEnv || running} onClick={async () => { await releaseOne(req); await loadRequests(); }}
                                       className="px-2 py-0.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold disabled:opacity-40">
-                                      {st?.status === 'importing' ? 'Releasing…' : 'Release'}
+                                      {st?.status === 'importing' ? L('Releasing…', 'Liberando…') : L('Release', 'Liberar')}
                                     </button>
                                   : canAct && canConfirmImports
                                     ? <button onClick={() => markImported([req], stage.key)}
-                                        className="px-2 py-0.5 rounded-lg border border-current/40 font-semibold hover:bg-black/5 dark:hover:bg-white/10">Mark imported</button>
-                                    : <span className="text-gray-400 dark:text-white/25">waiting for {STAGES[idx - 1].short}</span>}
+                                        className="px-2 py-0.5 rounded-lg border border-current/40 font-semibold hover:bg-black/5 dark:hover:bg-white/10">{L('Mark imported', 'Marcar importada')}</button>
+                                    : <span className="text-gray-400 dark:text-white/25">{L('waiting for', 'esperando')} {STAGES[idx - 1].short}</span>}
                               {isDone && stage.key !== 'dev' && canConfirmImports && (
-                                <button onClick={() => markImported([req], stage.key, false)} title="Undo"
+                                <button onClick={() => markImported([req], stage.key, false)} title={L('Undo', 'Deshacer')}
                                   className="ml-1.5 text-gray-400 hover:text-gray-700 dark:hover:text-white/70">↺</button>
                               )}
                             </span>
@@ -1431,16 +1459,16 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                       {stage.key === 'dev'
                         ? <button onClick={runImport} disabled={!canRelease || !releaseEnv || running}
                             className="w-full py-2 text-xs font-semibold rounded-xl text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 flex items-center justify-center gap-1.5">
-                            {running ? <><Loader2 size={11} className="animate-spin" />Releasing…</> : <><Play size={11} />Release all {pending.length} in SAP</>}
+                            {running ? <><Loader2 size={11} className="animate-spin" />{L('Releasing…', 'Liberando…')}</> : <><Play size={11} />{L(`Release all ${pending.length} in SAP`, `Liberar las ${pending.length} en SAP`)}</>}
                           </button>
                         : canConfirmImports && <button onClick={() => markImported(pending, stage.key)}
                             className="w-full py-2 text-xs font-semibold rounded-xl border border-current/40 hover:bg-black/5 dark:hover:bg-white/10">
-                            Mark all {pending.length} imported in {stage.short}
+                            {L(`Mark all ${pending.length} imported in ${stage.short}`, `Marcar las ${pending.length} como importadas en ${stage.short}`)}
                           </button>}
                     </div>
                   )}
                   {stage.key === 'dev' && !releaseEnv && (
-                    <p className="px-4 pb-3 text-[11px] text-amber-700 dark:text-amber-300">No SAP environment configured for this {caseId ? 'case' : 'project'}.</p>
+                    <p className="px-4 pb-3 text-[11px] text-amber-700 dark:text-amber-300">{lang === 'es' ? `No hay ningún entorno SAP configurado para ${caseId ? 'este caso' : 'este proyecto'}.` : `No SAP environment configured for this ${caseId ? 'case' : 'project'}.`}</p>
                   )}
                 </div>
               );
@@ -1450,13 +1478,15 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
               <div className="bg-green-500/10 border border-green-500/30 rounded-2xl p-4 flex items-center gap-3">
                 <CheckCircle2 size={20} className="text-green-600 dark:text-green-400 flex-shrink-0" />
                 <div>
-                  <p className="text-sm font-bold text-green-700 dark:text-green-300">Pipeline complete</p>
-                  <p className="text-xs text-green-700/70 dark:text-green-400/70">All {sorted.length} request{sorted.length > 1 ? 's were' : ' was'} released and imported into QA and Production.</p>
+                  <p className="text-sm font-bold text-green-700 dark:text-green-300">{L('Pipeline complete', 'Pipeline completado')}</p>
+                  <p className="text-xs text-green-700/70 dark:text-green-400/70">{lang === 'es'
+                    ? (sorted.length > 1 ? `Las ${sorted.length} órdenes se liberaron e importaron en QA y Producción.` : `La orden se liberó e importó en QA y Producción.`)
+                    : `All ${sorted.length} request${sorted.length > 1 ? 's were' : ' was'} released and imported into QA and Production.`}</p>
                 </div>
               </div>
             )}
             {released.length > 0 && inQa.length === 0 && (
-              <p className="text-[11px] text-gray-500 dark:text-white/40">Released requests can be imported into QA by Basis (STMS → Import queue of the QA system).</p>
+              <p className="text-[11px] text-gray-500 dark:text-white/40">{L('Released requests can be imported into QA by Basis (STMS → Import queue of the QA system).', 'Basis puede importar las órdenes liberadas en QA (STMS → cola de importación del sistema QA).')}</p>
             )}
           </div>
         );
@@ -1469,12 +1499,14 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
 
           {/* ── Step 1: Packages ───────────────────────────────── */}
           {bpStep === 1 && (
-            <BpPanel icon={<Package size={15} />} title="BCset &amp; Building Block Packages"
-              sub={`${bpTotal} package${bpTotal !== 1 ? 's' : ''} · add the BCsets or building blocks your customer already has`}>
+            <BpPanel icon={<Package size={15} />} title={L('BCset & Building Block Packages', 'Paquetes BCset y Building Block')}
+              sub={lang === 'es' ? `${bpTotal} paquete${bpTotal !== 1 ? 's' : ''} · añade los BCsets o building blocks que ya tiene tu cliente` : `${bpTotal} package${bpTotal !== 1 ? 's' : ''} · add the BCsets or building blocks your customer already has`}>
 
               <div className="p-3 rounded-xl bg-violet-500/10 border border-violet-500/30 text-xs text-violet-700 dark:text-violet-300 space-y-1">
-                <p className="font-semibold flex items-center gap-1.5"><Sparkles size={11} />What are BCsets?</p>
-                <p>BCsets (Business Configuration Sets) are SAP packages that activate groups of customizing settings in one step via transaction <strong>SCPR20</strong>. Building Blocks are predefined configuration templates. Add yours here to track and activate them.</p>
+                <p className="font-semibold flex items-center gap-1.5"><Sparkles size={11} />{L('What are BCsets?', '¿Qué son los BCsets?')}</p>
+                {lang === 'es'
+                  ? <p>Los BCsets (Business Configuration Sets) son paquetes SAP que activan grupos de ajustes de customizing en un solo paso con la transacción <strong>SCPR20</strong>. Los Building Blocks son plantillas de configuración predefinidas. Añade los tuyos aquí para seguirlos y activarlos.</p>
+                  : <p>BCsets (Business Configuration Sets) are SAP packages that activate groups of customizing settings in one step via transaction <strong>SCPR20</strong>. Building Blocks are predefined configuration templates. Add yours here to track and activate them.</p>}
               </div>
 
               {/* Add form */}
@@ -1484,7 +1516,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                   placeholder="SAP_FI_TAXA_GL_001"
                   className="border border-gray-300 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm font-mono bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-violet-400 w-48" />
                 <input value={bpNewDesc} onChange={e => setBpNewDesc(e.target.value)}
-                  placeholder="Description (optional)"
+                  placeholder={L('Description (optional)', 'Descripción (opcional)')}
                   className="flex-1 min-w-[140px] border border-gray-300 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-violet-400" />
                 <select value={bpNewType} onChange={e => setBpNewType(e.target.value)}
                   className="border border-gray-300 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-400">
@@ -1499,18 +1531,18 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                 </select>
                 <button onClick={bpAddSingle} disabled={!bpNewName.trim()}
                   className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-violet-600 hover:bg-violet-700 text-white rounded-lg disabled:opacity-50 transition-colors">
-                  <Plus size={12} />Add
+                  <Plus size={12} />{L('Add', 'Añadir')}
                 </button>
                 <button onClick={() => setBpShowBulk(p => !p)}
                   className="px-3 py-2 text-xs font-semibold border border-gray-300 dark:border-white/15 rounded-lg text-gray-600 dark:text-white/50 hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">
-                  Bulk
+                  {L('Bulk', 'En lote')}
                 </button>
               </div>
 
               {/* Bulk add */}
               {bpShowBulk && (
                 <div className="space-y-2">
-                  <p className="text-xs text-gray-500 dark:text-white/40">One BCset or Building Block name per line. Optionally add a description after a space.</p>
+                  <p className="text-xs text-gray-500 dark:text-white/40">{L('One BCset or Building Block name per line. Optionally add a description after a space.', 'Un nombre de BCset o Building Block por línea. Opcionalmente añade una descripción después de un espacio.')}</p>
                   <textarea value={bpBulkText} onChange={e => setBpBulkText(e.target.value)} rows={4}
                     placeholder={"SAP_FI_TAXA_GL_001 Tax GL config\nSAP_CO_KKAL_001 Cost center accounting\nSAP_HR_PAY_001"}
                     className="w-full border border-gray-300 dark:border-white/15 rounded-lg px-3 py-2 text-sm font-mono bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-violet-400 resize-none" />
@@ -1522,7 +1554,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                     </select>
                     <button onClick={bpAddBulk} disabled={!bpBulkText.trim()}
                       className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-violet-600 hover:bg-violet-700 text-white rounded-lg disabled:opacity-50 transition-colors">
-                      <Plus size={12} />Add {bpBulkText.split('\n').filter(l => l.trim()).length} packages
+                      <Plus size={12} />{L('Add', 'Añadir')} {bpBulkText.split('\n').filter(l => l.trim()).length} {L('packages', 'paquetes')}
                     </button>
                   </div>
                 </div>
@@ -1530,10 +1562,10 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
 
               {/* Package list */}
               {bpPackages.length === 0 ? (
-                <div className="text-center py-8 text-sm text-gray-500 dark:text-white/30">No packages yet. Add BCsets or Building Blocks above.</div>
+                <div className="text-center py-8 text-sm text-gray-500 dark:text-white/30">{L('No packages yet. Add BCsets or Building Blocks above.', 'Aún no hay paquetes. Añade BCsets o Building Blocks arriba.')}</div>
               ) : (
                 <>
-                  <TrSectionLabel>{bpTotal} package{bpTotal !== 1 ? 's' : ''}</TrSectionLabel>
+                  <TrSectionLabel>{bpTotal} {lang === 'es' ? `paquete${bpTotal !== 1 ? 's' : ''}` : `package${bpTotal !== 1 ? 's' : ''}`}</TrSectionLabel>
                   <div className="space-y-2">
                     {bpPackages.map(pkg => {
                       const meta = BP_TYPE_META[pkg.type] ?? BP_TYPE_META.bcset;
@@ -1550,7 +1582,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                               pkg.status === 'done'    ? 'bg-green-500/20 text-green-700 dark:text-green-300' :
                               pkg.status === 'error'   ? 'bg-red-500/20 text-red-700 dark:text-red-300' :
                                                          'bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-white/40'
-                            }`}>{pkg.status}</span>
+                            }`}>{statusLabel(pkg.status, lang)}</span>
                             <button onClick={() => bpDelete(pkg.id)} className="text-gray-400 dark:text-white/20 hover:text-red-400 flex-shrink-0 transition-colors"><Trash2 size={12} /></button>
                           </div>
                         </div>
@@ -1560,20 +1592,20 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                 </>
               )}
 
-              <BpStepNav next={2} onStep={setBpStep} nextLabel="Set Up Activation →" />
+              <BpStepNav next={2} onStep={setBpStep} nextLabel={L('Set Up Activation →', 'Configurar activación →')} />
             </BpPanel>
           )}
 
           {/* ── Step 2: Activate ───────────────────────────────── */}
           {bpStep === 2 && (
-            <BpPanel icon={<Zap size={15} />} title="Activation"
-              sub="Generate activation script or send directly to SAP">
+            <BpPanel icon={<Zap size={15} />} title={L('Activation', 'Activación')}
+              sub={L('Generate activation script or send directly to SAP', 'Genera el script de activación o envíalo directamente a SAP')}>
 
               {/* Activation mode */}
               <div>
-                <TrSectionLabel>Activation Mode</TrSectionLabel>
+                <TrSectionLabel>{L('Activation Mode', 'Modo de activación')}</TrSectionLabel>
                 <div className="flex gap-2">
-                  {[['U', 'Update — keep existing values, add missing'], ['O', 'Overwrite — replace all values']].map(([val, lbl]) => (
+                  {[['U', L('Update — keep existing values, add missing', 'Actualizar — mantiene los valores existentes, añade los que faltan')], ['O', L('Overwrite — replace all values', 'Sobrescribir — reemplaza todos los valores')]].map(([val, lbl]) => (
                     <button key={val} onClick={() => setBpActivateMode(val)}
                       className={`flex-1 py-2.5 px-3 text-xs font-semibold rounded-lg border transition-all text-left
                         ${bpActivateMode === val ? 'border-violet-500 bg-violet-500/20 text-violet-700 dark:text-violet-300' : 'border-gray-300 dark:border-white/15 text-gray-500 dark:text-white/40 hover:border-gray-400 dark:hover:border-white/25'}`}>
@@ -1582,19 +1614,19 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                   ))}
                 </div>
                 <p className="text-xs text-gray-500 dark:text-white/30 mt-2">
-                  <strong className="text-gray-600 dark:text-white/50">U (Update):</strong> adds missing values, skips already-set ones — safe for incremental activation.<br />
-                  <strong className="text-gray-600 dark:text-white/50">O (Overwrite):</strong> replaces all values — use with care, may overwrite customer customizing.
+                  <strong className="text-gray-600 dark:text-white/50">{L('U (Update):', 'U (Actualizar):')}</strong> {L('adds missing values, skips already-set ones — safe for incremental activation.', 'añade los valores que faltan y omite los ya definidos — seguro para una activación incremental.')}<br />
+                  <strong className="text-gray-600 dark:text-white/50">{L('O (Overwrite):', 'O (Sobrescribir):')}</strong> {L('replaces all values — use with care, may overwrite customer customizing.', 'reemplaza todos los valores — úsalo con cuidado, puede sobrescribir el customizing del cliente.')}
                 </p>
               </div>
 
               {/* Target environment (for direct upload) */}
               {sapEnvironments.length > 0 && (
                 <div>
-                  <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mb-1.5">Target Environment (for ADT upload)</label>
+                  <label className="block text-xs font-medium text-gray-600 dark:text-white/50 mb-1.5">{L('Target Environment (for ADT upload)', 'Entorno destino (para subir por ADT)')}</label>
                   <select value={bpActivateEnvId} onChange={e => setBpActivateEnvId(e.target.value)}
                     className="w-full border border-gray-300 dark:border-white/15 rounded-lg px-2.5 py-2 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-400">
-                    <option value="">— Select environment —</option>
-                    {sapEnvironments.map(e => <option key={e.id} value={e.id}>{e.name ?? e.host} ({e.type ?? 'unknown'})</option>)}
+                    <option value="">{L('— Select environment —', '— Selecciona entorno —')}</option>
+                    {sapEnvironments.map(e => <option key={e.id} value={e.id}>{e.name ?? e.host} ({e.type ?? L('unknown', 'desconocido')})</option>)}
                   </select>
                 </div>
               )}
@@ -1603,35 +1635,37 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
               {isCloud && (
                 <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/30 text-xs text-blue-700 dark:text-blue-300 space-y-1">
                   <p className="font-semibold">S/4HANA Cloud — Central Business Configuration (CBC)</p>
-                  <p>BCsets don't exist in S/4HANA Cloud. Use <strong>Central Business Configuration</strong> to activate scope items. The activation script below will include notes for cloud packages.</p>
+                  {lang === 'es'
+                    ? <p>Los BCsets no existen en S/4HANA Cloud. Usa <strong>Central Business Configuration</strong> para activar los scope items. El script de activación de abajo incluirá notas para los paquetes cloud.</p>
+                    : <p>BCsets don't exist in S/4HANA Cloud. Use <strong>Central Business Configuration</strong> to activate scope items. The activation script below will include notes for cloud packages.</p>}
                 </div>
               )}
 
               {/* Generate script */}
               <div className="space-y-3">
-                <TrSectionLabel>ABAP Activation Script</TrSectionLabel>
+                <TrSectionLabel>{L('ABAP Activation Script', 'Script de activación ABAP')}</TrSectionLabel>
                 <div className="p-3 rounded-xl bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 text-xs text-gray-500 dark:text-white/40 space-y-1">
-                  <p>The script calls <code className="text-violet-700 dark:text-violet-300">SCPR_ACTIVATE_IN_CLIENT</code> for each BCset in your list.</p>
-                  <p>Run it in <strong className="text-gray-600 dark:text-white/60">SE38</strong> or upload it via ADT below.</p>
+                  <p>{L('The script calls', 'El script llama a')} <code className="text-violet-700 dark:text-violet-300">SCPR_ACTIVATE_IN_CLIENT</code> {L('for each BCset in your list.', 'para cada BCset de tu lista.')}</p>
+                  <p>{L('Run it in', 'Ejecútalo en')} <strong className="text-gray-600 dark:text-white/60">SE38</strong> {L('or upload it via ADT below.', 'o súbelo por ADT abajo.')}</p>
                 </div>
 
                 <div className="flex gap-2 flex-wrap">
                   <button onClick={bpGenScript}
                     className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-violet-600 hover:bg-violet-700 text-white rounded-lg transition-colors">
-                    <Sparkles size={12} />Generate Script
+                    <Sparkles size={12} />{L('Generate Script', 'Generar script')}
                   </button>
                   {bpScript && (
                     <button onClick={bpCopyScript}
                       className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-violet-500/40 text-violet-700 dark:text-violet-300 hover:bg-violet-500/10 rounded-lg transition-colors">
                       {bpScriptCopied ? <Check size={12} /> : <Copy size={12} />}
-                      {bpScriptCopied ? 'Copied!' : 'Copy Script'}
+                      {bpScriptCopied ? L('Copied!', '¡Copiado!') : L('Copy Script', 'Copiar script')}
                     </button>
                   )}
                   {bpScript && sapEnvironments.length > 0 && (
                     <button onClick={bpUploadToSap} disabled={bpUploading}
                       className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-teal-600 hover:bg-teal-700 text-white rounded-lg disabled:opacity-50 transition-colors">
                       {bpUploading ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
-                      {bpUploading ? 'Uploading…' : 'Upload to SAP via ADT'}
+                      {bpUploading ? L('Uploading…', 'Subiendo…') : L('Upload to SAP via ADT', 'Subir a SAP por ADT')}
                     </button>
                   )}
                 </div>
@@ -1653,7 +1687,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
               {/* Manual tracking */}
               {bpPackages.length > 0 && (
                 <div className="space-y-2">
-                  <TrSectionLabel>Track activation status manually</TrSectionLabel>
+                  <TrSectionLabel>{L('Track activation status manually', 'Seguimiento manual del estado de activación')}</TrSectionLabel>
                   {bpPackages.map(pkg => {
                     const meta = BP_TYPE_META[pkg.type] ?? BP_TYPE_META.bcset;
                     return (
@@ -1667,17 +1701,17 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                           pkg.status === 'done'  ? 'bg-green-500/20 text-green-700 dark:text-green-300' :
                           pkg.status === 'error' ? 'bg-red-500/20 text-red-700 dark:text-red-300' :
                                                    'bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-white/40'
-                        }`}>{pkg.status}</span>
+                        }`}>{statusLabel(pkg.status, lang)}</span>
                         <div className="flex gap-1 flex-shrink-0">
-                          <button onClick={() => bpMarkDone(pkg.id)} title="Mark as activated"
+                          <button onClick={() => bpMarkDone(pkg.id)} title={L('Mark as activated', 'Marcar como activado')}
                             className="w-6 h-6 rounded flex items-center justify-center text-green-500/60 hover:bg-green-500/20 hover:text-green-400 transition-colors">
                             <Check size={11} />
                           </button>
-                          <button onClick={() => bpMarkError(pkg.id)} title="Mark as error"
+                          <button onClick={() => bpMarkError(pkg.id)} title={L('Mark as error', 'Marcar como error')}
                             className="w-6 h-6 rounded flex items-center justify-center text-red-500/60 hover:bg-red-500/20 hover:text-red-400 transition-colors">
                             <XCircle size={11} />
                           </button>
-                          <button onClick={() => bpMarkPending(pkg.id)} title="Reset to pending"
+                          <button onClick={() => bpMarkPending(pkg.id)} title={L('Reset to pending', 'Volver a pendiente')}
                             className="w-6 h-6 rounded flex items-center justify-center text-gray-400 dark:text-white/20 hover:bg-gray-100 dark:hover:bg-white/10 hover:text-gray-700 dark:hover:text-white/50 transition-colors">
                             ↺
                           </button>
@@ -1688,20 +1722,20 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                 </div>
               )}
 
-              <BpStepNav prev={1} next={3} onStep={setBpStep} nextLabel="View Results →" />
+              <BpStepNav prev={1} next={3} onStep={setBpStep} nextLabel={L('View Results →', 'Ver resultados →')} />
             </BpPanel>
           )}
 
           {/* ── Step 3: Results ────────────────────────────────── */}
           {bpStep === 3 && (
-            <BpPanel icon={<CheckCircle2 size={15} />} title="Activation Results"
-              sub={bpDone > 0 ? `${bpDone} of ${bpTotal} activated` : 'No activations recorded yet'}>
+            <BpPanel icon={<CheckCircle2 size={15} />} title={L('Activation Results', 'Resultados de la activación')}
+              sub={bpDone > 0 ? L(`${bpDone} of ${bpTotal} activated`, `${bpDone} de ${bpTotal} activados`) : L('No activations recorded yet', 'Aún no hay activaciones registradas')}>
 
               <div className="grid grid-cols-3 gap-3">
                 {[
-                  { label: 'Total',    value: bpTotal,  color: 'text-violet-600 dark:text-violet-400' },
-                  { label: 'Activated', value: bpDone,   color: 'text-green-600 dark:text-green-400' },
-                  { label: 'Errors',   value: bpErrors, color: bpErrors > 0 ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-white/30' },
+                  { label: L('Total', 'Total'),    value: bpTotal,  color: 'text-violet-600 dark:text-violet-400' },
+                  { label: L('Activated', 'Activados'), value: bpDone,   color: 'text-green-600 dark:text-green-400' },
+                  { label: L('Errors', 'Errores'),   value: bpErrors, color: bpErrors > 0 ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-white/30' },
                 ].map(s => (
                   <div key={s.label} className="rounded-xl border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/5 p-3 text-center">
                     <p className={`text-2xl font-bold tabular-nums ${s.color}`}>{s.value}</p>
@@ -1714,7 +1748,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
                 <>
                   {bpDone > 0 && (
                     <>
-                      <TrSectionLabel>Activated ({bpDone})</TrSectionLabel>
+                      <TrSectionLabel>{L('Activated', 'Activados')} ({bpDone})</TrSectionLabel>
                       <div className="space-y-1.5">
                         {bpPackages.filter(p => p.status === 'done').map(pkg => (
                           <div key={pkg.id} className="flex items-center gap-2.5 px-3 py-2 rounded-lg border border-green-500/30 bg-green-500/10">
@@ -1730,7 +1764,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
 
                   {bpErrors > 0 && (
                     <>
-                      <TrSectionLabel>Errors ({bpErrors})</TrSectionLabel>
+                      <TrSectionLabel>{L('Errors', 'Errores')} ({bpErrors})</TrSectionLabel>
                       <div className="space-y-1.5">
                         {bpPackages.filter(p => p.status === 'error').map(pkg => (
                           <div key={pkg.id} className="flex items-center gap-2.5 px-3 py-2 rounded-lg border border-red-500/30 bg-red-500/10">
@@ -1745,7 +1779,7 @@ export function TransportTab({ caseData, projectData, projectCases = [], auth })
 
                   {bpPackages.filter(p => p.status === 'pending').length > 0 && (
                     <>
-                      <TrSectionLabel>Pending ({bpPackages.filter(p => p.status === 'pending').length})</TrSectionLabel>
+                      <TrSectionLabel>{L('Pending', 'Pendientes')} ({bpPackages.filter(p => p.status === 'pending').length})</TrSectionLabel>
                       <div className="space-y-1.5">
                         {bpPackages.filter(p => p.status === 'pending').map(pkg => (
                           <div key={pkg.id} className="flex items-center gap-2.5 px-3 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/5">

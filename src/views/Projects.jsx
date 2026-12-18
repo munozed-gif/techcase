@@ -34,7 +34,7 @@ import {
   PRIORITY_COLORS, STATUS_COLORS, GATE_CONDITIONS,
 } from "../lib/businessConstants.js";
 import { STATUS_LABEL_KEYS, PRIORITY_LABEL_KEYS, WORK_MODE_LABEL_KEYS, fmt, cap, fmtDate } from "../lib/uiUtils.jsx";
-import { ValidationRulesEditor } from "../components/ValidationRulesPanel.jsx";
+import { ValidationRulesEditor, gateText } from "../components/ValidationRulesPanel.jsx";
 import { usePartnerContext } from "../hooks/usePartnerContext.js";
 import { COMMON_CURRENCIES } from "../lib/costs.js";
 import { ProjectServiceTab } from "../components/ProjectServiceTab.jsx";
@@ -1217,6 +1217,8 @@ const DEFAULT_DOC_TYPES = [
 ];
 
 function ProjectDocsTab({ projectId, auth, createdBy }) {
+  const { lang } = useT();
+  const L = (en, es) => (lang === "es" ? es : en);
   const ssCtx = useSystemSettings();
   const perms = usePermissions(auth);
   const docTypes = ssCtx.settings["catalog_doc_types"] ?? DEFAULT_DOC_TYPES;
@@ -1271,7 +1273,7 @@ function ProjectDocsTab({ projectId, auth, createdBy }) {
       try {
         await saveDocs([...current, ...added]);
       } catch (err) {
-        alert(`Failed to save document records: ${err.message}`);
+        alert(L(`Failed to save document records: ${err.message}`, `No se pudieron guardar los documentos: ${err.message}`));
       }
     }
     setUploading(false);
@@ -1285,7 +1287,7 @@ function ProjectDocsTab({ projectId, auth, createdBy }) {
     try {
       await saveDocs(current.filter(d => d.id !== docId));
     } catch (err) {
-      alert(`Failed to delete document: ${err.message}`);
+      alert(L(`Failed to delete document: ${err.message}`, `No se pudo eliminar el documento: ${err.message}`));
     }
   }
 
@@ -1297,13 +1299,13 @@ function ProjectDocsTab({ projectId, auth, createdBy }) {
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100">Project Documents</h2>
-          <p className="text-sm text-gray-400">{docs.length} document{docs.length !== 1 ? "s" : ""}</p>
+          <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100">{L("Project Documents", "Documentos del proyecto")}</h2>
+          <p className="text-sm text-gray-400">{docs.length} {L(docs.length !== 1 ? "documents" : "document", docs.length !== 1 ? "documentos" : "documento")}</p>
         </div>
         {canEdit && (
           <button onClick={() => setShowUpload(v => !v)}
             className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition-colors">
-            <Upload size={15} /> Upload
+            <Upload size={15} /> {L("Upload", "Subir")}
           </button>
         )}
       </div>
@@ -1311,20 +1313,20 @@ function ProjectDocsTab({ projectId, auth, createdBy }) {
       {/* Upload form */}
       {showUpload && (
         <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-700 rounded-2xl p-5 space-y-3">
-          <p className="text-sm font-semibold text-blue-800 dark:text-blue-300">Upload document(s)</p>
+          <p className="text-sm font-semibold text-blue-800 dark:text-blue-300">{L("Upload document(s)", "Subir documento(s)")}</p>
           <div className="flex gap-3 flex-wrap">
             <div className="flex-1 min-w-[160px]">
-              <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">Document type <span className="text-red-600 dark:text-red-400">*</span></label>
+              <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">{L("Document type", "Tipo de documento")} <span className="text-red-600 dark:text-red-400">*</span></label>
               <select value={uploadType} onChange={e => setUploadType(e.target.value)}
                 className="w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm bg-white dark:bg-gray-700 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-400">
-                <option value="">— Select type —</option>
+                <option value="">{L("— Select type —", "— Selecciona el tipo —")}</option>
                 {docTypes.map(ty => <option key={ty} value={ty}>{ty}</option>)}
               </select>
             </div>
             <div className="flex-1 min-w-[160px]">
-              <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">Label <span className="text-gray-300">(optional)</span></label>
+              <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">{L("Label", "Etiqueta")} <span className="text-gray-300">{L("(optional)", "(opcional)")}</span></label>
               <input value={uploadLabel} onChange={e => setUploadLabel(e.target.value)}
-                placeholder="e.g. MM-PO Flow v2"
+                placeholder={L("e.g. MM-PO Flow v2", "ej. Flujo MM-PO v2")}
                 className="w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm bg-white dark:bg-gray-700 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-400" />
             </div>
           </div>
@@ -1332,11 +1334,11 @@ function ProjectDocsTab({ projectId, auth, createdBy }) {
             <button onClick={() => fileRef.current?.click()} disabled={!uploadType || uploading}
               className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 disabled:opacity-50 transition-colors">
               {uploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-              {uploading ? "Uploading…" : "Select files"}
+              {uploading ? L("Uploading…", "Subiendo…") : L("Select files", "Seleccionar archivos")}
             </button>
             <button onClick={() => { setShowUpload(false); setUploadType(""); setUploadLabel(""); }}
               className="px-4 py-2 text-sm text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors">
-              Cancel
+              {L("Cancel", "Cancelar")}
             </button>
           </div>
           <input ref={fileRef} type="file" multiple className="hidden" onChange={handleUpload} />
@@ -1351,7 +1353,7 @@ function ProjectDocsTab({ projectId, auth, createdBy }) {
               !filter ? "bg-gray-900 text-white border-gray-900 dark:bg-gray-100 dark:text-gray-900"
                       : "border-gray-200 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
             }`}>
-            All ({docs.length})
+            {L("All", "Todos")} ({docs.length})
           </button>
           {typesInUse.map(type => (
             <button key={type} onClick={() => setFilter(f => f === type ? "" : type)}
@@ -1370,11 +1372,11 @@ function ProjectDocsTab({ projectId, auth, createdBy }) {
         <div className="py-16 text-center">
           <FileText size={32} className="text-gray-200 dark:text-gray-600 mx-auto mb-2" />
           <p className="text-sm text-gray-400">
-            {docs.length ? "No documents match this filter." : "No documents uploaded yet."}
+            {docs.length ? L("No documents match this filter.", "Ningún documento coincide con este filtro.") : L("No documents uploaded yet.", "Todavía no hay documentos.")}
           </p>
           {canEdit && !docs.length && (
             <button onClick={() => setShowUpload(true)} className="mt-3 text-sm text-blue-600 hover:underline">
-              Upload the first document
+              {L("Upload the first document", "Subir el primer documento")}
             </button>
           )}
         </div>
@@ -1390,12 +1392,12 @@ function ProjectDocsTab({ projectId, auth, createdBy }) {
                 </div>
                 <p className="text-sm font-medium text-gray-800 dark:text-gray-100 truncate mt-0.5">{doc.name}</p>
                 <p className="text-xs text-gray-400">
-                  {doc.size_kb} KB · {new Date(doc.uploaded_at).toLocaleDateString()}
+                  {doc.size_kb} KB · {new Date(doc.uploaded_at).toLocaleDateString(lang === "es" ? "es" : "en-US")}
                 </p>
               </div>
               <a href={doc.url} target="_blank" rel="noreferrer"
                 className="text-xs text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 font-medium px-2 py-1 rounded hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors flex-shrink-0">
-                View
+                {L("View", "Ver")}
               </a>
               {canEdit && (
                 <button onClick={() => handleDelete(doc.id)} className="text-gray-300 hover:text-red-500 transition-colors flex-shrink-0">
@@ -1466,7 +1468,8 @@ function ConnForm({ f, setF, onTypeChange, onSave, onCancel, isEdit, saving, t }
 }
 
 function ProjectConnectionsTab({ projectId, clientId, auth, createdBy }) {
-  const { t } = useT();
+  const { t, lang } = useT();
+  const L = (en, es) => (lang === "es" ? es : en);
   const perms = usePermissions(auth);
   const { projectConns, clientConns, addConnection, updateConnection, deleteConnection } = useProjectDbConnections(projectId, clientId);
   const [showAdd, setShowAdd] = useState(false);
@@ -1553,7 +1556,7 @@ function ProjectConnectionsTab({ projectId, clientId, auth, createdBy }) {
   const ConnCard = ({ conn, readOnly }) => {
     if (editingId === conn.id) return (
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-blue-300 dark:border-blue-700 p-4 shadow-sm">
-        <p className="text-xs font-semibold text-blue-700 dark:text-blue-300 mb-3">Edit connection</p>
+        <p className="text-xs font-semibold text-blue-700 dark:text-blue-300 mb-3">{L("Edit connection", "Editar conexión")}</p>
         <ConnForm f={editForm} setF={setEditForm} onTypeChange={handleTypeChangeEdit}
           onSave={handleUpdate} onCancel={cancelEdit} isEdit saving={saving} t={t} />
       </div>
@@ -1573,20 +1576,20 @@ function ProjectConnectionsTab({ projectId, clientId, auth, createdBy }) {
     // Key-value grid entries (max 4 to keep 2×2)
     const grid = [];
     if (isVpnType(conn.db_type) && conn.meta) {
-      if (conn.meta.protocol)       grid.push({ k: "Protocol",  v: conn.meta.protocol.toUpperCase() });
-      if (conn.meta.vpn_client)     grid.push({ k: "Client",    v: conn.meta.vpn_client });
+      if (conn.meta.protocol)       grid.push({ k: L("Protocol", "Protocolo"),  v: conn.meta.protocol.toUpperCase() });
+      if (conn.meta.vpn_client)     grid.push({ k: L("Client", "Cliente"),    v: conn.meta.vpn_client });
       if (conn.meta.remote_gateway) grid.push({ k: "Gateway",   v: conn.meta.remote_gateway });
-      if (conn.meta.auth_mode)      grid.push({ k: "Auth",      v: conn.meta.auth_mode });
-      if (conn.username && grid.length < 4) grid.push({ k: "Username", v: conn.username });
+      if (conn.meta.auth_mode)      grid.push({ k: L("Auth", "Autenticación"),      v: conn.meta.auth_mode });
+      if (conn.username && grid.length < 4) grid.push({ k: L("Username", "Usuario"), v: conn.username });
     } else if (isSapType(conn.db_type) && conn.meta) {
-      if (conn.meta.sap_system) grid.push({ k: "System",   v: conn.meta.sap_system });
-      if (conn.meta.client)     grid.push({ k: "Client",   v: conn.meta.client });
+      if (conn.meta.sap_system) grid.push({ k: L("System", "Sistema"),   v: conn.meta.sap_system });
+      if (conn.meta.client)     grid.push({ k: L("Client", "Mandante"),   v: conn.meta.client });
       if (conn.meta.system_id)  grid.push({ k: "SID",      v: conn.meta.system_id });
-      if (conn.username)        grid.push({ k: "Username", v: conn.username });
+      if (conn.username)        grid.push({ k: L("Username", "Usuario"), v: conn.username });
     } else {
-      if (conn.db_name)  grid.push({ k: "Database", v: conn.db_name });
-      if (conn.username) grid.push({ k: "Username", v: conn.username });
-      if (conn.notes)    grid.push({ k: "Notes",    v: conn.notes });
+      if (conn.db_name)  grid.push({ k: L("Database", "Base de datos"), v: conn.db_name });
+      if (conn.username) grid.push({ k: L("Username", "Usuario"), v: conn.username });
+      if (conn.notes)    grid.push({ k: L("Notes", "Notas"),    v: conn.notes });
     }
 
     const kCls = "text-[9.5px] font-semibold uppercase tracking-[0.5px] text-gray-400 dark:text-gray-500";
@@ -1960,7 +1963,7 @@ function ProjectDetail({ project, auth, onBack, onUpdate, onClose, clients = [],
       const slug = (project.title ?? 'project').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 30);
       doc.save(`${slug}_report_${now.toISOString().slice(0,10)}.pdf`);
     } catch (e) {
-      alert('Report generation failed: ' + e.message);
+      alert((lang === 'es' ? 'No se pudo generar el informe: ' : 'Report generation failed: ') + e.message);
     } finally {
       setGeneratingReport(false);
     }
@@ -2048,7 +2051,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
       if (upErr) throw upErr;
       const { data: { publicUrl } } = supabase.storage.from('project-avatars').getPublicUrl(path);
       await onUpdate(project.id, { avatar_url: publicUrl });
-    } catch (err) { alert(`Avatar upload failed: ${err.message}`); }
+    } catch (err) { alert(lang === 'es' ? `No se pudo subir la foto: ${err.message}` : `Avatar upload failed: ${err.message}`); }
     setUploadingAvatar(false);
     e.target.value = '';
   }
@@ -2238,9 +2241,11 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
           <CheckCircle2 size={18} className="text-emerald-500 flex-shrink-0" />
           <div>
             <p className="text-sm font-semibold text-emerald-800">
-              Project created with {importedCasesCount} imported case{importedCasesCount !== 1 ? 's' : ''}
+              {lang === "es"
+                ? `Proyecto creado con ${importedCasesCount} caso${importedCasesCount !== 1 ? 's' : ''} importado${importedCasesCount !== 1 ? 's' : ''}`
+                : `Project created with ${importedCasesCount} imported case${importedCasesCount !== 1 ? 's' : ''}`}
             </p>
-            <p className="text-xs text-emerald-600 mt-0.5">Cases are linked to this project and ready to review below.</p>
+            <p className="text-xs text-emerald-600 mt-0.5">{lang === "es" ? "Los casos están asociados a este proyecto y listos para revisar abajo." : "Cases are linked to this project and ready to review below."}</p>
           </div>
         </div>
       )}
@@ -2260,7 +2265,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                   <button
                     onClick={() => avatarInputRef.current?.click()}
                     disabled={uploadingAvatar}
-                    title="Change project photo"
+                    title={lang === "es" ? "Cambiar foto del proyecto" : "Change project photo"}
                     className="absolute inset-0 rounded-xl bg-black/40 flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity">
                     {uploadingAvatar
                       ? <Loader2 size={16} className="text-white animate-spin" />
@@ -2283,11 +2288,11 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
             </span>
             <button onClick={generateProjectReport} disabled={generatingReport}
               className="flex items-center gap-1.5 text-sm border border-gray-200 text-gray-600 hover:bg-gray-50 rounded-xl px-3 py-1.5 transition-colors disabled:opacity-50">
-              {generatingReport ? <><Loader2 size={13} className="animate-spin" />Generating…</> : <><Download size={13} />Report PDF</>}
+              {generatingReport ? <><Loader2 size={13} className="animate-spin" />{lang === "es" ? "Generando…" : "Generating…"}</> : <><Download size={13} />{lang === "es" ? "Informe PDF" : "Report PDF"}</>}
             </button>
             <button onClick={handleShareLink}
               className={`flex items-center gap-1.5 text-sm border rounded-xl px-3 py-1.5 transition-colors ${shareCopied ? 'border-green-300 bg-green-50 text-green-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
-              {shareCopied ? <><Check size={13} />Copied!</> : <><Link2 size={13} />Share</>}
+              {shareCopied ? <><Check size={13} />{lang === "es" ? "¡Copiado!" : "Copied!"}</> : <><Link2 size={13} />{lang === "es" ? "Compartir" : "Share"}</>}
             </button>
             {canEdit && (
               <button onClick={() => setShowEditWizard(true)}
@@ -2785,7 +2790,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                           email={m.email}
                           extra={mCases.length > 0 && (
                             <span className="text-[10px] text-gray-400">
-                              {t(mCases.length !== 1 ? "count.case_many" : "count.case_one").replace("{n}", mCases.length)} assigned
+                              {t(mCases.length !== 1 ? "count.case_many" : "count.case_one").replace("{n}", mCases.length)} {lang === "es" ? "asignados" : "assigned"}
                             </span>
                           )}
                         />
@@ -2973,16 +2978,16 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                   </button>
                   <button onClick={() => { setShowImportPanel(p => !p); setImportPreview(null); setImportFile(null); setImportError(null); }}
                     className={`text-sm border font-semibold rounded-xl px-4 py-2 flex items-center gap-1.5 transition-colors ${showImportPanel ? 'border-violet-400 text-violet-700 bg-violet-50' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
-                    <Upload size={13} /> Import from doc
+                    <Upload size={13} /> {lang === "es" ? "Importar de documento" : "Import from doc"}
                   </button>
                   <button onClick={() => setShowTemplateModal(true)}
                     className="text-sm border border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100 font-semibold rounded-xl px-4 py-2 flex items-center gap-1.5 transition-colors">
-                    <LayoutTemplate size={13} /> Apply Template
+                    <LayoutTemplate size={13} /> {lang === "es" ? "Aplicar plantilla" : "Apply Template"}
                   </button>
                   {perms.can("save_as_template") && projCases.length > 0 && (
                     <button onClick={() => setShowSaveTmplModal(true)}
                       className="text-sm border border-gray-200 text-gray-600 hover:bg-gray-50 rounded-xl px-4 py-2 flex items-center gap-1.5 transition-colors">
-                      <Copy size={13} /> Save as Template
+                      <Copy size={13} /> {lang === "es" ? "Guardar como plantilla" : "Save as Template"}
                     </button>
                   )}
                   {projCases.length > 0 && (
@@ -2993,7 +2998,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                   )}
                   <button onClick={() => setShowCreateCase(true)}
                     className="text-sm bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl px-4 py-2">
-                    + New Case
+                    + {lang === "es" ? "Nuevo caso" : "New Case"}
                   </button>
                 </div>
               )}
@@ -3005,13 +3010,13 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                 <div className="bg-violet-600 px-4 py-3 flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Upload size={14} className="text-white" />
-                    <span className="text-sm font-bold text-white">Import Cases from Document</span>
+                    <span className="text-sm font-bold text-white">{lang === "es" ? "Importar casos desde un documento" : "Import Cases from Document"}</span>
                   </div>
                   <button onClick={() => setShowImportPanel(false)} className="text-violet-800 dark:text-violet-200 hover:text-white"><X size={15} /></button>
                 </div>
                 {!importPreview ? (
                   <div className="bg-white p-5">
-                    <p className="text-xs text-gray-500 mb-3">Upload a project plan (PDF, DOCX, TXT, CSV). The AI will extract cases and show them for review before creating anything.</p>
+                    <p className="text-xs text-gray-500 mb-3">{lang === "es" ? "Sube un plan de proyecto (PDF, DOCX, TXT, CSV). La IA extraerá los casos y te los mostrará para revisarlos antes de crear nada." : "Upload a project plan (PDF, DOCX, TXT, CSV). The AI will extract cases and show them for review before creating anything."}</p>
                     <div
                       className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center cursor-pointer hover:border-violet-400 hover:bg-violet-50 transition-colors"
                       onClick={() => importFileRef.current?.click()}
@@ -3020,22 +3025,22 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                       <Upload size={24} className="mx-auto text-gray-400 mb-2" />
                       {importFile
                         ? <p className="text-sm font-semibold text-violet-700">{importFile.name}</p>
-                        : <><p className="text-sm font-medium text-gray-600">Drop a file or click to browse</p><p className="text-xs text-gray-400 mt-1">PDF, DOCX, TXT, CSV — max 10 MB</p></>}
+                        : <><p className="text-sm font-medium text-gray-600">{lang === "es" ? "Suelta un archivo o haz clic para buscarlo" : "Drop a file or click to browse"}</p><p className="text-xs text-gray-400 mt-1">PDF, DOCX, TXT, CSV — {lang === "es" ? "máx." : "max"} 10 MB</p></>}
                       <input ref={importFileRef} type="file" accept=".pdf,.docx,.txt,.csv,.md" className="hidden"
                         onChange={e => { const f = e.target.files?.[0]; if (f) setImportFile(f); e.target.value = ''; }} />
                     </div>
                     {importError && <p className="mt-3 text-xs text-red-600">{importError}</p>}
                     <button onClick={handleImportExtract} disabled={!importFile || extractingImport}
                       className="mt-4 w-full py-2.5 bg-violet-600 text-white text-sm font-semibold rounded-xl hover:bg-violet-700 disabled:opacity-50 flex items-center justify-center gap-2 transition-colors">
-                      {extractingImport ? <><Spinner size={13} /> Extracting cases…</> : <><Sparkles size={13} /> Extract Cases</>}
+                      {extractingImport ? <><Spinner size={13} /> {lang === "es" ? "Extrayendo casos…" : "Extracting cases…"}</> : <><Sparkles size={13} /> {lang === "es" ? "Extraer casos" : "Extract Cases"}</>}
                     </button>
                   </div>
                 ) : (
                   <div>
                     <div className="bg-white divide-y divide-gray-100">
                       <div className="px-4 py-2 flex items-center gap-2 bg-gray-50 border-b border-gray-200">
-                        <span className="text-xs font-semibold text-gray-500">{importPreview.filter(c => c._selected).length} of {importPreview.length} cases selected</span>
-                        <button onClick={() => setImportPreview(null)} className="ml-auto text-xs text-gray-400 hover:text-gray-600 underline">← change file</button>
+                        <span className="text-xs font-semibold text-gray-500">{importPreview.filter(c => c._selected).length} {lang === "es" ? "de" : "of"} {importPreview.length} {lang === "es" ? "casos seleccionados" : "cases selected"}</span>
+                        <button onClick={() => setImportPreview(null)} className="ml-auto text-xs text-gray-400 hover:text-gray-600 underline">← {lang === "es" ? "cambiar archivo" : "change file"}</button>
                       </div>
                       {importPreview.map((c, idx) => (
                         <div key={idx} className={`flex items-start gap-3 px-4 py-3 transition-colors ${c._selected ? '' : 'opacity-50 bg-gray-50'}`}>
@@ -3059,15 +3064,15 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                     </div>
                     {importError && <div className="px-4 py-2 bg-red-50"><p className="text-xs text-red-600">{importError}</p></div>}
                     <div className="bg-gray-50 px-4 py-3 flex items-center justify-between border-t border-gray-200">
-                      <span className="text-xs text-gray-500">{importPreview.filter(c => c._selected).length} cases will be created in this project</span>
+                      <span className="text-xs text-gray-500">{importPreview.filter(c => c._selected).length} {lang === "es" ? "casos se crearán en este proyecto" : "cases will be created in this project"}</span>
                       <div className="flex gap-2">
                         <button onClick={() => { setImportPreview(null); setImportFile(null); }}
                           className="px-3 py-1.5 text-xs font-semibold text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-100 transition-colors">
-                          Discard
+                          {lang === "es" ? "Descartar" : "Discard"}
                         </button>
                         <button onClick={handleImportConfirm} disabled={confirmingImport || !importPreview.some(c => c._selected)}
                           className="px-4 py-1.5 text-xs font-semibold bg-violet-600 text-white rounded-lg hover:bg-violet-700 disabled:opacity-50 flex items-center gap-1.5 transition-colors">
-                          {confirmingImport ? <><Spinner size={10} /> Creating…</> : <><Check size={12} /> Create {importPreview.filter(c => c._selected).length} Cases</>}
+                          {confirmingImport ? <><Spinner size={10} /> {lang === "es" ? "Creando…" : "Creating…"}</> : <><Check size={12} /> {lang === "es" ? `Crear ${importPreview.filter(c => c._selected).length} casos` : `Create ${importPreview.filter(c => c._selected).length} Cases`}</>}
                         </button>
                       </div>
                     </div>
@@ -3273,8 +3278,8 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
             <div className="flex items-start gap-3 bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-800">
               <AlertTriangle size={18} className="shrink-0 mt-0.5 text-amber-500" />
               <div>
-                <p className="font-semibold">{t("project.lifecycle_no_default_title") || "Default lifecycle not configured"}</p>
-                <p className="text-amber-700 mt-0.5">{t("project.lifecycle_no_default_msg") || "No default lifecycle has been set. Go to System Settings → Lifecycle to configure a default."}</p>
+                <p className="font-semibold">{lang === "es" ? "Ciclo de vida predeterminado no configurado" : "Default lifecycle not configured"}</p>
+                <p className="text-amber-700 mt-0.5">{lang === "es" ? "No hay un ciclo de vida predeterminado. Ve a Configuración → Ciclo de vida para definirlo." : "No default lifecycle has been set. Go to System Settings → Lifecycle to configure a default."}</p>
               </div>
             </div>
           );
@@ -3358,7 +3363,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                                 {enabledConds.length > 0 ? (
                                   <div className="space-y-1.5">
                                     <p className="text-[9px] font-bold uppercase tracking-wide flex items-center gap-1" style={{ color: s.color + "bb" }}>
-                                      <Lock size={8} /> Entry gates ({enabledConds.length})
+                                      <Lock size={8} /> {lang === "es" ? "Requisitos de entrada" : "Entry gates"} ({enabledConds.length})
                                     </p>
                                     {enabledConds.map(c => {
                                       const def = GATE_CONDITIONS.find(g => g.key === c.key);
@@ -3368,9 +3373,9 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                                           <div className="mt-[3px] w-1.5 h-1.5 rounded-full flex-shrink-0"
                                             style={{ background: isBlock ? "#ef4444" : "#f59e0b" }} />
                                           <div className="min-w-0 flex-1">
-                                            <p className="text-[10px] leading-tight" style={{ color: s.color + "cc" }}>{def?.label ?? c.key}</p>
+                                            <p className="text-[10px] leading-tight" style={{ color: s.color + "cc" }}>{gateText(def, lang).label ?? c.key}</p>
                                             <span className={`text-[9px] font-bold uppercase tracking-wide ${isBlock ? "text-red-500" : "text-amber-500"}`}>
-                                              {isBlock ? "block" : "warn"}
+                                              {lang === "es" ? (isBlock ? "bloquea" : "advierte") : (isBlock ? "block" : "warn")}
                                             </span>
                                           </div>
                                         </div>
@@ -3378,7 +3383,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                                     })}
                                   </div>
                                 ) : (
-                                  <p className="text-[10px] italic mt-1" style={{ color: s.color + "66" }}>No entry gates</p>
+                                  <p className="text-[10px] italic mt-1" style={{ color: s.color + "66" }}>{lang === "es" ? "Sin requisitos de entrada" : "No entry gates"}</p>
                                 )}
                               </div>
                             </div>
@@ -3407,7 +3412,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                                 <span className="text-xs font-bold truncate" style={{ color: s.color }}>{s.label}</span>
                               </div>
                               <div className="px-3 py-2.5 relative z-10">
-                                <span className="text-[9px] font-bold uppercase tracking-wide" style={{ color: s.color + "99" }}>Terminal</span>
+                                <span className="text-[9px] font-bold uppercase tracking-wide" style={{ color: s.color + "99" }}>{lang === "es" ? "Final" : "Terminal"}</span>
                               </div>
                             </div>
                           ); })}
@@ -3452,8 +3457,8 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
         {tab.id === "spec_gen" && canEdit && (
           <div className="space-y-5">
             <div>
-              <p className="text-sm font-semibold text-gray-800 mb-1">Spec Generation Template</p>
-              <p className="text-sm text-gray-500">Choose which spec gen pipeline template is used for cases in this project.</p>
+              <p className="text-sm font-semibold text-gray-800 mb-1">{lang === "es" ? "Plantilla de generación de specs" : "Spec Generation Template"}</p>
+              <p className="text-sm text-gray-500">{lang === "es" ? "Elige qué plantilla del pipeline de generación de specs usan los casos de este proyecto." : "Choose which spec gen pipeline template is used for cases in this project."}</p>
             </div>
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -3464,7 +3469,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                   <button key={tmpl.key} onClick={() => setProjSgPreset(tmpl.key)}
                     className={`text-left p-3 rounded-xl border-2 transition-all ${isSelected ? "border-[#1A4B8C] bg-blue-50" : "border-gray-200 bg-white hover:border-blue-200"}`}>
                     <p className="font-semibold text-sm text-gray-900">{tmpl.name}</p>
-                    <p className="text-xs text-gray-500 mt-0.5">{tmpl.description || `${enabledCnt} nodes enabled`}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">{tmpl.description || (lang === "es" ? `${enabledCnt} nodos activos` : `${enabledCnt} nodes enabled`)}</p>
                   </button>
                 );
               })}
@@ -3479,7 +3484,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
             <div className="flex justify-end pt-2 border-t border-gray-100">
               <button onClick={handleSaveProjSg} disabled={savingProjSg}
                 className="px-4 py-2 bg-[#1A4B8C] text-white text-sm font-semibold rounded-xl hover:bg-blue-900 disabled:opacity-50">
-                {savingProjSg ? t("state.saving") : "Save"}
+                {savingProjSg ? t("state.saving") : (lang === "es" ? "Guardar" : "Save")}
               </button>
             </div>
           </div>

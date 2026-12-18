@@ -59,6 +59,9 @@ const GATE_ES = {
   func_test_phase_complete: ['Fase de Prueba funcional completa', 'Todas las actividades de la fase de Prueba funcional están completadas'],
   user_test_phase_complete: ['Fase de Prueba de usuario completa', 'Todas las actividades de la fase de Prueba de usuario están completadas'],
 };
+/** Label / description of a stage-gate condition in the user's language. */
+export const gateText = (def, lang) => (lang === 'es' && def ? { label: GATE_ES[def.key]?.[0] ?? def.label, description: GATE_ES[def.key]?.[1] ?? def.description } : { label: def?.label, description: def?.description });
+
 function useVrText() {
   const { lang } = useT();
   const es = lang === 'es';

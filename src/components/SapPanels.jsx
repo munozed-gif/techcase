@@ -447,6 +447,8 @@ function looksLikeBtpAbapCloud(env) {
 }
 
 function BtpPresetButton({ env, onApply }) {
+  const { lang } = useT();
+  const L = (en, es) => (lang === 'es' ? es : en);
   const [confirming, setConfirming] = useState(false);
   const isBtp = looksLikeBtpAbapCloud(env);
   const apply = () => { setConfirming(false); onApply(); };
@@ -454,24 +456,33 @@ function BtpPresetButton({ env, onApply }) {
     <div className="space-y-2">
       <button onClick={() => (isBtp ? apply() : setConfirming(c => !c))}
         className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-blue-200 text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:text-blue-300 dark:hover:bg-blue-900/20 rounded-xl transition-colors">
-        <Sparkles size={11} />Apply ABAP Cloud (BTP) preset
+        <Sparkles size={11} />{L('Apply ABAP Cloud (BTP) preset', 'Aplicar preajuste ABAP Cloud (BTP)')}
       </button>
       {confirming && (
         <div className="rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-3 py-2.5 space-y-2">
           <p className="text-xs text-amber-800 dark:text-amber-200 flex items-start gap-1.5">
             <AlertTriangle size={13} className="flex-shrink-0 mt-0.5" />
+            {lang === 'es' ? (
+            <span>
+              <strong>{env?.name || 'Este entorno'}</strong> parece un sistema SAP <strong>on-premise</strong>
+              {env?.host ? <> (<span className="font-mono">{String(env.host).replace(/^https?:\/\//, '')}</span>)</> : null}, no SAP BTP ABAP Cloud.
+              El preajuste cambia los dominios, elementos de datos, tablas y estructuras a rutas CDS (DDLS), que los sistemas on-premise
+              (S/4HANA, ECC, NetWeaver, la prueba A4H) rechazan — las implementaciones de esos objetos fallarían.
+            </span>
+            ) : (
             <span>
               <strong>{env?.name || 'This environment'}</strong> looks like an <strong>on-premise</strong> SAP system
               {env?.host ? <> (<span className="font-mono">{String(env.host).replace(/^https?:\/\//, '')}</span>)</> : null}, not SAP BTP ABAP Cloud.
               The preset switches domains, data elements, tables and structures to CDS (DDLS) paths, which on-premise systems
               (S/4HANA, ECC, NetWeaver, the A4H trial) reject — implementations of those objects would fail.
             </span>
+            )}
           </p>
           <div className="flex gap-2">
             <button onClick={() => setConfirming(false)}
-              className="px-3 py-1 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white">Keep classic paths</button>
+              className="px-3 py-1 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white">{L('Keep classic paths', 'Mantener rutas clásicas')}</button>
             <button onClick={apply}
-              className="px-3 py-1 text-xs font-semibold rounded-lg border border-amber-400 dark:border-amber-500/50 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/15">Apply anyway</button>
+              className="px-3 py-1 text-xs font-semibold rounded-lg border border-amber-400 dark:border-amber-500/50 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/15">{L('Apply anyway', 'Aplicar de todos modos')}</button>
           </div>
         </div>
       )}
@@ -1609,38 +1620,41 @@ async function sapWriteSource(config, objectType, objectName, source, transportR
 // SAP INTEGRATION PANEL (ClientProfileView tab)
 // ============================================================
 const SAP_ENV_TYPE_META = {
-  dev: { label: 'Development (DEV)', color: 'bg-blue-100 text-blue-700' },
-  qas: { label: 'Quality (QAS)',     color: 'bg-amber-100 text-amber-700' },
-  prd: { label: 'Production (PRD)', color: 'bg-red-100 text-red-700' },
-  snd: { label: 'Sandbox (SND)',    color: 'bg-green-100 text-green-700' },
+  dev: { label: 'Development (DEV)', labelEs: 'Desarrollo (DEV)', color: 'bg-blue-100 text-blue-700' },
+  qas: { label: 'Quality (QAS)',     labelEs: 'Calidad (QAS)',     color: 'bg-amber-100 text-amber-700' },
+  prd: { label: 'Production (PRD)', labelEs: 'Producción (PRD)',  color: 'bg-red-100 text-red-700' },
+  snd: { label: 'Sandbox (SND)',    labelEs: 'Sandbox (SND)',     color: 'bg-green-100 text-green-700' },
 };
+const envTypeLabel = (meta, lang) => (lang === 'es' ? (meta?.labelEs ?? meta?.label) : meta?.label);
 
 // Environment form → "Transport defaults": optional env.transportDefaults, the starting values of the
 // Transport tab when this environment is selected (empty = TRANSPORT_ENV_DEFAULTS). Saved with the environment.
 function EnvTransportDefaults({ env, canEdit, onChange }) {
+  const { lang } = useT();
+  const L = (en, es) => (lang === 'es' ? es : en);
   const [open, setOpen] = useState(false);
   const td = { ...TRANSPORT_ENV_DEFAULTS, ...(env.transportDefaults ?? {}) };
   const set = (k, v) => onChange({ ...td, [k]: v });
   const selCls = "w-full border border-gray-200 dark:border-gray-600 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400 disabled:bg-gray-50 dark:disabled:bg-gray-800 bg-white dark:bg-gray-700 dark:text-gray-100";
   const rows = [
-    { k: 'mode', label: 'Transport mode', desc: 'External = between systems; internal = between clients of the same system.', opts: [['external', 'External (different systems)'], ['internal', 'Internal (same system)']] },
-    { k: 'stopOnError', label: 'Stop on error', desc: 'Pause the import / release sequence when a transport fails.', opts: [['true', 'Yes'], ['false', 'No']] },
-    { k: 'type', label: 'Request type', desc: 'Type preselected when a transport request is added by hand.', opts: [['workbench', 'Workbench'], ['customizing', 'Customizing']] },
-    { k: 'bcsetTarget', label: 'BC set target', desc: 'System type preselected for a new BC set / building block.', opts: [['ecc', 'SAP ECC'], ['s4_onprem', 'S/4HANA On-Prem'], ['s4_cloud', 'S/4HANA Cloud']] },
-    { k: 'activate', label: 'BC set activation', desc: 'U = update (keep existing values), O = overwrite all values.', opts: [['U', 'U — Update'], ['O', 'O — Overwrite']] },
+    { k: 'mode', label: L('Transport mode', 'Modo de transporte'), desc: L('External = between systems; internal = between clients of the same system.', 'Externo = entre sistemas; interno = entre mandantes del mismo sistema.'), opts: [['external', L('External (different systems)', 'Externo (sistemas distintos)')], ['internal', L('Internal (same system)', 'Interno (mismo sistema)')]] },
+    { k: 'stopOnError', label: L('Stop on error', 'Detener si hay error'), desc: L('Pause the import / release sequence when a transport fails.', 'Pausa la secuencia de importación / liberación cuando falla una orden de transporte.'), opts: [['true', L('Yes', 'Sí')], ['false', 'No']] },
+    { k: 'type', label: L('Request type', 'Tipo de orden'), desc: L('Type preselected when a transport request is added by hand.', 'Tipo preseleccionado al agregar una orden de transporte a mano.'), opts: [['workbench', 'Workbench'], ['customizing', 'Customizing']] },
+    { k: 'bcsetTarget', label: L('BC set target', 'Destino del BC set'), desc: L('System type preselected for a new BC set / building block.', 'Tipo de sistema preseleccionado para un nuevo BC set / building block.'), opts: [['ecc', 'SAP ECC'], ['s4_onprem', 'S/4HANA On-Prem'], ['s4_cloud', 'S/4HANA Cloud']] },
+    { k: 'activate', label: L('BC set activation', 'Activación del BC set'), desc: L('U = update (keep existing values), O = overwrite all values.', 'U = actualizar (conserva los valores existentes), O = sobrescribir todos los valores.'), opts: [['U', L('U — Update', 'U — Actualizar')], ['O', L('O — Overwrite', 'O — Sobrescribir')]] },
   ];
   return (
     <div className="border-t border-gray-100 dark:border-gray-700 pt-3">
       <button type="button" onClick={() => setOpen(o => !o)} className="flex items-center gap-2 w-full text-left group">
         <ChevronRight size={12} className={`text-gray-400 transition-transform ${open ? 'rotate-90' : ''}`} />
-        <span className="text-xs font-semibold text-gray-400 uppercase tracking-wide group-hover:text-gray-600 dark:group-hover:text-gray-300">Transport defaults</span>
+        <span className="text-xs font-semibold text-gray-400 uppercase tracking-wide group-hover:text-gray-600 dark:group-hover:text-gray-300">{L('Transport defaults', 'Valores predeterminados de transporte')}</span>
         {env.transportDefaults && (
-          <span className="ml-auto text-[10px] bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 px-2 py-0.5 rounded-full">custom</span>
+          <span className="ml-auto text-[10px] bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 px-2 py-0.5 rounded-full">{L('custom', 'personalizado')}</span>
         )}
       </button>
       {open && (
         <div className="mt-3 space-y-2">
-          <p className="text-xs text-gray-400 leading-snug">Starting values of the Transport tab when this environment is selected. Saved with the environment.</p>
+          <p className="text-xs text-gray-400 leading-snug">{L('Starting values of the Transport tab when this environment is selected. Saved with the environment.', 'Valores iniciales de la pestaña Transporte cuando se selecciona este entorno. Se guardan con el entorno.')}</p>
           {rows.map(({ k, label, desc, opts }) => (
             <div key={k} className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
               <div>
@@ -1655,7 +1669,7 @@ function EnvTransportDefaults({ env, canEdit, onChange }) {
           ))}
           {env.transportDefaults && canEdit && (
             <button type="button" onClick={() => onChange(undefined)} className="text-xs text-red-600 dark:text-red-400 hover:text-red-600">
-              Use the standard defaults
+              {L('Use the standard defaults', 'Usar los valores estándar')}
             </button>
           )}
         </div>
@@ -2402,6 +2416,8 @@ function SapIntegrationPanel({ clientId, auth, editable = null }) {
 
 // Per-environment override form — manages its own draft state
 function EnvOverrideForm({ env, override, onSave, onClear }) {
+  const { lang } = useT();
+  const L = (en, es) => (lang === 'es' ? es : en);
   const [draft, setDraft] = useState(() => ({
     mcp_type:      override.mcp_type      ?? '',
     adt_mcp_url:   override.adt_mcp_url   ?? '',
@@ -2425,16 +2441,16 @@ function EnvOverrideForm({ env, override, onSave, onClear }) {
   return (
     <div className="px-4 pb-4 pt-3 bg-amber-50/30 dark:bg-amber-900/10 border-t border-amber-100 dark:border-amber-800 space-y-3">
       <p className="text-xs text-amber-700 dark:text-amber-400 font-medium flex items-center gap-1.5">
-        Project overrides — leave blank to use the customer environment default.
-        {hasAnyOverride && <span className="ml-auto text-amber-700 bg-amber-100 dark:bg-amber-800 dark:text-amber-300 px-1.5 py-0.5 rounded text-[10px] font-semibold">Overrides active</span>}
+        {L('Project overrides — leave blank to use the customer environment default.', 'Ajustes del proyecto — déjalo en blanco para usar el valor del entorno del cliente.')}
+        {hasAnyOverride && <span className="ml-auto text-amber-700 bg-amber-100 dark:bg-amber-800 dark:text-amber-300 px-1.5 py-0.5 rounded text-[10px] font-semibold">{L('Overrides active', 'Ajustes activos')}</span>}
       </p>
 
       {/* MCP Server Type */}
       <div className="space-y-1.5">
-        <label className="block text-xs font-medium text-gray-600 dark:text-gray-400">MCP Server Type</label>
+        <label className="block text-xs font-medium text-gray-600 dark:text-gray-400">{L('MCP Server Type', 'Tipo de servidor MCP')}</label>
         <div className="flex gap-2 flex-wrap">
           {[
-            { value: '', label: `Default (${env.mcp_type ?? 'custom'})` },
+            { value: '', label: `${L('Default', 'Predeterminado')} (${env.mcp_type ?? 'custom'})` },
             { value: 'custom', label: 'Custom SAP-MCP' },
             { value: 'abap-adt-both', label: 'ABAP ADT Community' },
           ].map(opt => (
@@ -2458,7 +2474,7 @@ function EnvOverrideForm({ env, override, onSave, onClear }) {
               const { data } = await supabase.from('system_settings').select('value').eq('key', 'adt_bridge_tunnel_url').maybeSingle();
               if (data?.value) f('adt_mcp_url', data.value.trim().replace(/\/$/, ''));
             } catch {}
-          }} className="shrink-0 p-1.5 rounded-lg border border-gray-200 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500 transition-colors" title="Fetch latest from Supabase registry">
+          }} className="shrink-0 p-1.5 rounded-lg border border-gray-200 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500 transition-colors" title={L('Fetch latest from Supabase registry', 'Obtener la última desde el registro de Supabase')}>
             <RefreshCw size={12} />
           </button>
         </div>
@@ -2466,12 +2482,12 @@ function EnvOverrideForm({ env, override, onSave, onClear }) {
 
       {/* VPN Mode */}
       <div className="space-y-1">
-        <label className="block text-xs font-medium text-gray-600 dark:text-gray-400">VPN Mode</label>
+        <label className="block text-xs font-medium text-gray-600 dark:text-gray-400">{L('VPN Mode', 'Modo VPN')}</label>
         <div className="flex gap-2 flex-wrap">
           {[
-            { value: '', label: `Default (${env.vpn_mode ?? 'platform'})` },
-            { value: 'platform', label: 'Platform VPN' },
-            { value: 'user', label: 'User VPN' },
+            { value: '', label: `${L('Default', 'Predeterminado')} (${env.vpn_mode ?? 'platform'})` },
+            { value: 'platform', label: L('Platform VPN', 'VPN de la plataforma') },
+            { value: 'user', label: L('User VPN', 'VPN del usuario') },
           ].map(opt => (
             <label key={opt.value} className={`flex items-center gap-1.5 border rounded-lg px-2.5 py-1.5 cursor-pointer text-xs transition-colors ${draft.vpn_mode === opt.value ? 'border-blue-400 bg-blue-50 dark:bg-blue-900/20' : 'border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 hover:border-gray-300'}`}>
               <input type="radio" checked={draft.vpn_mode === opt.value} onChange={() => f('vpn_mode', opt.value)} className="accent-blue-500" />
@@ -2483,7 +2499,7 @@ function EnvOverrideForm({ env, override, onSave, onClear }) {
 
       {/* VM MCP Server URL */}
       <div>
-        <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">VM MCP Server URL <span className="font-normal text-gray-400">(port 3100)</span></label>
+        <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{L('VM MCP Server URL', 'URL del servidor MCP de la VM')} <span className="font-normal text-gray-400">{L('(port 3100)', '(puerto 3100)')}</span></label>
         <input value={draft.mcp_server_url} onChange={e => f('mcp_server_url', e.target.value)}
           placeholder={env.mcp_server_url || 'https://your-vm.trycloudflare.com'}
           className="w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 bg-white dark:bg-gray-700 dark:text-gray-100" />
@@ -2491,28 +2507,29 @@ function EnvOverrideForm({ env, override, onSave, onClear }) {
 
       {/* SAP user: not overridable here (passwords are stored server-side per environment). */}
       <p className="text-[11px] text-gray-500 dark:text-gray-400">
-        The SAP user and password come from the environment. To use a different SAP user, add it as its own environment.
+        {L('The SAP user and password come from the environment. To use a different SAP user, add it as its own environment.', 'El usuario y la contraseña de SAP vienen del entorno. Para usar otro usuario SAP, agrégalo como un entorno propio.')}
       </p>
 
       {/* Actions */}
       <div className="flex items-center gap-3 pt-1">
         <button onClick={handleSave} disabled={saving}
           className="px-3 py-1.5 text-xs font-semibold bg-blue-600 text-white rounded-xl hover:bg-blue-700 disabled:opacity-50 transition-colors">
-          {saving ? 'Saving…' : 'Save overrides'}
+          {saving ? L('Saving…', 'Guardando…') : L('Save overrides', 'Guardar ajustes')}
         </button>
         {hasAnyOverride && (
           <button onClick={onClear} className="text-xs text-gray-400 hover:text-red-500 transition-colors">
-            Clear all overrides
+            {L('Clear all overrides', 'Quitar todos los ajustes')}
           </button>
         )}
-        {saved && <span className="text-xs text-green-600 font-medium flex items-center gap-1"><CheckCircle2 size={11} />Saved</span>}
+        {saved && <span className="text-xs text-green-600 font-medium flex items-center gap-1"><CheckCircle2 size={11} />{L('Saved', 'Guardado')}</span>}
       </div>
     </div>
   );
 }
 
 function ProjectSapEnvPanel({ projectId, clientId, auth, partnerManage = false }) {
-  const { t } = useT();
+  const { t, lang } = useT();
+  const L = (en, es) => (lang === 'es' ? es : en);
   const ssCtx = useSystemSettings();
   const [standardsOpen, setStandardsOpen] = useState(false);
   const [expandedEnvId, setExpandedEnvId] = useState(null);
@@ -2612,15 +2629,15 @@ function ProjectSapEnvPanel({ projectId, clientId, auth, partnerManage = false }
           <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
             <Zap size={16} className="text-blue-600" />{t('sap.live_check_label')}
           </h3>
-          <p className="text-xs text-gray-400 mt-0.5">Override the client-level live check default for this project only.</p>
+          <p className="text-xs text-gray-400 mt-0.5">{L('Override the client-level live check default for this project only.', 'Cambia el valor predeterminado del cliente para la verificación en vivo solo en este proyecto.')}</p>
         </div>
         {clientAllowsProjectOverride ? (
           <>
             <div className="flex gap-2">
               {[
-                { val: null,  label: 'Default',  desc: 'Inherit from client / global setting' },
-                { val: true,  label: 'Enabled',  desc: 'Always run live check for cases in this project' },
-                { val: false, label: 'Disabled', desc: 'Skip live check for all cases in this project' },
+                { val: null,  label: L('Default', 'Predeterminado'),  desc: L('Inherit from client / global setting', 'Hereda la configuración del cliente / global') },
+                { val: true,  label: L('Enabled', 'Activado'),  desc: L('Always run live check for cases in this project', 'Ejecutar siempre la verificación en vivo en los casos de este proyecto') },
+                { val: false, label: L('Disabled', 'Desactivado'), desc: L('Skip live check for all cases in this project', 'Omitir la verificación en vivo en todos los casos de este proyecto') },
               ].map(opt => (
                 <button key={String(opt.val)}
                   onClick={canEdit ? () => saveProjectLiveCheck(opt.val) : undefined}
@@ -2638,18 +2655,18 @@ function ProjectSapEnvPanel({ projectId, clientId, auth, partnerManage = false }
             </div>
             {projectLiveCheck !== null && (
               <p className="text-xs text-gray-500">
-                {projectLiveCheck ? '✓ Live SAP check forced ON for this project' : <><Ico i={_LAlertTriangle} />Live SAP check forced OFF for this project</>}
+                {projectLiveCheck ? L('✓ Live SAP check forced ON for this project', '✓ Verificación en vivo de SAP forzada a ACTIVADA en este proyecto') : <><Ico i={_LAlertTriangle} />{L('Live SAP check forced OFF for this project', 'Verificación en vivo de SAP forzada a DESACTIVADA en este proyecto')}</>}
               </p>
             )}
           </>
         ) : (
           <p className="text-xs text-amber-600 flex items-center gap-1.5">
-            <AlertTriangle size={12} /> The client has not allowed project-level overrides for SAP live check.
+            <AlertTriangle size={12} /> {L('The client has not allowed project-level overrides for SAP live check.', 'El cliente no permite cambiar la verificación en vivo de SAP a nivel de proyecto.')}
           </p>
         )}
         {clientAllowsCaseOverride && (
           <div className="border-t border-gray-100 pt-3 flex items-center justify-between gap-4">
-            <span className="text-xs text-gray-600">Allow case-level override</span>
+            <span className="text-xs text-gray-600">{L('Allow case-level override', 'Permitir cambiarlo a nivel de caso')}</span>
             <button type="button" onClick={canEdit ? toggleProjectAllowCaseOverride : undefined}
               className={`relative inline-flex h-5 w-9 flex-shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ${canEdit ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${projectAllowsCaseOverride ? 'bg-blue-600' : 'bg-gray-300'}`}>
               <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${projectAllowsCaseOverride ? 'translate-x-4' : 'translate-x-0'}`} />
@@ -2667,32 +2684,32 @@ function ProjectSapEnvPanel({ projectId, clientId, auth, partnerManage = false }
           <div className="p-4 bg-gray-50 rounded-xl border border-gray-100">
             <div className="flex items-center gap-2 mb-2">
               <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${(SAP_ENV_TYPE_META[effectiveActiveEnv.envType] ?? SAP_ENV_TYPE_META.dev).color}`}>
-                {(SAP_ENV_TYPE_META[effectiveActiveEnv.envType] ?? SAP_ENV_TYPE_META.dev).label}
+                {envTypeLabel(SAP_ENV_TYPE_META[effectiveActiveEnv.envType] ?? SAP_ENV_TYPE_META.dev, lang)}
               </span>
               <span className="font-semibold text-sm text-gray-800">{effectiveActiveEnv.name}</span>
               {activeHasOverride && (
-                <span className="text-[10px] font-semibold text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">Project overrides active</span>
+                <span className="text-[10px] font-semibold text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">{L('Project overrides active', 'Ajustes del proyecto activos')}</span>
               )}
-              <span className="ml-auto text-[10px] font-semibold text-blue-600 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">Active</span>
+              <span className="ml-auto text-[10px] font-semibold text-blue-600 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">{L('Active', 'Activo')}</span>
             </div>
             <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs text-gray-500">
               <div><span className="font-medium text-gray-600">Host:</span> {effectiveActiveEnv.host || '—'}</div>
-              <div><span className="font-medium text-gray-600">Client:</span> {effectiveActiveEnv.client || '—'}</div>
-              <div><span className="font-medium text-gray-600">User:</span> {effectiveActiveEnv.username || '—'}</div>
-              <div><span className="font-medium text-gray-600">System:</span> {effectiveActiveEnv.type?.toUpperCase() || '—'}</div>
+              <div><span className="font-medium text-gray-600">{L('Client:', 'Mandante:')}</span> {effectiveActiveEnv.client || '—'}</div>
+              <div><span className="font-medium text-gray-600">{L('User:', 'Usuario:')}</span> {effectiveActiveEnv.username || '—'}</div>
+              <div><span className="font-medium text-gray-600">{L('System:', 'Sistema:')}</span> {effectiveActiveEnv.type?.toUpperCase() || '—'}</div>
             </div>
           </div>
         ) : (
           <p className="text-sm text-gray-400">{t('sap.project_env_none')}</p>
         )}
-        {saved && <span className="text-sm text-green-600 font-medium flex items-center gap-1"><CheckCircle2 size={14} />Saved</span>}
+        {saved && <span className="text-sm text-green-600 font-medium flex items-center gap-1"><CheckCircle2 size={14} />{L('Saved', 'Guardado')}</span>}
       </div>
 
       {/* All environments — checkbox to assign, chevron to expand overrides */}
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
         <div className="flex items-center justify-between mb-3">
           <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wide">{t('sap.environments')}</h4>
-          <span className="text-xs text-gray-400">{assignedIds.length}/{rawEnvs.length} assigned</span>
+          <span className="text-xs text-gray-400">{assignedIds.length}/{rawEnvs.length} {L('assigned', 'asignados')}</span>
         </div>
         <div className="space-y-2">
           {rawEnvs.map(env => {
@@ -2710,7 +2727,7 @@ function ProjectSapEnvPanel({ projectId, clientId, auth, partnerManage = false }
                   <button
                     onClick={() => handleToggle(env.id)}
                     disabled={saving || (!canRemove && isAssigned)}
-                    title={isAssigned ? (canRemove ? 'Remove from project' : 'Cannot remove active or last') : 'Add to project'}
+                    title={isAssigned ? (canRemove ? L('Remove from project', 'Quitar del proyecto') : L('Cannot remove active or last', 'No se puede quitar el activo ni el último')) : L('Add to project', 'Agregar al proyecto')}
                     role="switch" aria-checked={isAssigned}
                     className={`flex-shrink-0 relative inline-flex h-5 w-9 rounded-full border-2 border-transparent transition-colors duration-200
                       ${isAssigned ? 'bg-green-500' : 'bg-gray-200 dark:bg-gray-600'}
@@ -2720,16 +2737,16 @@ function ProjectSapEnvPanel({ projectId, clientId, auth, partnerManage = false }
                   {/* Env info — click to set as active */}
                   <button onClick={() => isAssigned ? handleSetActive(env.id) : handleToggle(env.id)}
                     className="flex items-center gap-3 flex-1 min-w-0 text-left">
-                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full flex-shrink-0 ${meta.color}`}>{meta.label}</span>
+                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full flex-shrink-0 ${meta.color}`}>{envTypeLabel(meta, lang)}</span>
                     <span className="font-medium text-sm text-gray-800 flex-1 truncate">{env.name}</span>
                     <span className="text-xs text-gray-400 hidden sm:block truncate max-w-[120px]">{env.host}</span>
                   </button>
                   {/* Active / Set active */}
                   {isActive
-                    ? <span className="text-[10px] font-semibold text-blue-600 bg-blue-100 px-2 py-0.5 rounded-full flex-shrink-0">Active</span>
+                    ? <span className="text-[10px] font-semibold text-blue-600 bg-blue-100 px-2 py-0.5 rounded-full flex-shrink-0">{L('Active', 'Activo')}</span>
                     : isAssigned
                       ? <span className="text-[10px] text-green-600 font-medium flex-shrink-0 cursor-pointer hover:text-blue-600"
-                          onClick={() => handleSetActive(env.id)}>Set active</span>
+                          onClick={() => handleSetActive(env.id)}>{L('Set active', 'Activar')}</span>
                       : null}
                   {/* Override badge */}
                   {hasOverride && (
@@ -2739,7 +2756,7 @@ function ProjectSapEnvPanel({ projectId, clientId, auth, partnerManage = false }
                   {overrideAllowed && isAssigned && (
                     <button
                       onClick={() => setExpandedEnvId(p => p === env.id ? null : env.id)}
-                      title={isExpanded ? 'Close overrides' : 'Edit project-level overrides'}
+                      title={isExpanded ? L('Close overrides', 'Cerrar ajustes') : L('Edit project-level overrides', 'Editar ajustes a nivel de proyecto')}
                       className="shrink-0 p-1 rounded hover:bg-black/5 transition-colors">
                       <ChevronRight size={13} className={`text-gray-400 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
                     </button>
@@ -2759,8 +2776,8 @@ function ProjectSapEnvPanel({ projectId, clientId, auth, partnerManage = false }
           })}
         </div>
         <p className="text-xs text-gray-400 mt-3">
-          Check environments to assign them to this project. Click <strong>Set active</strong> to use one for SAP writes.
-          {overrideAllowed && <> Click <strong>›</strong> to override any environment setting for this project only.</>}
+          {L(<>Check environments to assign them to this project. Click <strong>Set active</strong> to use one for SAP writes.</>, <>Marca los entornos para asignarlos a este proyecto. Haz clic en <strong>Activar</strong> para usar uno en las escrituras a SAP.</>)}
+          {overrideAllowed && L(<> Click <strong>›</strong> to override any environment setting for this project only.</>, <> Haz clic en <strong>›</strong> para cambiar cualquier ajuste del entorno solo en este proyecto.</>)}
         </p>
       </div>
 
@@ -2787,6 +2804,8 @@ function ProjectSapEnvPanel({ projectId, clientId, auth, partnerManage = false }
 // ABAP STANDARDS DOCUMENT SECTION
 // ============================================================
 function AbapTemplateSection({ projectId, canEdit }) {
+  const { lang } = useT();
+  const L = (en, es) => (lang === 'es' ? es : en);
   const ssCtx = useSystemSettings();
   const allConfigs = ssCtx.settings['sap_integration'] ?? {};
   const storageKey = `proj_${projectId}`;
@@ -2863,11 +2882,12 @@ function AbapTemplateSection({ projectId, canEdit }) {
     <div className="bg-white dark:bg-gray-800/60 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-sm p-5 space-y-4">
       <div className="flex items-center gap-2">
         <FileText size={15} className="text-amber-500" />
-        <h3 className="font-bold text-gray-900 dark:text-gray-100 text-sm">ABAP Standards Documents</h3>
+        <h3 className="font-bold text-gray-900 dark:text-gray-100 text-sm">{L('ABAP Standards Documents', 'Documentos de estándares ABAP')}</h3>
       </div>
       <p className="text-xs text-gray-400 leading-snug -mt-2">
-        Attach your customer's ABAP naming conventions, coding standards, or transport strategy documents.
-        They will be included as context when generating functional specs for this project.
+        {L(<>Attach your customer's ABAP naming conventions, coding standards, or transport strategy documents.
+        They will be included as context when generating functional specs for this project.</>, <>Adjunta las convenciones de nombres ABAP, los estándares de codificación o los documentos de estrategia de transporte de tu cliente.
+        Se incluirán como contexto al generar las especificaciones funcionales de este proyecto.</>)}
       </p>
 
       {rawSaved.length > 0 && (
@@ -2881,7 +2901,7 @@ function AbapTemplateSection({ projectId, canEdit }) {
               </div>
               <a href={tmpl.url} target="_blank" rel="noreferrer"
                 className="text-xs text-amber-600 hover:text-amber-800 font-medium px-2 py-1 rounded hover:bg-amber-100 dark:hover:bg-amber-800/30 transition-colors">
-                View
+                {L('View', 'Ver')}
               </a>
               {canEdit && (
                 <button onClick={() => handleRemove(idx)} className="text-gray-300 hover:text-red-400 transition-colors ml-1">
@@ -2899,7 +2919,7 @@ function AbapTemplateSection({ projectId, canEdit }) {
             <div className="flex-1 min-w-[200px]">
               <select value={selected} onChange={e => handleSelect(e.target.value)}
                 className="w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm bg-white dark:bg-gray-700 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-amber-400">
-                <option value="">— Add from project documents —</option>
+                <option value="">{L('— Add from project documents —', '— Agregar desde los documentos del proyecto —')}</option>
                 {availableDocs.map(d => (
                   <option key={d.id} value={d.id}>{d.file_name}</option>
                 ))}
@@ -2909,20 +2929,22 @@ function AbapTemplateSection({ projectId, canEdit }) {
           <button onClick={() => fileRef.current?.click()} disabled={uploading}
             className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-gray-200 dark:border-gray-600 rounded-xl text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50">
             {uploading ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
-            {uploading ? 'Uploading…' : 'Upload files'}
+            {uploading ? L('Uploading…', 'Subiendo…') : L('Upload files', 'Subir archivos')}
           </button>
           <input ref={fileRef} type="file" accept=".doc,.docx,.pdf,.md,.txt" multiple className="hidden" onChange={handleUpload} />
         </div>
       )}
 
       {rawSaved.length === 0 && !canEdit && (
-        <p className="text-xs text-gray-400 italic">No documents attached.</p>
+        <p className="text-xs text-gray-400 italic">{L('No documents attached.', 'No hay documentos adjuntos.')}</p>
       )}
     </div>
   );
 }
 
 function McpRestartButton({ mcpUrl }) {
+  const { lang } = useT();
+  const L = (en, es) => (lang === 'es' ? es : en);
   const { settings: _rbSettings } = useSystemSettings();
   // Settings → SAP MCP ADT Policy → Implementation → "Bridge poll interval"
   const _pollMs = implNum(implPolicy(_rbSettings), 'bridge_poll_s', 1) * 1000;
@@ -2952,13 +2974,13 @@ function McpRestartButton({ mcpUrl }) {
         { onConflict: 'key' }
       );
     } catch {
-      setState('error'); setMsg('Could not reach server or Supabase');
+      setState('error'); setMsg(L('Could not reach server or Supabase', 'No se pudo conectar con el servidor ni con Supabase'));
       setTimeout(() => { setState('idle'); setMsg(''); }, 4000);
       return;
     }
 
     setState('queued');
-    setMsg('Restart requested — waiting for VM…');
+    setMsg(L('Restart requested — waiting for VM…', 'Reinicio solicitado — esperando a la VM…'));
     let elapsed = 0;
     const maxWait = 120000;
     const poll = async () => {
@@ -2969,32 +2991,32 @@ function McpRestartButton({ mcpUrl }) {
           .order('updated_at', { ascending: false })
           .limit(1).maybeSingle();
         if (data?.updated_at && new Date(data.updated_at).getTime() > requestTs) {
-          setState('done'); setMsg('Reconnected ✓');
+          setState('done'); setMsg(L('Reconnected ✓', 'Reconectado ✓'));
           setTimeout(() => { setState('idle'); setMsg(''); }, 4000);
           return;
         }
       } catch { /* ignore */ }
       elapsed += _pollMs;
       if (elapsed >= maxWait) {
-        setState('error'); setMsg('Timed out — check VM');
+        setState('error'); setMsg(L('Timed out — check VM', 'Tiempo agotado — revisa la VM'));
         setTimeout(() => { setState('idle'); setMsg(''); }, 5000);
         return;
       }
-      setMsg(`Waiting for VM… (${Math.round((maxWait - elapsed) / 1000)}s)`);
+      setMsg(`${L('Waiting for VM…', 'Esperando a la VM…')} (${Math.round((maxWait - elapsed) / 1000)}s)`);
       pollRef.current = setTimeout(poll, _pollMs);
     };
     pollRef.current = setTimeout(poll, _pollMs);
   }
 
-  const label = state === 'restarting' ? 'Restarting…'
-    : state === 'queued' ? 'Queued…'
-    : state === 'done' ? (msg || 'Done ✓')
-    : state === 'error' ? 'Failed'
-    : 'Restart VM';
+  const label = state === 'restarting' ? L('Restarting…', 'Reiniciando…')
+    : state === 'queued' ? L('Queued…', 'En cola…')
+    : state === 'done' ? (msg || L('Done ✓', 'Listo ✓'))
+    : state === 'error' ? L('Failed', 'Falló')
+    : L('Restart VM', 'Reiniciar VM');
 
   return (
     <div className="shrink-0 flex flex-col items-end gap-0.5">
-      <button onClick={restart} disabled={state === 'restarting' || state === 'queued'} title="Restart VM MCP server tunnel"
+      <button onClick={restart} disabled={state === 'restarting' || state === 'queued'} title={L('Restart VM MCP server tunnel', 'Reiniciar el túnel del servidor MCP de la VM')}
         className={`flex items-center gap-1 px-2.5 py-2 rounded-xl border text-xs font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed
           ${state === 'done' ? 'border-green-300 text-green-600 bg-green-50 dark:bg-green-900/20 dark:border-green-700'
           : state === 'error' ? 'border-orange-300 text-orange-500 bg-orange-50 dark:bg-orange-900/20'
@@ -3015,6 +3037,8 @@ function McpRestartButton({ mcpUrl }) {
 
 function EnvInfraStatusCard({ env, enrichEnvWithVpn, projectConns, globalMcpUrl, onUpdateMcpUrl, onUpdateAdtUrl }) {
   const STORAGE_KEY = `infra_v2_${env.id}`;
+  const { lang } = useT();
+  const L = (en, es) => (lang === 'es' ? es : en);
   const bundledVersion = mcpScript.match(/version:\s*'([^']+)'/)?.[1] ?? '?';
   const { settings: sysSettings } = useSystemSettings();
   // Settings → SAP MCP ADT Policy → Implementation: bridge / VPN / SAP check timings
@@ -3136,7 +3160,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
         max_tokens: 1200,
       });
       if (result) setAiDiagnosis(result.trim());
-      else setAiDiagnosis('AI returned empty response. Check the VM logs in the node detail above.');
+      else setAiDiagnosis(L('AI returned empty response. Check the VM logs in the node detail above.', 'La IA devolvió una respuesta vacía. Revisa los logs de la VM en el detalle del nodo de arriba.'));
     } catch (e) {
       addLog(nodeKey, `AI diagnosis error: ${e.message?.slice(0, 80) || 'unknown'}`, 'error');
       const rawLogs = diagContext.postDiag
@@ -3145,8 +3169,8 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
           ? `Journal:\n${diagContext.preDiag.journal.slice(0, 500)}`
           : null;
       setAiDiagnosis(
-        `AI diagnosis failed: ${e.message?.slice(0, 100) || 'unknown error'}` +
-        (rawLogs ? `\n\nRaw VM logs:\n${rawLogs}` : '')
+        `${L('AI diagnosis failed', 'Falló el diagnóstico con IA')}: ${e.message?.slice(0, 100) || L('unknown error', 'error desconocido')}` +
+        (rawLogs ? `\n\n${L('Raw VM logs', 'Logs de la VM')}:\n${rawLogs}` : '')
       );
     } finally { setDiagnosing(false); }
   }
@@ -3193,13 +3217,13 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
     if (runLaptopBridgeMode) {
       // skip — no VM involved in this mode
     } else if (!infraCfg.vm.enabled) {
-      setLiveNode('vm', { status: 'warning', detail: 'Disabled in settings', log: [{ ts: ts(), msg: 'Node disabled in platform settings', level: 'warn' }] });
+      setLiveNode('vm', { status: 'warning', detail: L('Disabled in settings', 'Desactivado en la configuración'), log: [{ ts: ts(), msg: 'Node disabled in platform settings', level: 'warn' }] });
     } else {
-    setLiveNode('vm', { status: 'checking', detail: 'Connecting…', log: [] });
+    setLiveNode('vm', { status: 'checking', detail: L('Connecting…', 'Conectando…'), log: [] });
 
     // Platform ADT: check VM MCP server URL first, then ADT bridge URL separately
     if (isPlatformAdtMode && !vmMcpBase) {
-      setLiveNode('vm', { status: 'error', detail: 'No VM MCP Server URL configured' });
+      setLiveNode('vm', { status: 'error', detail: L('No VM MCP Server URL configured', 'No hay URL del servidor MCP de la VM configurada') });
       addLog('vm', 'No VM MCP Server URL — configure it in SAP integration settings (shown when Platform VPN + ADT Community is selected)', 'error');
       setStoppedAt('vm');
       setRunning(false);
@@ -3207,7 +3231,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
       return;
     }
     if (!currentMcpBase) {
-      const urlLabel = isPlatformAdtMode ? 'No ABAP ADT Bridge URL configured' : (isAdtMcpMode ? 'No ABAP ADT Bridge URL configured' : 'No MCP server URL configured');
+      const urlLabel = isPlatformAdtMode ? L('No ABAP ADT Bridge URL configured', 'No hay URL del ABAP ADT Bridge configurada') : (isAdtMcpMode ? L('No ABAP ADT Bridge URL configured', 'No hay URL del ABAP ADT Bridge configurada') : L('No MCP server URL configured', 'No hay URL del servidor MCP configurada'));
       setLiveNode('vm', { status: 'error', detail: urlLabel });
       addLog('vm', isPlatformAdtMode ? 'No ABAP ADT Bridge URL — configure it in SAP integration settings' : (isAdtMcpMode ? 'No ABAP ADT Bridge URL — configure "ADT Bridge URL" in SAP integration settings' : 'No MCP server URL — configure it in SAP integration settings'), 'error');
       setStoppedAt('vm');
@@ -3231,7 +3255,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
     vmStatusData = await tryFetchStatus(vmMcpBase);
 
     if (!vmStatusData && infraCfg.vm.autoSolve) {
-      setLiveNode('vm', { ...liveNodes.current.vm, status: 'fixing', detail: 'Refreshing tunnel URL…' });
+      setLiveNode('vm', { ...liveNodes.current.vm, status: 'fixing', detail: L('Refreshing tunnel URL…', 'Actualizando la URL del túnel…') });
       addLog('vm', 'VM unreachable — looking up latest tunnel URL from registry…', 'warn');
       try {
         const { data } = await supabase
@@ -3256,7 +3280,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
     }
 
     if (!vmStatusData) {
-      setLiveNode('vm', { ...liveNodes.current.vm, status: 'error', detail: 'VM unreachable — check AWS console or tunnel' });
+      setLiveNode('vm', { ...liveNodes.current.vm, status: 'error', detail: L('VM unreachable — check AWS console or tunnel', 'VM inaccesible — revisa la consola de AWS o el túnel') });
       addLog('vm', 'Could not reach VM after URL refresh. Check AWS console.', 'error');
       setStoppedAt('vm');
       setRunning(false);
@@ -3265,7 +3289,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
     }
 
     const serverVer = vmStatusData?.version ?? null;
-    setLiveNode('vm', { ...liveNodes.current.vm, status: 'ok', detail: `Online${serverVer ? ` · v${serverVer}` : ''}` });
+    setLiveNode('vm', { ...liveNodes.current.vm, status: 'ok', detail: `${L('Online', 'En línea')}${serverVer ? ` · v${serverVer}` : ''}` });
     addLog('vm', `VM responded OK${serverVer ? ` (server v${serverVer})` : ''}`, 'success');
     } // end infraCfg.vm.enabled
 
@@ -3274,7 +3298,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
     // ── Node 2: VPN ───────────────────────────────────────────────
     if (runLaptopBridgeMode) {
       // Check FortiClient via the bridge /status endpoint (detects utun interfaces on Mac)
-      setLiveNode('vpn', { status: 'checking', detail: 'Checking FortiClient VPN…', log: [] });
+      setLiveNode('vpn', { status: 'checking', detail: L('Checking FortiClient VPN…', 'Verificando la VPN de FortiClient…'), log: [] });
       addLog('vpn', 'Checking FortiClient VPN status via ADT bridge…');
       try {
         let statusRes = await fetch(`${currentMcpBase}/status`, { signal: AbortSignal.timeout(6000) }).catch(() => null);
@@ -3306,28 +3330,28 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
         if (statusRes?.ok) {
           const sd = await statusRes.json();
           if (sd.vpn) {
-            setLiveNode('vpn', { status: 'ok', detail: sd.vpnDetail || 'FortiClient connected' });
+            setLiveNode('vpn', { status: 'ok', detail: sd.vpnDetail || L('FortiClient connected', 'FortiClient conectado') });
             addLog('vpn', sd.vpnDetail || 'FortiClient VPN connected', 'success');
           } else {
-            setLiveNode('vpn', { status: 'warning', detail: sd.vpnDetail || 'FortiClient not detected — connect to ADMOSA VPN' });
+            setLiveNode('vpn', { status: 'warning', detail: sd.vpnDetail || L('FortiClient not detected — connect to ADMOSA VPN', 'FortiClient no detectado — conéctate a la VPN de ADMOSA') });
             addLog('vpn', sd.vpnDetail || 'FortiClient not detected. Connect to ADMOSA VPN before testing SAP.', 'warn');
           }
         } else {
-          setLiveNode('vpn', { status: 'error', detail: 'ADT bridge unreachable — is start-local.sh running?' });
+          setLiveNode('vpn', { status: 'error', detail: L('ADT bridge unreachable — is start-local.sh running?', 'ADT bridge inaccesible — ¿está corriendo start-local.sh?') });
           addLog('vpn', 'Cannot reach ADT bridge. Run vm-mcp-adt/start-local.sh on your laptop and update ADT Bridge URL in settings.', 'error');
           setStoppedAt('vpn');
           setRunning(false);
           return;
         }
       } catch (e) {
-        setLiveNode('vpn', { status: 'warning', detail: 'VPN status check failed' });
+        setLiveNode('vpn', { status: 'warning', detail: L('VPN status check failed', 'Falló la verificación del estado de la VPN') });
         addLog('vpn', `VPN check error: ${e.message?.slice(0, 60)}`, 'warn');
       }
     } else if (env.vpn_mode === 'project') {
       // Project VPN: the bridge connects this environment's own VPN in its isolated network space.
       // The project VPN runs inside the ADT bridge: use the bridge's registered (current) URL —
       // the saved one goes stale whenever the tunnel restarts.
-      setLiveNode('mcp', { status: 'checking', detail: 'Checking ABAP ADT Bridge…', log: [], extra: {} });
+      setLiveNode('mcp', { status: 'checking', detail: L('Checking ABAP ADT Bridge…', 'Verificando el ABAP ADT Bridge…'), log: [], extra: {} });
       try {
         const { data: sData } = await supabase.from('system_settings').select('value').eq('key', 'adt_bridge_tunnel_url').maybeSingle();
         const reg = typeof sData?.value === 'string' ? sData.value.trim().replace(/\/$/, '') : '';
@@ -3341,7 +3365,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
         ? await fetch(`${currentMcpBase}/health`, { signal: AbortSignal.timeout(8000) }).then(r => r.ok ? r.json() : null).catch(() => null)
         : null;
       if (!bridgeHealth) {
-        setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'error', detail: 'ADT bridge not responding — is vm-mcp-adt running on the VM?' });
+        setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'error', detail: L('ADT bridge not responding — is vm-mcp-adt running on the VM?', 'El ADT bridge no responde — ¿está corriendo vm-mcp-adt en la VM?') });
         addLog('mcp', `ADT bridge not responding at ${currentMcpBase || '(no URL)'}`, 'error');
         setStoppedAt('mcp'); setRunning(false); diagnoseFailure('mcp');
         return;
@@ -3350,21 +3374,21 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
         const rwOk = bridgeHealth.servers?.['abap-adt']?.available !== false;
         const roOk = bridgeHealth.servers?.['abap-adt-readonly']?.available !== false;
         setLiveNode('mcp', { ...liveNodes.current.mcp, status: (rwOk && roOk) ? 'ok' : 'warning',
-          detail: `ADT bridge ${bridgeHealth.version ? `v${bridgeHealth.version}` : 'running'} · R+W ${rwOk ? '✓' : '✗'} · R/O ${roOk ? '✓' : '✗'}` });
+          detail: `ADT bridge ${bridgeHealth.version ? `v${bridgeHealth.version}` : L('running', 'activo')} · R+W ${rwOk ? '✓' : '✗'} · R/O ${roOk ? '✓' : '✗'}` });
         addLog('mcp', `ADT bridge OK at ${currentMcpBase}`, 'success');
       }
-      setLiveNode('vpn', { status: 'checking', detail: 'Connecting the project VPN…', log: [] });
+      setLiveNode('vpn', { status: 'checking', detail: L('Connecting the project VPN…', 'Conectando la VPN del proyecto…'), log: [] });
       addLog('vpn', 'Project VPN — connecting through the ADT bridge (isolated network space on the VM)…');
       const r = await projectVpnAction({ ...env, adt_mcp_url: currentMcpBase || env.adt_mcp_url }, 'connect');
       if (r?.mode === 'direct') {
-        setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'warning', detail: 'No VPN profile chosen for this environment' });
+        setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'warning', detail: L('No VPN profile chosen for this environment', 'No se eligió un perfil VPN para este entorno') });
         addLog('vpn', 'This environment is in Project VPN mode but has no VPN profile — choose one and save.', 'warn');
       } else if (r?.ok && r.vpn?.state === 'up') {
         const ip = r.vpn.iface ? ` · ${r.vpn.iface}` : '';
         setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'ok', detail: `${r.vpn.name ?? 'Project VPN'} connected${ip}` });
         addLog('vpn', `Project VPN "${r.vpn.name}" connected${ip}`, 'success');
       } else {
-        setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'error', detail: r?.error?.slice(0, 120) || 'Project VPN did not connect' });
+        setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'error', detail: r?.error?.slice(0, 120) || L('Project VPN did not connect', 'La VPN del proyecto no se conectó') });
         addLog('vpn', `Project VPN: ${r?.error ?? 'did not connect'}`, 'error');
         setStoppedAt('vpn');
         setRunning(false);
@@ -3372,14 +3396,14 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
         return;
       }
     } else if (!infraCfg.vpn.enabled) {
-      setLiveNode('vpn', { status: 'warning', detail: 'Disabled in settings', log: [{ ts: ts(), msg: 'Node disabled in platform settings', level: 'warn' }] });
+      setLiveNode('vpn', { status: 'warning', detail: L('Disabled in settings', 'Desactivado en la configuración'), log: [{ ts: ts(), msg: 'Node disabled in platform settings', level: 'warn' }] });
     } else {
     const isUserVpn = env.vpn_mode === 'user';
     const vpnLoopEnabled = infraCfg.vpn.vpnLoop !== false; // default true
 
     // User VPN mode + VPN loop disabled → stop VM VPN so it doesn't conflict with laptop FortiClient
     if (isUserVpn && !vpnLoopEnabled && vmMcpBase) {
-      setLiveNode('vpn', { status: 'fixing', detail: 'Stopping VM VPN (loop disabled — user manages VPN)…', log: [] });
+      setLiveNode('vpn', { status: 'fixing', detail: L('Stopping VM VPN (loop disabled — user manages VPN)…', 'Deteniendo la VPN de la VM (bucle desactivado — el usuario gestiona la VPN)…'), log: [] });
       addLog('vpn', 'VPN loop is OFF — stopping VM openfortivpn to avoid conflicting with FortiClient…', 'warn');
       try {
         await fetch(`${vmMcpBase}/vpn/stop`, { method: 'POST', headers: await bridgeAuthHeaders(vmMcpBase), signal: AbortSignal.timeout(10000) });
@@ -3391,7 +3415,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
 
     // Platform VPN + ADT: check ADT bridge health BEFORE starting VPN
     if (isPlatformAdtMode && infraCfg.mcp.enabled) {
-      setLiveNode('mcp', { status: 'checking', detail: 'Checking ABAP ADT Bridge…', log: [], extra: {} });
+      setLiveNode('mcp', { status: 'checking', detail: L('Checking ABAP ADT Bridge…', 'Verificando el ABAP ADT Bridge…'), log: [], extra: {} });
       addLog('mcp', 'Checking ABAP ADT Bridge health before VPN start…');
       let adtHealth = await fetch(`${currentMcpBase}/health`, { signal: AbortSignal.timeout(6000) })
         .then(r => r.ok ? r.json() : null).catch(() => null);
@@ -3412,7 +3436,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
         } catch {}
       }
       if (!adtHealth) {
-        setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'error', detail: 'ADT bridge not responding — run start-vm.sh on the VM first' });
+        setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'error', detail: L('ADT bridge not responding — run start-vm.sh on the VM first', 'El ADT bridge no responde — ejecuta primero start-vm.sh en la VM') });
         addLog('mcp', 'ABAP ADT Bridge is not responding. Run vm-mcp-adt/start-vm.sh on the VM.', 'error');
         setStoppedAt('mcp');
         setRunning(false);
@@ -3433,11 +3457,11 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
           if (probeData.poolKeys?.length) addLog('mcp', `Pool: ${probeData.poolKeys.join(', ')}`, 'info');
         }
       } catch {}
-      setLiveNode('mcp', { ...liveNodes.current.mcp, status: (rwOk && roOk) ? 'ok' : 'warning', detail: `ADT bridge ${adtHealth.version ? `v${adtHealth.version}` : 'running'} · R+W ${rwOk ? '✓' : '✗'} · R/O ${roOk ? '✓' : '✗'}`, log: liveNodes.current.mcp.log ?? [] });
+      setLiveNode('mcp', { ...liveNodes.current.mcp, status: (rwOk && roOk) ? 'ok' : 'warning', detail: `ADT bridge ${adtHealth.version ? `v${adtHealth.version}` : L('running', 'activo')} · R+W ${rwOk ? '✓' : '✗'} · R/O ${roOk ? '✓' : '✗'}`, log: liveNodes.current.mcp.log ?? [] });
       addLog('mcp', `ADT bridge OK${adtHealth.version ? ` (v${adtHealth.version})` : ''}`, 'success');
     }
 
-    setLiveNode('vpn', { status: 'checking', detail: isUserVpn ? 'Reading VPN status (user-managed mode)…' : 'Reading VPN status from VM…', log: liveNodes.current.vpn.log ?? [] });
+    setLiveNode('vpn', { status: 'checking', detail: isUserVpn ? L('Reading VPN status (user-managed mode)…', 'Leyendo el estado de la VPN (modo gestionado por el usuario)…') : L('Reading VPN status from VM…', 'Leyendo el estado de la VPN desde la VM…'), log: liveNodes.current.vpn.log ?? [] });
     addLog('vpn', isUserVpn ? 'User-managed VPN mode — checking status (informational only)…' : 'Reading VPN status from VM…');
 
     const vpnActive = vmStatusData?.vpn;
@@ -3448,46 +3472,46 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
     // ── ADT mode VPN check ────────────────────────────────────────
     if (env.vpn_required === false && !isUserVpn) {
       // SAP system reachable directly from the VM (e.g. same AWS network) — nothing to start.
-      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'ok', detail: 'Not required — SAP reachable without VPN' });
+      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'ok', detail: L('Not required — SAP reachable without VPN', 'No requerida — SAP accesible sin VPN') });
       addLog('vpn', 'This environment is marked "No VPN needed" — VPN not checked or started.', 'success');
     } else if (isAdtMcpMode && isUserVpn) {
       // User VPN + ADT: bridge runs on the laptop alongside FortiClient.
       // Trust the user; VPN detection on Mac (utun) may return false even when connected.
       if (vpnActive || laptopTunnel) {
-        setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'ok', detail: vpnActive ? `FortiClient connected (${vpnSvc || 'utun'})` : 'Laptop SOCKS5 tunnel active' });
+        setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'ok', detail: vpnActive ? `${L('FortiClient connected', 'FortiClient conectado')} (${vpnSvc || 'utun'})` : L('Laptop SOCKS5 tunnel active', 'Túnel SOCKS5 del laptop activo') });
         addLog('vpn', 'FortiClient VPN active on laptop — ADT bridge will reach SAP directly.', 'success');
       } else {
         // Can't detect VPN (Mac utun not visible to /status on older bridge) — warn, continue
-        setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'warning', detail: 'VPN status undetected — ensure FortiClient is connected' });
+        setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'warning', detail: L('VPN status undetected — ensure FortiClient is connected', 'Estado de la VPN no detectado — asegúrate de que FortiClient esté conectado') });
         addLog('vpn', 'Could not detect FortiClient on laptop. Make sure you are connected to ADMOSA VPN before running SAP checks.', 'warn');
       }
     } else if (isAdtMcpMode && laptopTunnel) {
-      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'ok', detail: 'Laptop SOCKS5 tunnel active — SAP routed via FortiClient' });
+      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'ok', detail: L('Laptop SOCKS5 tunnel active — SAP routed via FortiClient', 'Túnel SOCKS5 del laptop activo — SAP se enruta por FortiClient') });
       addLog('vpn', `Laptop tunnel active: SAP traffic routed through SOCKS5 proxy on VM → FortiClient on laptop`, 'success');
     } else if (isPlatformAdtMode && vpnActive) {
       // Platform VPN + ADT: VM openfortivpn is running — good
-      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'ok', detail: `VM VPN connected${vpnSvc ? ` (${vpnSvc})` : ''}` });
+      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'ok', detail: `${L('VM VPN connected', 'VPN de la VM conectada')}${vpnSvc ? ` (${vpnSvc})` : ''}` });
       addLog('vpn', `VM VPN active${vpnSvc ? `: ${vpnSvc}` : ''}`, 'success');
     } else if (vpnActive === null || vpnActive === undefined) {
-      const vpnUnknownDetail = isAdtMcpMode ? 'VPN status not reported by ADT bridge' : (isUserVpn ? 'Not reported by local MCP server' : 'Status unknown — update MCP server');
+      const vpnUnknownDetail = isAdtMcpMode ? 'VPN status not reported by ADT bridge' : (isUserVpn ? L('Not reported by local MCP server', 'El servidor MCP local no lo reporta') : L('Status unknown — update MCP server', 'Estado desconocido — actualiza el servidor MCP'));
       const vpnUnknownLog = isAdtMcpMode ? 'ADT bridge does not report VPN status. Ensure VM VPN is connected so the bridge can reach SAP.' : (isUserVpn ? 'Local MCP server does not report VPN status — connect FortiClient before testing SAP.' : 'VPN status unavailable (old server). Deploy latest to enable monitoring.');
       setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'warning', detail: vpnUnknownDetail });
       addLog('vpn', vpnUnknownLog, 'warn');
     } else if (vpnActive === true && !isUserVpn) {
-      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'ok', detail: `Connected${vpnSvc ? ` (${vpnSvc})` : ''}` });
+      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'ok', detail: `${L('Connected', 'Conectada')}${vpnSvc ? ` (${vpnSvc})` : ''}` });
       addLog('vpn', `VPN active${vpnSvc ? `: ${vpnSvc}` : ''}`, 'success');
     } else if (vpnActive === true && isUserVpn && !vpnLoopEnabled) {
       // VM VPN is still running after our stop attempt — warn but continue
-      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'warning', detail: 'VM VPN still active — may conflict with your FortiClient session' });
+      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'warning', detail: L('VM VPN still active — may conflict with your FortiClient session', 'La VPN de la VM sigue activa — puede chocar con tu sesión de FortiClient') });
       addLog('vpn', 'VM openfortivpn is still running. This may cause your FortiClient to disconnect. Consider stopping it manually on the VM.', 'warn');
     } else if (isUserVpn) {
       // User VPN mode: VM openfortivpn not running is expected — warn but continue
-      const detail = vpnLoopEnabled ? 'Not active on VM — user manages VPN via FortiClient' : 'VM VPN stopped — using FortiClient on laptop';
+      const detail = vpnLoopEnabled ? L('Not active on VM — user manages VPN via FortiClient', 'No activa en la VM — el usuario gestiona la VPN con FortiClient') : 'VM VPN stopped — using FortiClient on laptop';
       setLiveNode('vpn', { ...liveNodes.current.vpn, status: vpnLoopEnabled ? 'warning' : 'ok', detail });
       addLog('vpn', vpnLoopEnabled ? 'VM openfortivpn not running. Expected in user-managed mode — make sure FortiClient is connected on your side.' : 'VM VPN is off. FortiClient on your laptop handles the VPN.', vpnLoopEnabled ? 'warn' : 'success');
     } else if (!infraCfg.vpn.autoSolve && !isPlatformAdtMode) {
       // Non-Platform ADT: respect autoSolve setting
-      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'error', detail: 'VPN inactive — auto-solve disabled in settings' });
+      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'error', detail: L('VPN inactive — auto-solve disabled in settings', 'VPN inactiva — la autocorrección está desactivada en la configuración') });
       addLog('vpn', 'VPN inactive. Auto-solve is off — enable it in platform settings to auto-start.', 'warn');
       setStoppedAt('vpn');
       setRunning(false);
@@ -3495,7 +3519,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
       return;
     } else {
       addLog('vpn', 'VPN inactive — attempting to start…', 'warn');
-      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'fixing', detail: 'Starting VPN…' });
+      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'fixing', detail: L('Starting VPN…', 'Iniciando la VPN…') });
 
       const vpnConn = projectConns?.find(c => c.db_type === 'vpn');
       let startBody = null;
@@ -3527,7 +3551,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
           const isCredErr = /password|auth|credential|denied/i.test(errMsg);
           addLog('vpn', `VPN start failed: ${errMsg}`, 'error');
           if (isCredErr) addLog('vpn', 'Authentication error — check VPN credentials in project settings', 'error');
-          setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'error', detail: `Cannot start: ${errMsg.slice(0, 80)}` });
+          setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'error', detail: `${L('Cannot start', 'No se puede iniciar')}: ${errMsg.slice(0, 80)}` });
           setStoppedAt('vpn');
           setRunning(false);
           diagnoseFailure('vpn');
@@ -3543,7 +3567,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
         }
       } catch (e) {
         addLog('vpn', `VPN start request failed: ${e.message?.slice(0, 80)}`, 'error');
-        setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'error', detail: `Start failed: ${e.message?.slice(0, 60)}` });
+        setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'error', detail: `${L('Start failed', 'Falló el inicio')}: ${e.message?.slice(0, 60)}` });
         setStoppedAt('vpn');
         setRunning(false);
         diagnoseFailure('vpn');
@@ -3551,14 +3575,14 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
       }
 
       if (!startOk) {
-        setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'error', detail: 'VPN still inactive after start attempt' });
+        setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'error', detail: L('VPN still inactive after start attempt', 'La VPN sigue inactiva tras el intento de inicio') });
         addLog('vpn', 'VPN failed to connect. Check credentials and gateway. Infrastructure check stopped.', 'error');
         setStoppedAt('vpn');
         setRunning(false);
         diagnoseFailure('vpn');
         return;
       }
-      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'ok', detail: 'VPN started successfully' });
+      setLiveNode('vpn', { ...liveNodes.current.vpn, status: 'ok', detail: L('VPN started successfully', 'VPN iniciada correctamente') });
       addLog('vpn', 'VPN connected', 'success');
     }
     } // end infraCfg.vpn.enabled
@@ -3570,10 +3594,10 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
     if (isPlatformAdtMode) {
       // already done
     } else if (!infraCfg.mcp.enabled) {
-      setLiveNode('mcp', { status: 'warning', detail: 'Disabled in settings', log: [{ ts: ts(), msg: 'Node disabled in platform settings', level: 'warn' }], extra: {} });
+      setLiveNode('mcp', { status: 'warning', detail: L('Disabled in settings', 'Desactivado en la configuración'), log: [{ ts: ts(), msg: 'Node disabled in platform settings', level: 'warn' }], extra: {} });
     } else {
     const mcpLabel = isAdtMcpMode ? 'ABAP ADT Bridge' : 'MCP server';
-    setLiveNode('mcp', { status: 'checking', detail: `Checking ${mcpLabel}…`, log: [], extra: {} });
+    setLiveNode('mcp', { status: 'checking', detail: `${L('Checking', 'Verificando')} ${mcpLabel}…`, log: [], extra: {} });
     addLog('mcp', `Checking ${mcpLabel} health…`);
 
     let healthData = null;
@@ -3584,7 +3608,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
     } catch {}
 
     if (!healthData && !infraCfg.mcp.autoSolve) {
-      setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'error', detail: 'MCP health check failed — auto-solve disabled in settings' });
+      setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'error', detail: L('MCP health check failed — auto-solve disabled in settings', 'Falló la verificación de salud del MCP — la autocorrección está desactivada en la configuración') });
       addLog('mcp', 'Health check failed. Auto-solve is off — enable it in platform settings to auto-restart.', 'warn');
       setStoppedAt('mcp');
       setRunning(false);
@@ -3593,7 +3617,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
     }
     if (!healthData) {
       addLog('mcp', 'Health check failed — attempting restart…', 'warn');
-      setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'fixing', detail: 'Restarting MCP server…' });
+      setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'fixing', detail: L('Restarting MCP server…', 'Reiniciando el servidor MCP…') });
 
       // Grab diagnostics before restart while server may still respond to requests
       try {
@@ -3618,7 +3642,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
           addLog('mcp', `MCP recovered after ${elapsed}s`, 'success');
           break;
         }
-        setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'fixing', detail: `Waiting for restart… (${elapsed}s / 45s)` });
+        setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'fixing', detail: `${L('Waiting for restart…', 'Esperando el reinicio…')} (${elapsed}s / 45s)` });
         if (elapsed % 9 === 0) addLog('mcp', `Still restarting… (${elapsed}s)`);
       }
 
@@ -3671,7 +3695,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
       // Step 4: last resort — queue restart command via Supabase (VM polls this every 60s)
       if (!healthData) {
         addLog('mcp', 'Queuing restart command via Supabase (VM polls every 60s)…', 'warn');
-        setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'fixing', detail: 'Queued restart — polling for VM response…' });
+        setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'fixing', detail: L('Queued restart — polling for VM response…', 'Reinicio en cola — esperando respuesta de la VM…') });
         try {
           const { error: qErr } = await supabase
             .from('vm_command_queue')
@@ -3688,7 +3712,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
                 addLog('mcp', `MCP recovered ${elapsed2}s after queue restart`, 'success');
                 break;
               }
-              setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'fixing', detail: `Queue restart pending… (${elapsed2}s / 90s)` });
+              setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'fixing', detail: `${L('Queue restart pending…', 'Reinicio en cola pendiente…')} (${elapsed2}s / 90s)` });
             }
           } else {
             addLog('mcp', `Queue write failed: ${qErr.message?.slice(0, 60)} — create vm_command_queue table in Supabase`, 'error');
@@ -3700,7 +3724,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
     }
 
     if (!healthData) {
-      setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'error', detail: 'MCP server unresponsive — SAP calls will fail' });
+      setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'error', detail: L('MCP server unresponsive — SAP calls will fail', 'El servidor MCP no responde — las llamadas a SAP fallarán') });
       addLog('mcp', 'MCP server not responding. SAP check skipped.', 'error');
       setStoppedAt('mcp');
       setRunning(false);
@@ -3739,7 +3763,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
     const mcpExtra = { deployedVersion: deployedVer, bundledVersion, needsDeploy: verMismatch };
 
     if (verMismatch) {
-      setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'warning', detail: `v${deployedVer} running — v${bundledVersion} available`, extra: mcpExtra });
+      setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'warning', detail: L(`v${deployedVer} running — v${bundledVersion} available`, `v${deployedVer} en ejecución — v${bundledVersion} disponible`), extra: mcpExtra });
       addLog('mcp', `Version mismatch: deployed v${deployedVer}, bundled v${bundledVersion} — use Deploy button to update`, 'warn');
     } else if (isAdtMcpMode && healthData?.servers) {
       // Show both ADT server statuses in one node
@@ -3748,13 +3772,13 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
       const rwOk = rw?.available !== false;
       const roOk = ro?.available !== false;
       const allOk = rwOk && roOk;
-      const detail = `v${deployedVer ?? '?'} · read+write (${rw?.tools ?? 127} tools) ${rwOk ? '✓' : '✗'} · read-only (${ro?.tools ?? 16} tools) ${roOk ? '✓' : '✗'}`;
+      const detail = L(`v${deployedVer ?? '?'} · read+write (${rw?.tools ?? 127} tools) ${rwOk ? '✓' : '✗'} · read-only (${ro?.tools ?? 16} tools) ${roOk ? '✓' : '✗'}`, `v${deployedVer ?? '?'} · lectura+escritura (${rw?.tools ?? 127} herramientas) ${rwOk ? '✓' : '✗'} · solo lectura (${ro?.tools ?? 16} herramientas) ${roOk ? '✓' : '✗'}`);
       setLiveNode('mcp', { ...liveNodes.current.mcp, status: allOk ? 'ok' : 'warning', detail, extra: mcpExtra });
       addLog('mcp', `${mcpLabel} OK (v${deployedVer ?? '?'})`, 'success');
       addLog('mcp', `read+write (${rw?.tools ?? 127} tools): ${rwOk ? 'found ✓' : 'NOT FOUND ✗ — clone mcp-abap-abap-adt-api into ~/techcase/'}`, rwOk ? 'success' : 'error');
       addLog('mcp', `read-only (${ro?.tools ?? 16} tools): ${roOk ? 'found ✓' : 'NOT FOUND ✗ — clone mcp-abap-adt into ~/techcase/'}`, roOk ? 'success' : 'error');
     } else {
-      setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'ok', detail: `v${deployedVer ?? '?'} running`, extra: mcpExtra });
+      setLiveNode('mcp', { ...liveNodes.current.mcp, status: 'ok', detail: `v${deployedVer ?? '?'} ${L('running', 'en ejecución')}`, extra: mcpExtra });
       addLog('mcp', `${mcpLabel} OK (v${deployedVer ?? '?'})`, 'success');
     }
     } // end infraCfg.mcp.enabled
@@ -3763,13 +3787,13 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
 
     // ── Node 4: SAP ───────────────────────────────────────────────
     if (!infraCfg.sap.enabled) {
-      setLiveNode('sap', { status: 'warning', detail: 'Disabled in settings', log: [{ ts: ts(), msg: 'Node disabled in platform settings', level: 'warn' }], extra: {} });
+      setLiveNode('sap', { status: 'warning', detail: L('Disabled in settings', 'Desactivado en la configuración'), log: [{ ts: ts(), msg: 'Node disabled in platform settings', level: 'warn' }], extra: {} });
     } else {
-    setLiveNode('sap', { status: 'checking', detail: 'Testing SAP ADT connection…', log: [], extra: {} });
+    setLiveNode('sap', { status: 'checking', detail: L('Testing SAP ADT connection…', 'Probando la conexión ADT con SAP…'), log: [], extra: {} });
     addLog('sap', `Chain: ${currentMcpBase} → /sap-info (MCP subprocess) → ${env.host || '(no host)'}…`);
 
     if (!env.host || !env.username || !sapHasPassword(env)) {
-      setLiveNode('sap', { ...liveNodes.current.sap, status: 'warning', detail: 'No SAP credentials configured' });
+      setLiveNode('sap', { ...liveNodes.current.sap, status: 'warning', detail: L('No SAP credentials configured', 'No hay credenciales SAP configuradas') });
       addLog('sap', 'Host, username or password not configured — skipping SAP check', 'warn');
     } else {
       const doSapCheck = async () => {
@@ -3800,7 +3824,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
       let mcpTest = null;
       if (isAdtMcpMode && currentMcpBase) {
         addLog('sap', 'Testing MCP subprocess tool chain (R+W + R/O)…');
-        setLiveNode('sap', { ...liveNodes.current.sap, status: 'checking', detail: 'Testing MCP tool chain…' });
+        setLiveNode('sap', { ...liveNodes.current.sap, status: 'checking', detail: L('Testing MCP tool chain…', 'Probando la cadena de herramientas MCP…') });
         try {
           const tr = await fetch(`${currentMcpBase}/mcp-test`, {
             method: 'POST',
@@ -3837,13 +3861,13 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
         if (!directOk && mcpOk) addLog('sap', 'Direct HTTP to SAP timed out but MCP subprocesses can reach SAP — implementation will work normally.', 'warn');
         setLiveNode('sap', { ...liveNodes.current.sap, status: overallStatus, detail, extra: { rwTools: mcpTest.rw?.tools, roTools: mcpTest.ro?.tools } });
       } else if (directOk) {
-        const info = sapResult.systemInfo || `Connected (${env.host})`;
+        const info = sapResult.systemInfo || `${L('Connected', 'Conectado')} (${env.host})`;
         addLog('sap', `SAP ADT reachable: ${info}`, 'success');
         setLiveNode('sap', { ...liveNodes.current.sap, status: 'ok', detail: info, extra: { systemInfo: info } });
       } else if (!sapResult) {
         const sapErrDetail = isAdtMcpMode
-          ? 'SAP unreachable from VM — check VPN and SAP host'
-          : 'SAP unreachable — network or timeout error';
+          ? L('SAP unreachable from VM — check VPN and SAP host', 'SAP inaccesible desde la VM — revisa la VPN y el host de SAP')
+          : L('SAP unreachable — network or timeout error', 'SAP inaccesible — error de red o tiempo agotado');
         setLiveNode('sap', { ...liveNodes.current.sap, status: 'error', detail: sapErrDetail });
         addLog('sap', isAdtMcpMode
           ? `SAP unreachable via both direct HTTP and MCP. VPN active but SAP host may be wrong or refusing connections. Detail: ${sapDirectErr || 'timeout'}`
@@ -3867,7 +3891,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
     const base = getMcpBase();
     if (!base || deploying) return;
     setDeploying(true);
-    setDeployMsg('Deploying…');
+    setDeployMsg(L('Deploying…', 'Desplegando…'));
     try {
       // text/plain (no CORS preflight) with the app token inside the body, so this also
       // works against older servers that don't allow the X-App-Token header yet.
@@ -3878,12 +3902,12 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
         signal: AbortSignal.timeout(25000),
       }).then(res => res.json()).catch(e => ({ ok: false, error: e.message }));
       if (r.ok) {
-        setDeployMsg('Deployed — restarting server…');
+        setDeployMsg(L('Deployed — restarting server…', 'Desplegado — reiniciando el servidor…'));
         await new Promise(resolve => setTimeout(resolve, 4500));
         setDeployMsg('');
         run();
       } else {
-        setDeployMsg(`Failed: ${r.error?.slice(0, 80) || 'unknown'}`);
+        setDeployMsg(`${L('Failed', 'Falló')}: ${r.error?.slice(0, 80) || L('unknown', 'desconocido')}`);
       }
     } catch (e) {
       setDeployMsg(`Error: ${e.message?.slice(0, 60)}`);
@@ -3897,18 +3921,18 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
     clearTimeout(restartVmPollRef.current);
     setRestartingVm(true);
     const requestTs = Date.now();
-    setRestartVmMsg('Sending restart command…');
+    setRestartVmMsg(L('Sending restart command…', 'Enviando el comando de reinicio…'));
     try {
       await supabase.from('system_settings').upsert(
         { key: 'vm_restart_requested', value: { ts: requestTs } },
         { onConflict: 'key' }
       );
     } catch (e) {
-      setRestartVmMsg(`Could not send restart command: ${e.message?.slice(0, 60)}`);
+      setRestartVmMsg(`${L('Could not send restart command', 'No se pudo enviar el comando de reinicio')}: ${e.message?.slice(0, 60)}`);
       setRestartingVm(false);
       return;
     }
-    setRestartVmMsg('Restart requested — waiting for VM to reconnect…');
+    setRestartVmMsg(L('Restart requested — waiting for VM to reconnect…', 'Reinicio solicitado — esperando que la VM se reconecte…'));
     let elapsed = 0;
     const maxWait = 120000;
     const pollInterval = bridgePollMs;
@@ -3930,12 +3954,12 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
       } catch { /* best-effort */ }
       elapsed += pollInterval;
       if (elapsed >= maxWait) {
-        setRestartVmMsg('VM did not reconnect within 2 min — check AWS console or start-sap-mcp-tunnel.sh on VM');
+        setRestartVmMsg(L('VM did not reconnect within 2 min — check AWS console or start-sap-mcp-tunnel.sh on VM', 'La VM no se reconectó en 2 min — revisa la consola de AWS o start-sap-mcp-tunnel.sh en la VM'));
         setRestartingVm(false);
         return;
       }
       const rem = Math.round((maxWait - elapsed) / 1000);
-      setRestartVmMsg(`Waiting for VM to reconnect… (${rem}s)`);
+      setRestartVmMsg(`${L('Waiting for VM to reconnect…', 'Esperando que la VM se reconecte…')} (${rem}s)`);
       restartVmPollRef.current = setTimeout(poll, pollInterval);
     };
     restartVmPollRef.current = setTimeout(poll, pollInterval);
@@ -3946,7 +3970,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
     clearTimeout(restartAdtPollRef.current);
     setRestartingAdt(true);
     const requestTs = Date.now();
-    setRestartAdtMsg('Sending restart command…');
+    setRestartAdtMsg(L('Sending restart command…', 'Enviando el comando de reinicio…'));
 
     // Write restart signal to Supabase — the bridge process (dev or prod)
     // polls whichever Supabase instance this frontend is connected to,
@@ -3957,7 +3981,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
         { onConflict: 'key' }
       );
     } catch (e) {
-      setRestartAdtMsg(`Could not send restart command: ${e.message?.slice(0, 60)}`);
+      setRestartAdtMsg(`${L('Could not send restart command', 'No se pudo enviar el comando de reinicio')}: ${e.message?.slice(0, 60)}`);
       setRestartingAdt(false);
       return;
     }
@@ -3970,7 +3994,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
       fetch(`${base}/adt-bridge/start-dev`, { method: 'POST', headers: await bridgeAuthHeaders(base) }).catch(() => {});
     }
 
-    setRestartAdtMsg('Restart requested — waiting for bridge to reconnect…');
+    setRestartAdtMsg(L('Restart requested — waiting for bridge to reconnect…', 'Reinicio solicitado — esperando que el bridge se reconecte…'));
     let prevUrl = '';
     try { const { data: _pd } = await supabase.from('system_settings').select('value').eq('key', 'adt_bridge_tunnel_url').maybeSingle(); prevUrl = _pd?.value ?? ''; } catch { prevUrl = ''; }
     let elapsed = 0;
@@ -3989,11 +4013,11 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
       } catch { /* ignore */ }
       elapsed += bridgePollMs;
       if (elapsed >= maxWait) {
-        setRestartAdtMsg('ADT bridge did not reconnect within 2 min — check VM');
+        setRestartAdtMsg(L('ADT bridge did not reconnect within 2 min — check VM', 'El ADT bridge no se reconectó en 2 min — revisa la VM'));
         setRestartingAdt(false);
         return;
       }
-      setRestartAdtMsg(`Waiting for bridge to reconnect… (${Math.round((maxWait - elapsed) / 1000)}s)`);
+      setRestartAdtMsg(`${L('Waiting for bridge to reconnect…', 'Esperando que el bridge se reconecte…')} (${Math.round((maxWait - elapsed) / 1000)}s)`);
       restartAdtPollRef.current = setTimeout(poll, bridgePollMs);
     };
     restartAdtPollRef.current = setTimeout(poll, bridgePollMs);
@@ -4007,22 +4031,22 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
   const socksPort  = env.socks_port_override  || sysSettings['sap_vm_config']?.socks_port  || 1080;
   const SETUP_STEPS = isUserVpnMode && isAdtMcpMode
     ? [
-        { label: '1. Clone repo on your laptop (once)', cmd: 'git clone https://github.com/munozed-gif/techcase.git' },
-        { label: '2. Install cloudflared (once)', cmd: 'brew install cloudflared' },
-        { label: '3. Start ADT bridge + tunnel (FortiClient must be connected)', cmd: 'cd techcase/vm-mcp-adt && ./start-local.sh' },
-        { label: '4. Copy the tunnel URL into SAP Config → ADT Bridge URL', cmd: '' },
+        { label: L('1. Clone repo on your laptop (once)', '1. Clona el repo en tu laptop (una vez)'), cmd: 'git clone https://github.com/munozed-gif/techcase.git' },
+        { label: L('2. Install cloudflared (once)', '2. Instala cloudflared (una vez)'), cmd: 'brew install cloudflared' },
+        { label: L('3. Start ADT bridge + tunnel (FortiClient must be connected)', '3. Inicia el ADT bridge + túnel (FortiClient debe estar conectado)'), cmd: 'cd techcase/vm-mcp-adt && ./start-local.sh' },
+        { label: L('4. Copy the tunnel URL into SAP Config → ADT Bridge URL', '4. Copia la URL del túnel en Config. SAP → ADT Bridge URL'), cmd: '' },
       ]
     : isUserVpnMode
     ? [
-        { label: '1. Clone repo on your laptop (once)', cmd: 'git clone https://github.com/munozed-gif/techcase.git' },
-        { label: '2. Start MCP server + tunnel', cmd: 'cd techcase/sap-mcp-server && ./start-local.sh' },
+        { label: L('1. Clone repo on your laptop (once)', '1. Clona el repo en tu laptop (una vez)'), cmd: 'git clone https://github.com/munozed-gif/techcase.git' },
+        { label: L('2. Start MCP server + tunnel', '2. Inicia el servidor MCP + túnel'), cmd: 'cd techcase/sap-mcp-server && ./start-local.sh' },
       ]
     : [
-        { label: '1. SSH into your VM', cmd: `ssh ${vmSshUser}@${vmHost}` },
-        { label: '2. Clone repo on the VM (once)', cmd: 'git clone https://github.com/munozed-gif/techcase.git /home/ubuntu/techcase' },
-        { label: '3. Install dependencies', cmd: 'cd /home/ubuntu/techcase/sap-mcp-server && npm install' },
-        { label: '4. Start service', cmd: 'sudo systemctl start sap-mcp && sudo systemctl enable sap-mcp' },
-        { label: '5. Check service status', cmd: 'sudo systemctl status sap-mcp' },
+        { label: L('1. SSH into your VM', '1. Conéctate por SSH a tu VM'), cmd: `ssh ${vmSshUser}@${vmHost}` },
+        { label: L('2. Clone repo on the VM (once)', '2. Clona el repo en la VM (una vez)'), cmd: 'git clone https://github.com/munozed-gif/techcase.git /home/ubuntu/techcase' },
+        { label: L('3. Install dependencies', '3. Instala las dependencias'), cmd: 'cd /home/ubuntu/techcase/sap-mcp-server && npm install' },
+        { label: L('4. Start service', '4. Inicia el servicio'), cmd: 'sudo systemctl start sap-mcp && sudo systemctl enable sap-mcp' },
+        { label: L('5. Check service status', '5. Revisa el estado del servicio'), cmd: 'sudo systemctl status sap-mcp' },
       ];
 
   const copySetupCmd = async (cmd, idx) => {
@@ -4037,16 +4061,16 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
   const isPlatformAdtMode = isAdtMcpMode && !laptopBridgeMode;
   const NODE_META = isPlatformAdtMode
     ? [
-        { key: 'vm',  label: 'Virtual Machine' },
+        { key: 'vm',  label: L('Virtual Machine', 'Máquina virtual') },
         { key: 'mcp', label: 'ABAP ADT Bridge' },
         { key: 'vpn', label: 'VPN' },
-        { key: 'sap', label: 'SAP Connection' },
+        { key: 'sap', label: L('SAP Connection', 'Conexión SAP') },
       ]
     : [
-        !laptopBridgeMode && { key: 'vm',  label: 'Virtual Machine' },
+        !laptopBridgeMode && { key: 'vm',  label: L('Virtual Machine', 'Máquina virtual') },
         { key: 'vpn', label: laptopBridgeMode ? 'FortiClient VPN' : 'VPN' },
-        { key: 'mcp', label: laptopBridgeMode ? 'ADT Bridge (Laptop)' : 'MCP Server' },
-        { key: 'sap', label: 'SAP Connection' },
+        { key: 'mcp', label: laptopBridgeMode ? L('ADT Bridge (Laptop)', 'ADT Bridge (laptop)') : L('MCP Server', 'Servidor MCP') },
+        { key: 'sap', label: L('SAP Connection', 'Conexión SAP') },
       ].filter(Boolean);
 
   async function stopVmVpn() {
@@ -4060,7 +4084,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
         headers: await bridgeAuthHeaders(base),
         signal: AbortSignal.timeout(12000),
       }).then(res => res.json()).catch(e => ({ ok: false, error: e.message }));
-      setStopVpnMsg(r.ok ? '✓ VM VPN stopped' : `✗ ${r.error?.slice(0, 60) || 'Failed'}`);
+      setStopVpnMsg(r.ok ? L('✓ VM VPN stopped', '✓ VPN de la VM detenida') : `✗ ${r.error?.slice(0, 60) || L('Failed', 'Falló')}`);
       setTimeout(() => setStopVpnMsg(null), 4000);
     } catch (e) {
       setStopVpnMsg(`✗ ${e.message?.slice(0, 60)}`);
@@ -4080,12 +4104,12 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
 
   const statusPill = (status) => {
     const cls = 'text-[10px] font-semibold px-1.5 py-0.5 rounded-full leading-none';
-    if (status === 'checking') return <span className={`${cls} bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-300`}>Checking…</span>;
-    if (status === 'fixing')   return <span className={`${cls} bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-300`}>Fixing…</span>;
+    if (status === 'checking') return <span className={`${cls} bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-300`}>{L('Checking…', 'Verificando…')}</span>;
+    if (status === 'fixing')   return <span className={`${cls} bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-300`}>{L('Fixing…', 'Corrigiendo…')}</span>;
     if (status === 'ok')       return <span className={`${cls} bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-300`}>OK</span>;
-    if (status === 'warning')  return <span className={`${cls} bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-300`}>Warning</span>;
+    if (status === 'warning')  return <span className={`${cls} bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-300`}>{L('Warning', 'Advertencia')}</span>;
     if (status === 'error')    return <span className={`${cls} bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-300`}>Error</span>;
-    return <span className={`${cls} bg-gray-50 dark:bg-gray-700 text-gray-400 dark:text-gray-500`}>Pending</span>;
+    return <span className={`${cls} bg-gray-50 dark:bg-gray-700 text-gray-400 dark:text-gray-500`}>{L('Pending', 'Pendiente')}</span>;
   };
 
   const logColor = (level) => ({
@@ -4106,8 +4130,8 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
     ? (() => {
         const diffMs = Date.now() - new Date(checkedAt).getTime();
         const diffMins = Math.floor(diffMs / 60000);
-        if (diffMins < 1) return 'just now';
-        if (diffMins < 60) return `${diffMins}m ago`;
+        if (diffMins < 1) return L('just now', 'justo ahora');
+        if (diffMins < 60) return L(`${diffMins}m ago`, `hace ${diffMins} min`);
         return new Date(checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       })()
     : null;
@@ -4130,7 +4154,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
         <div className="flex items-start gap-2 mb-2 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700">
           <AlertTriangle size={11} className="shrink-0 mt-0.5 text-amber-500" />
           <p className="text-[10px] text-amber-700 dark:text-amber-300 leading-snug">
-            Using global VM — multiple environments sharing this VM may queue VPN checks. Set a per-environment MCP Server URL above for full isolation.
+            {L('Using global VM — multiple environments sharing this VM may queue VPN checks. Set a per-environment MCP Server URL above for full isolation.', 'Usando la VM global — varios entornos que comparten esta VM pueden poner en cola las verificaciones de VPN. Define arriba una URL de servidor MCP por entorno para aislarlo por completo.')}
           </p>
         </div>
       )}
@@ -4145,14 +4169,14 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
             }`}
         >
           {running
-            ? <><X size={12} className="shrink-0" /> Stop</>
-            : <><Activity size={12} className="shrink-0" /> Check Infrastructure</>
+            ? <><X size={12} className="shrink-0" /> {L('Stop', 'Detener')}</>
+            : <><Activity size={12} className="shrink-0" /> {L('Check Infrastructure', 'Verificar infraestructura')}</>
           }
         </button>
         <div className="flex items-center gap-2">
-          {overall === 'all-ok' && <span className="text-[10px] font-medium text-green-600 dark:text-green-400 flex items-center gap-1"><CheckCircle2 size={10} /> All systems OK</span>}
-          {overall === 'error' && <span className="text-[10px] font-medium text-red-500 flex items-center gap-1"><XCircle size={10} /> Issue detected</span>}
-          {overall === 'warning' && <span className="text-[10px] font-medium text-amber-500 flex items-center gap-1"><AlertTriangle size={10} /> Warnings</span>}
+          {overall === 'all-ok' && <span className="text-[10px] font-medium text-green-600 dark:text-green-400 flex items-center gap-1"><CheckCircle2 size={10} /> {L('All systems OK', 'Todo funciona bien')}</span>}
+          {overall === 'error' && <span className="text-[10px] font-medium text-red-500 flex items-center gap-1"><XCircle size={10} /> {L('Issue detected', 'Problema detectado')}</span>}
+          {overall === 'warning' && <span className="text-[10px] font-medium text-amber-500 flex items-center gap-1"><AlertTriangle size={10} /> {L('Warnings', 'Advertencias')}</span>}
           {lastCheckedLabel && <span className="text-[10px] text-gray-400 dark:text-gray-500">{lastCheckedLabel}</span>}
         </div>
       </div>
@@ -4191,35 +4215,35 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
                   <button onClick={stopVmVpn} disabled={stoppingVpn}
                     className="shrink-0 flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold bg-red-600 hover:bg-red-700 text-white disabled:opacity-50 transition-colors">
                     {stoppingVpn ? <RefreshCw size={9} className="animate-spin" /> : <X size={9} />}
-                    {stoppingVpn ? 'Stopping…' : 'Stop VM VPN'}
+                    {stoppingVpn ? L('Stopping…', 'Deteniendo…') : L('Stop VM VPN', 'Detener VPN de la VM')}
                   </button>
                 )}
                 {showRestartAdt && (
                   <button onClick={restartAdtBridge} disabled={restartingAdt || running}
                     className="shrink-0 flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 transition-colors">
                     <RefreshCw size={9} className={restartingAdt ? 'animate-spin' : ''} />
-                    {restartingAdt ? 'Restarting…' : 'Restart Bridge'}
+                    {restartingAdt ? L('Restarting…', 'Reiniciando…') : L('Restart Bridge', 'Reiniciar bridge')}
                   </button>
                 )}
                 {showSetup && !isUserVpnMode && (
                   <button onClick={restartVmBridge} disabled={restartingVm || running}
                     className="shrink-0 flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 transition-colors">
                     <RefreshCw size={9} className={restartingVm ? 'animate-spin' : ''} />
-                    {restartingVm ? 'Restarting…' : 'Restart VM'}
+                    {restartingVm ? L('Restarting…', 'Reiniciando…') : L('Restart VM', 'Reiniciar VM')}
                   </button>
                 )}
                 {showSetup && (
                   <button onClick={() => setShowSetupPanel(v => !v)}
                     className={`shrink-0 flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold transition-colors ${showSetupPanel ? 'bg-amber-500/20 border border-amber-500/40 text-amber-300' : 'bg-amber-600 hover:bg-amber-700 text-white'}`}>
                     <Terminal size={9} />
-                    {showSetupPanel ? 'Hide setup' : 'Setup MCP'}
+                    {showSetupPanel ? L('Hide setup', 'Ocultar configuración') : L('Setup MCP', 'Configurar MCP')}
                   </button>
                 )}
                 {showDeploy && (
                   <button onClick={deployServer} disabled={deploying}
                     className="shrink-0 flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50 transition-colors">
                     {deploying ? <RefreshCw size={9} className="animate-spin" /> : <Upload size={9} />}
-                    {deploying ? 'Deploying…' : 'Deploy'}
+                    {deploying ? L('Deploying…', 'Desplegando…') : L('Deploy', 'Desplegar')}
                   </button>
                 )}
                 </div>
@@ -4238,17 +4262,17 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
                   <p className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
                     <Terminal size={9} />
                     {isUserVpnMode
-                      ? 'Run these commands in your laptop terminal:'
-                      : 'Run these commands on the VM (via SSH):'}
+                      ? L('Run these commands in your laptop terminal:', 'Ejecuta estos comandos en la terminal de tu laptop:')
+                      : L('Run these commands on the VM (via SSH):', 'Ejecuta estos comandos en la VM (por SSH):')}
                   </p>
                   {isUserVpnMode && !isAdtMcpMode && (
                     <p className="text-[10px] text-blue-400/80 leading-snug -mt-1">
-                      <code className="font-mono">start-local.sh</code> auto-registers the tunnel URL — the platform will find it automatically.
+                      <code className="font-mono">start-local.sh</code> {L('auto-registers the tunnel URL — the platform will find it automatically.', 'registra la URL del túnel automáticamente — la plataforma la encontrará sola.')}
                     </p>
                   )}
                   {isUserVpnMode && isAdtMcpMode && (
                     <p className="text-[10px] text-blue-400/80 leading-snug -mt-1">
-                      Run on your laptop while <strong className="text-gray-900 dark:text-white">FortiClient is connected</strong>. The ADT bridge talks to SAP directly via your VPN.
+                      {L(<>Run on your laptop while <strong className="text-gray-900 dark:text-white">FortiClient is connected</strong>. The ADT bridge talks to SAP directly via your VPN.</>, <>Ejecútalo en tu laptop mientras <strong className="text-gray-900 dark:text-white">FortiClient esté conectado</strong>. El ADT bridge se comunica con SAP directamente por tu VPN.</>)}
                     </p>
                   )}
                   {SETUP_STEPS.map((step, si) => (
@@ -4259,7 +4283,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
                         <button
                           onClick={() => copySetupCmd(step.cmd, si)}
                           className="shrink-0 p-0.5 text-gray-500 hover:text-gray-300 transition-colors"
-                          title="Copy">
+                          title={L('Copy', 'Copiar')}>
                           {setupCopied === si
                             ? <CheckCircle2 size={10} className="text-green-600 dark:text-green-400" />
                             : <Copy size={10} />}
@@ -4268,7 +4292,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
                     </div>
                   ))}
                   <p className="text-[10px] text-gray-400 dark:text-gray-500 leading-snug pt-0.5">
-                    After setup, run <strong className="text-gray-300">Check Infrastructure</strong> again.
+                    {L(<>After setup, run <strong className="text-gray-300">Check Infrastructure</strong> again.</>, <>Después de configurarlo, vuelve a ejecutar <strong className="text-gray-300">Verificar infraestructura</strong>.</>)}
                   </p>
                 </div>
               )}
@@ -4306,17 +4330,19 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
                 <div className="border-t border-blue-200/30 dark:border-blue-800/30 px-3 pb-3 pt-2.5 space-y-2">
                   <p className="text-[10px] font-semibold text-blue-500 dark:text-blue-400 flex items-center gap-1.5">
                     <Terminal size={9} />
-                    Laptop tunnel — route SAP traffic via FortiClient
+                    {L('Laptop tunnel — route SAP traffic via FortiClient', 'Túnel del laptop — enruta el tráfico SAP por FortiClient')}
                   </p>
                   <p className="text-[10px] text-gray-400 dark:text-gray-500 leading-snug -mt-1">
-                    openfortivpn cannot authenticate to this FortiGate (SAML/SSO).
+                    {L(<>openfortivpn cannot authenticate to this FortiGate (SAML/SSO).
                     Instead, create a SOCKS5 proxy on your laptop and tunnel it to the VM.
-                    Run these commands on your <strong className="text-gray-300">laptop</strong> while FortiClient is connected:
+                    Run these commands on your <strong className="text-gray-300">laptop</strong> while FortiClient is connected:</>, <>openfortivpn no puede autenticarse en este FortiGate (SAML/SSO).
+                    En su lugar, crea un proxy SOCKS5 en tu laptop y haz un túnel hacia la VM.
+                    Ejecuta estos comandos en tu <strong className="text-gray-300">laptop</strong> mientras FortiClient esté conectado:</>)}
                   </p>
                   {[
-                    { label: '1. Install microsocks (once, Mac)', cmd: 'brew install microsocks' },
-                    { label: '2. Start SOCKS5 proxy on laptop', cmd: 'microsocks -p 8888 &' },
-                    { label: '3. Tunnel it to VM (keep terminal open)', cmd: `ssh -R 127.0.0.1:${socksPort}:127.0.0.1:8888 ${vmSshUser}@${vmHost} -N` },
+                    { label: L('1. Install microsocks (once, Mac)', '1. Instala microsocks (una vez, Mac)'), cmd: 'brew install microsocks' },
+                    { label: L('2. Start SOCKS5 proxy on laptop', '2. Inicia el proxy SOCKS5 en el laptop'), cmd: 'microsocks -p 8888 &' },
+                    { label: L('3. Tunnel it to VM (keep terminal open)', '3. Haz el túnel a la VM (deja la terminal abierta)'), cmd: `ssh -R 127.0.0.1:${socksPort}:127.0.0.1:8888 ${vmSshUser}@${vmHost} -N` },
                   ].map((step, si) => (
                     <div key={si} className="space-y-0.5">
                       <p className="text-[9px] text-gray-400 dark:text-gray-500 uppercase tracking-wider font-semibold">{step.label}</p>
@@ -4325,14 +4351,14 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
                         <button
                           onClick={() => { try { navigator.clipboard.writeText(step.cmd); } catch {} }}
                           className="shrink-0 p-0.5 text-gray-500 hover:text-gray-300 transition-colors"
-                          title="Copy">
+                          title={L('Copy', 'Copiar')}>
                           <Copy size={10} />
                         </button>
                       </div>
                     </div>
                   ))}
                   <p className="text-[10px] text-gray-400 dark:text-gray-500 leading-snug pt-0.5">
-                    After running all 3 commands, click <strong className="text-gray-300">Check Infrastructure</strong> — the VPN node will show &ldquo;Laptop tunnel active&rdquo;.
+                    {L(<>After running all 3 commands, click <strong className="text-gray-300">Check Infrastructure</strong> — the VPN node will show &ldquo;Laptop tunnel active&rdquo;.</>, <>Después de ejecutar los 3 comandos, haz clic en <strong className="text-gray-300">Verificar infraestructura</strong> — el nodo VPN mostrará &ldquo;Túnel SOCKS5 del laptop activo&rdquo;.</>)}
                   </p>
                 </div>
               )}
@@ -4340,7 +4366,7 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
               {/* Deploy message */}
               {showDeploy && deployMsg && (
                 <div className="px-10 pb-2">
-                  <p className={`text-[10px] ${deployMsg.startsWith('Failed') || deployMsg.startsWith('Error') ? 'text-red-600 dark:text-red-400' : 'text-blue-600 dark:text-blue-400'}`}>{deployMsg}</p>
+                  <p className={`text-[10px] ${deployMsg.startsWith('Failed') || deployMsg.startsWith('Falló') || deployMsg.startsWith('Error') ? 'text-red-600 dark:text-red-400' : 'text-blue-600 dark:text-blue-400'}`}>{deployMsg}</p>
                 </div>
               )}
 
@@ -4368,8 +4394,8 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
           <div className="flex items-center gap-2 px-3 py-2">
             <AlertTriangle size={12} className="text-red-600 dark:text-red-400 shrink-0" />
             <p className="text-[11px] text-red-600 dark:text-red-400">
-              Stopped at <strong>{NODE_META.find(n => n.key === stoppedAt)?.label}</strong>
-              {diagnosing ? ' — asking AI for diagnosis…' : aiDiagnosis ? ' — see steps below' : ''}
+              {L('Stopped at', 'Se detuvo en')} <strong>{NODE_META.find(n => n.key === stoppedAt)?.label}</strong>
+              {diagnosing ? L(' — asking AI for diagnosis…', ' — pidiendo un diagnóstico a la IA…') : aiDiagnosis ? L(' — see steps below', ' — mira los pasos abajo') : ''}
             </p>
             {diagnosing && <RefreshCw size={10} className="animate-spin text-blue-600 dark:text-blue-400 ml-auto shrink-0" />}
           </div>
@@ -4378,12 +4404,12 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
               {diagnosing && !aiDiagnosis && (
                 <div className="flex items-center gap-2">
                   <RefreshCw size={10} className="animate-spin text-blue-600 dark:text-blue-400" />
-                  <span className="text-[11px] text-blue-500 dark:text-blue-400">Analyzing issue with AI…</span>
+                  <span className="text-[11px] text-blue-500 dark:text-blue-400">{L('Analyzing issue with AI…', 'Analizando el problema con IA…')}</span>
                 </div>
               )}
               {aiDiagnosis && (
                 <>
-                  <p className="text-[10px] font-semibold text-gray-400 dark:text-gray-500 mb-1.5 uppercase tracking-wide">AI Diagnosis</p>
+                  <p className="text-[10px] font-semibold text-gray-400 dark:text-gray-500 mb-1.5 uppercase tracking-wide">{L('AI Diagnosis', 'Diagnóstico con IA')}</p>
                   <div className="text-[11px] text-gray-700 dark:text-gray-300 whitespace-pre-wrap leading-relaxed">{aiDiagnosis}</div>
                 </>
               )}
@@ -4397,6 +4423,8 @@ Give 3-5 numbered steps to fix this. Be brief and specific. No preamble.`;
 
 
 function VpnStatusBanner({ linkedConn, isVpn, mcpUrl, env }) {
+  const { lang } = useT();
+  const L = (en, es) => (lang === 'es' ? es : en);
   const [checking, setChecking] = useState(false);
   const [infra, setInfra] = useState(null); // null | { vm, vpn, sap }
 
@@ -4445,12 +4473,12 @@ function VpnStatusBanner({ linkedConn, isVpn, mcpUrl, env }) {
       <div className="flex-1 min-w-0">
         {isVpn ? (
           <span>
-            Connect via <strong>{linkedConn.meta?.conn_name || 'VPN'}</strong>
+            {L('Connect via', 'Conéctate por')} <strong>{linkedConn.meta?.conn_name || 'VPN'}</strong>
             {linkedConn.meta?.remote_gateway ? <> — gateway: <strong>{linkedConn.meta.remote_gateway}</strong></> : ''}
-            {linkedConn.meta?.vpn_client ? ` (${linkedConn.meta.vpn_client})` : ''} before testing.
+            {linkedConn.meta?.vpn_client ? ` (${linkedConn.meta.vpn_client})` : ''} {L('before testing.', 'antes de probar.')}
           </span>
         ) : (
-          <span>Using <strong>{linkedConn.db_type.toUpperCase()}</strong> connection at <strong>{linkedConn.host}</strong>.</span>
+          <span>{L(<>Using <strong>{linkedConn.db_type.toUpperCase()}</strong> connection at <strong>{linkedConn.host}</strong>.</>, <>Usando la conexión <strong>{linkedConn.db_type.toUpperCase()}</strong> en <strong>{linkedConn.host}</strong>.</>)}</span>
         )}
         <div className="mt-1.5 flex items-center gap-2 flex-wrap">
           <button
@@ -4459,7 +4487,7 @@ function VpnStatusBanner({ linkedConn, isVpn, mcpUrl, env }) {
             className="flex items-center gap-1 px-2 py-0.5 rounded-md border border-blue-200 dark:border-blue-700 bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 hover:border-blue-400 disabled:opacity-50 transition-all"
           >
             {checking ? <RefreshCw size={10} className="animate-spin" /> : <Activity size={10} />}
-            Check connection
+            {L('Check connection', 'Verificar conexión')}
           </button>
           {infra && (
             <div className="flex items-center gap-3 bg-white dark:bg-gray-800 border border-blue-100 dark:border-blue-700 rounded-md px-2 py-0.5">
@@ -4478,6 +4506,7 @@ function VpnStatusBanner({ linkedConn, isVpn, mcpUrl, env }) {
 // ============================================================
 function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false }) {
   const { t, lang } = useT();
+  const L = (en, es) => (lang === 'es' ? es : en);
   const ssCtx = useSystemSettings();
   const allConfigs = ssCtx.sapIntegrationRaw ?? ssCtx.settings['sap_integration'] ?? {};
   const storageKey = `proj_${projectId}`;
@@ -4618,21 +4647,21 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
         const status = result?.error;
         if (env.type === 'ecc' && status === 404) setAdtWarnings(p => ({ ...p, [env.id]: 'inactive' }));
         if (env.type === 'ecc' && status === 403) setAdtWarnings(p => ({ ...p, [env.id]: 'no_auth' }));
-        const statusMsg = status === 401 ? 'HTTP 401 — Wrong username, password or client (MANDT).'
-          : status === 403 ? 'HTTP 403 — User lacks ADT authorizations in SAP.'
-          : status === 404 ? 'HTTP 404 — ADT service not active. Enable /sap/bc/adt in SICF.'
-          : status ? `HTTP ${status} — SAP returned an error.`
-          : result?.message ? `Proxy error: ${result.message}`
+        const statusMsg = status === 401 ? L('HTTP 401 — Wrong username, password or client (MANDT).', 'HTTP 401 — Usuario, contraseña o mandante (MANDT) incorrectos.')
+          : status === 403 ? L('HTTP 403 — User lacks ADT authorizations in SAP.', 'HTTP 403 — El usuario no tiene autorizaciones ADT en SAP.')
+          : status === 404 ? L('HTTP 404 — ADT service not active. Enable /sap/bc/adt in SICF.', 'HTTP 404 — El servicio ADT no está activo. Activa /sap/bc/adt en SICF.')
+          : status ? L(`HTTP ${status} — SAP returned an error.`, `HTTP ${status} — SAP devolvió un error.`)
+          : result?.message ? `${L('Proxy error', 'Error del proxy')}: ${result.message}`
           : null;
         setTestErrors(p => ({ ...p, [env.id]: effectiveProxy
-          ? (statusMsg ?? 'SAP returned an error. Check credentials and client number.')
-          : 'Failed — SAP may be blocking browser requests (CORS). Set a Proxy URL or enable CORS on your SAP system.' }));
+          ? (statusMsg ?? L('SAP returned an error. Check credentials and client number.', 'SAP devolvió un error. Revisa las credenciales y el mandante.'))
+          : L('Failed — SAP may be blocking browser requests (CORS). Set a Proxy URL or enable CORS on your SAP system.', 'Falló — SAP puede estar bloqueando las solicitudes del navegador (CORS). Define una Proxy URL o habilita CORS en tu sistema SAP.') }));
       }
     } catch (e) {
       setTestStates(p => ({ ...p, [env.id]: 'fail' }));
       const msg = e?.message ?? String(e);
       setTestErrors(p => ({ ...p, [env.id]: /fetch|network|cors|failed to fetch/i.test(msg)
-        ? 'Network error — SAP is likely blocking browser requests (CORS). Set a Proxy URL above.'
+        ? L('Network error — SAP is likely blocking browser requests (CORS). Set a Proxy URL above.', 'Error de red — probablemente SAP está bloqueando las solicitudes del navegador (CORS). Define una Proxy URL arriba.')
         : msg }));
     }
   }
@@ -4643,8 +4672,8 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
       <div className="bg-blue-50 border border-blue-100 rounded-xl px-4 py-3 flex items-start gap-2.5">
         <Code2 size={14} className="text-blue-500 flex-shrink-0 mt-0.5" />
         <p className="text-xs text-blue-700 leading-snug">
-          <span className="font-semibold">Project-owned SAP environments.</span>{' '}
-          These credentials are stored for this project and are used for all cases that don't have a client linked.
+          <span className="font-semibold">{L('Project-owned SAP environments.', 'Entornos SAP propios del proyecto.')}</span>{' '}
+          {L("These credentials are stored for this project and are used for all cases that don't have a client linked.", 'Estas credenciales se guardan para este proyecto y se usan en todos los casos que no tienen un cliente vinculado.')}
         </p>
       </div>
 
@@ -4689,10 +4718,10 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                   <div className="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
                     onClick={() => setExpandedId(isExpanded ? null : env.id)}>
                     <ChevronRight size={14} className={`flex-shrink-0 text-gray-400 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
-                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full flex-shrink-0 ${typeMeta.color}`}>{typeMeta.label}</span>
-                    <span className="font-semibold text-sm text-gray-800 dark:text-gray-100 flex-1 min-w-[7rem] truncate" title={env.name || ''}>{env.name || 'Unnamed'}</span>
+                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full flex-shrink-0 ${typeMeta.color}`}>{envTypeLabel(typeMeta, lang)}</span>
+                    <span className="font-semibold text-sm text-gray-800 dark:text-gray-100 flex-1 min-w-[7rem] truncate" title={env.name || ''}>{env.name || L('Unnamed', 'Sin nombre')}</span>
                     {env.client && <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200 flex-shrink-0" title={lang === 'es' ? 'Mandante' : 'Client'}>{lang === 'es' ? 'Mandante' : 'Client'} {env.client}</span>}
-                    {isDefault && <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-green-100 text-green-700 flex-shrink-0">Default</span>}
+                    {isDefault && <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-green-100 text-green-700 flex-shrink-0">{L('Default', 'Predeterminado')}</span>}
                     {env.host && <span className="text-xs text-gray-400 truncate hidden 2xl:block max-w-[180px]" title={env.host}>{env.host}</span>}
                     {testStatus === 'ok'   && <CheckCircle2 size={13} className="text-green-500 flex-shrink-0" />}
                     {testStatus === 'fail' && <XCircle size={13} className="text-red-600 dark:text-red-400 flex-shrink-0" />}
@@ -4716,14 +4745,14 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                       );
                     })()}
                     <button onClick={e => checkInfra(env, e)}
-                      title="Check VM, VPN and SAP connection"
+                      title={L('Check VM, VPN and SAP connection', 'Verificar VM, VPN y conexión SAP')}
                       className="flex-shrink-0 p-1 rounded text-gray-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors">
                       <Activity size={13} />
                     </button>
                     {canEdit && !isDefault && (
                       <button onClick={e => { e.stopPropagation(); handleSelectDefault(env.id); }}
                         className="text-xs text-blue-500 hover:text-blue-700 flex-shrink-0 ml-1 px-2 py-1 rounded hover:bg-blue-50">
-                        Set default
+                        {L('Set default', 'Hacer predeterminado')}
                       </button>
                     )}
                     {canEdit && (<>
@@ -4750,16 +4779,16 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                           <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{t('sap.env_type')}</label>
                           <select value={env.envType} onChange={e => updateEnvField(env.id, 'envType', e.target.value)} disabled={!canEdit}
                             className="w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-gray-50 dark:disabled:bg-gray-800 bg-white dark:bg-gray-700 dark:text-gray-100">
-                            <option value="dev">Development (DEV)</option>
-                            <option value="qas">Quality / Testing (QAS)</option>
-                            <option value="prd">Production (PRD)</option>
+                            <option value="dev">{L('Development (DEV)', 'Desarrollo (DEV)')}</option>
+                            <option value="qas">{L('Quality / Testing (QAS)', 'Calidad / Pruebas (QAS)')}</option>
+                            <option value="prd">{L('Production (PRD)', 'Producción (PRD)')}</option>
                             <option value="snd">Sandbox (SND)</option>
                           </select>
                         </div>
                       </div>
 
                       <div>
-                        <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">Connection</div>
+                        <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">{L('Connection', 'Conexión')}</div>
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           <div>
                             <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{t('sap.conn_host')}</label>
@@ -4792,7 +4821,7 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                           <div>
                             <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{t('sap.conn_password')}</label>
                             <div className="relative">
-                              <input type={showPasswords[env.id] ? 'text' : 'password'} value={env.password ?? ''} placeholder={env.has_password ? 'Saved securely — type to replace' : ''} onChange={e => updateEnvField(env.id, 'password', e.target.value)} disabled={!canEdit}
+                              <input type={showPasswords[env.id] ? 'text' : 'password'} value={env.password ?? ''} placeholder={env.has_password ? L('Saved securely — type to replace', 'Guardada de forma segura — escribe para reemplazarla') : ''} onChange={e => updateEnvField(env.id, 'password', e.target.value)} disabled={!canEdit}
                                 className="w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 pr-9 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-gray-50 dark:disabled:bg-gray-800 bg-white dark:bg-gray-700 dark:text-gray-100"
                                 autoComplete="new-password" />
                               <button type="button" onClick={() => setShowPasswords(p => ({ ...p, [env.id]: !p[env.id] }))}
@@ -4822,13 +4851,13 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                         </div>
                         {/* Network connection selector */}
                         <div className="sm:col-span-2">
-                          <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Network Connection <span className="text-gray-400 font-normal">(optional — VPN or tunnel to reach this SAP)</span></label>
+                          <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{L('Network Connection', 'Conexión de red')} <span className="text-gray-400 font-normal">{L('(optional — VPN or tunnel to reach this SAP)', '(opcional — VPN o túnel para llegar a este SAP)')}</span></label>
                           {/* VPN mode toggle */}
                           <div className="flex gap-1 mb-2">
                             {[
-                              { value: 'platform', label: 'Platform VPN', icon: <Monitor size={12} />, desc: 'VM manages VPN (openfortivpn)' },
-                              { value: 'user',     label: 'User VPN',     icon: <Laptop size={12} />,  desc: 'FortiClient or local VPN — platform skips VPN check' },
-                              { value: 'project',  label: 'Project VPN',  icon: <Lock size={12} />,    desc: 'This project\'s own VPN, isolated on the VM (several customers at once)' },
+                              { value: 'platform', label: L('Platform VPN', 'VPN de la plataforma'), icon: <Monitor size={12} />, desc: L('VM manages VPN (openfortivpn)', 'La VM gestiona la VPN (openfortivpn)') },
+                              { value: 'user',     label: L('User VPN', 'VPN del usuario'),     icon: <Laptop size={12} />,  desc: L('FortiClient or local VPN — platform skips VPN check', 'FortiClient o VPN local — la plataforma omite la verificación de VPN') },
+                              { value: 'project',  label: L('Project VPN', 'VPN del proyecto'),  icon: <Lock size={12} />,    desc: L('This project\'s own VPN, isolated on the VM (several customers at once)', 'La VPN propia de este proyecto, aislada en la VM (varios clientes a la vez)') },
                             ].map(opt => {
                               const active = (env.vpn_mode ?? 'platform') === opt.value;
                               return (
@@ -4849,11 +4878,11 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                               <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400 cursor-pointer">
                                 <input type="checkbox" checked={env.vpn_required === false} disabled={!canEdit}
                                   onChange={e => updateEnvField(env.id, 'vpn_required', e.target.checked ? false : true)} className="accent-blue-500" />
-                                No VPN needed — the VM reaches this SAP system directly
+                                {L('No VPN needed — the VM reaches this SAP system directly', 'No se necesita VPN — la VM llega directamente a este sistema SAP')}
                               </label>
                             <select value={env.connectionId ?? ''} onChange={e => updateEnvField(env.id, 'connectionId', e.target.value)} disabled={!canEdit}
                               className="w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-gray-50 dark:disabled:bg-gray-800 bg-white dark:bg-gray-700 dark:text-gray-100">
-                              <option value="">— None —</option>
+                              <option value="">{L('— None —', '— Ninguna —')}</option>
                               {projectConns.map(c => (
                                 <option key={c.id} value={c.id}>
                                   {c.db_type === 'vpn' ? 'VPN' : c.db_type.toUpperCase()} — {c.host}{c.port ? `:${c.port}` : ''}{c.meta?.conn_name ? ` (${c.meta.conn_name})` : ''}
@@ -4863,7 +4892,7 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                             </div>
                           ) : (
                             <p className="text-xs text-gray-400 bg-blue-500/5 border border-blue-500/20 rounded-lg px-3 py-2">
-                              Platform VPN check skipped — connect via your local VPN client before testing SAP. MCP proxy is still used for SAP API calls.
+                              {L('Platform VPN check skipped — connect via your local VPN client before testing SAP. MCP proxy is still used for SAP API calls.', 'Se omite la verificación de la VPN de la plataforma — conéctate con tu cliente VPN local antes de probar SAP. El proxy MCP se sigue usando para las llamadas a la API de SAP.')}
                             </p>
                           )}
                         </div>
@@ -4876,20 +4905,20 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                               <>
                                 <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
                                   {isPlatformAdtEnv
-                                    ? <>VM MCP Server URL <span className="text-gray-400 font-normal">(port 3100 — for VPN management)</span></>
-                                    : <>SAP MCP Server URL <span className="text-gray-400 font-normal">(optional — overrides global setting)</span></>
+                                    ? <>{L('VM MCP Server URL', 'URL del servidor MCP de la VM')} <span className="text-gray-400 font-normal">{L('(port 3100 — for VPN management)', '(puerto 3100 — para gestionar la VPN)')}</span></>
+                                    : <>{L('SAP MCP Server URL', 'URL del servidor MCP de SAP')} <span className="text-gray-400 font-normal">{L('(optional — overrides global setting)', '(opcional — reemplaza la configuración global)')}</span></>
                                   }
                                 </label>
                                 <div className="flex gap-2 items-center">
                                   <input value={env.mcp_server_url ?? ''} onChange={e => updateEnvField(env.id, 'mcp_server_url', e.target.value)} disabled={!canEdit}
-                                    placeholder={ssCtx.settings['sap_mcp_server_url'] ? `Global: ${ssCtx.settings['sap_mcp_server_url']}` : 'https://your-mcp-server.trycloudflare.com'}
+                                    placeholder={ssCtx.settings['sap_mcp_server_url'] ? `${L('Global', 'Global')}: ${ssCtx.settings['sap_mcp_server_url']}` : 'https://your-mcp-server.trycloudflare.com'}
                                     className="flex-1 min-w-0 border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-gray-50 dark:disabled:bg-gray-800 bg-white dark:bg-gray-700 dark:text-gray-100 dark:placeholder-gray-500" />
                                   <McpRestartButton mcpUrl={env.mcp_server_url?.trim() || ssCtx.settings['sap_mcp_server_url']} />
                                 </div>
                                 <p className="text-xs text-gray-400 mt-0.5">
                                   {isPlatformAdtEnv
-                                    ? 'Your existing VM MCP server URL (sap-mcp-server, port 3100). Used for VPN management during infra check.'
-                                    : 'Leave blank to use the global MCP server URL from AI Configuration settings.'
+                                    ? L('Your existing VM MCP server URL (sap-mcp-server, port 3100). Used for VPN management during infra check.', 'La URL de tu servidor MCP actual en la VM (sap-mcp-server, puerto 3100). Se usa para gestionar la VPN durante la verificación de infraestructura.')
+                                    : L('Leave blank to use the global MCP server URL from AI Configuration settings.', 'Déjalo en blanco para usar la URL global del servidor MCP de la configuración de IA.')
                                   }
                                 </p>
                               </>
@@ -4897,11 +4926,11 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                           })()}
                           {/* MCP server type selector */}
                           <div className="mt-2 space-y-2">
-                            <label className="block text-xs font-medium text-gray-600 dark:text-gray-400">MCP Server Type</label>
+                            <label className="block text-xs font-medium text-gray-600 dark:text-gray-400">{L('MCP Server Type', 'Tipo de servidor MCP')}</label>
                             <div className="flex gap-3">
                               {[
-                                { value: 'custom', label: 'Custom SAP-MCP', desc: 'Your existing VM server (default)' },
-                                { value: 'abap-adt-both', label: 'ABAP ADT Community', desc: '143 tools · read+write + read-only · lock, activate, browse, transport' },
+                                { value: 'custom', label: 'Custom SAP-MCP', desc: L('Your existing VM server (default)', 'Tu servidor actual en la VM (predeterminado)') },
+                                { value: 'abap-adt-both', label: 'ABAP ADT Community', desc: L('143 tools · read+write + read-only · lock, activate, browse, transport', '143 herramientas · lectura+escritura + solo lectura · bloquear, activar, explorar, transportar') },
                               ].map(opt => (
                                 <label key={opt.value} className={`flex-1 flex items-start gap-2 border rounded-xl px-3 py-2 cursor-pointer transition-colors ${(env.mcp_type ?? 'custom') === opt.value ? 'border-blue-400 bg-blue-50 dark:bg-blue-900/20' : 'border-gray-200 dark:border-gray-600 hover:border-gray-300'} ${!canEdit ? 'pointer-events-none opacity-60' : ''}`}>
                                   <input type="radio" name={`mcp_type_${env.id}`} value={opt.value} disabled={!canEdit}
@@ -4925,9 +4954,9 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                                   return (<>
                                 <div className="flex gap-2 items-center">
                                   <input value={env.adt_mcp_url ?? ''} onChange={e => updateEnvField(env.id, 'adt_mcp_url', e.target.value)} disabled={!canEdit}
-                                    placeholder={`https://your-tunnel.trycloudflare.com (port ${envBridgePort})`}
+                                    placeholder={`https://your-tunnel.trycloudflare.com (${L('port', 'puerto')} ${envBridgePort})`}
                                     className="flex-1 min-w-0 border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-gray-50 dark:disabled:bg-gray-800 bg-white dark:bg-gray-700 dark:text-gray-100 dark:placeholder-gray-500" />
-                                  <button title="Fetch latest URL from Supabase registry"
+                                  <button title={L('Fetch latest URL from Supabase registry', 'Obtener la última URL desde el registro de Supabase')}
                                     onClick={async () => {
                                       try {
                                         const { data } = await supabase.from('system_settings').select('value').eq('key', 'adt_bridge_tunnel_url').maybeSingle();
@@ -4940,8 +4969,8 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                                 </div>
                                 <p className="text-xs text-gray-400 mt-0.5">
                                   {env.vpn_mode === 'user'
-                                    ? <>Run <code className="text-blue-600 dark:text-blue-400">vm-mcp-adt/start-local.sh</code> on your laptop (FortiClient must be connected) — the tunnel URL is printed on startup and auto-registered.</>
-                                    : <>The ADT bridge runs on the platform VM and is published at a fixed address (e.g. <code className="text-blue-600 dark:text-blue-400">https://bridge.arenasolutionsplatform.com</code>), registered in Supabase automatically. The ↻ button loads the registered address.</>
+                                    ? L(<>Run <code className="text-blue-600 dark:text-blue-400">vm-mcp-adt/start-local.sh</code> on your laptop (FortiClient must be connected) — the tunnel URL is printed on startup and auto-registered.</>, <>Ejecuta <code className="text-blue-600 dark:text-blue-400">vm-mcp-adt/start-local.sh</code> en tu laptop (FortiClient debe estar conectado) — la URL del túnel se muestra al iniciar y se registra automáticamente.</>)
+                                    : L(<>The ADT bridge runs on the platform VM and is published at a fixed address (e.g. <code className="text-blue-600 dark:text-blue-400">https://bridge.arenasolutionsplatform.com</code>), registered in Supabase automatically. The ↻ button loads the registered address.</>, <>El ADT bridge corre en la VM de la plataforma y se publica en una dirección fija (p. ej. <code className="text-blue-600 dark:text-blue-400">https://bridge.arenasolutionsplatform.com</code>), registrada en Supabase automáticamente. El botón ↻ carga la dirección registrada.</>)
                                   }
                                 </p>
                                   </>);
@@ -4954,28 +4983,28 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                             <button onClick={() => setVmCfgExpanded(p => ({ ...p, [env.id]: !p[env.id] }))}
                               className="flex items-center gap-2 w-full px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
                               <ChevronRight size={12} className={`text-gray-400 transition-transform ${vmCfgExpanded[env.id] ? 'rotate-90' : ''}`} />
-                              <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">VM Config</span>
-                              <span className="text-[10px] text-gray-400 dark:text-gray-500 font-normal">(optional — overrides global defaults)</span>
+                              <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">{L('VM Config', 'Configuración de la VM')}</span>
+                              <span className="text-[10px] text-gray-400 dark:text-gray-500 font-normal">{L('(optional — overrides global defaults)', '(opcional — reemplaza los valores globales)')}</span>
                               {(env.vm_host_override || env.ssh_user_override || env.bridge_port_override) && (
-                                <span className="ml-auto text-[10px] bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 px-2 py-0.5 rounded-full">overridden</span>
+                                <span className="ml-auto text-[10px] bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 px-2 py-0.5 rounded-full">{L('overridden', 'personalizado')}</span>
                               )}
                             </button>
                             {vmCfgExpanded[env.id] && (
                               <div className="px-3 pb-3 pt-1 border-t border-gray-100 dark:border-gray-700 grid grid-cols-1 gap-2 sm:grid-cols-3 bg-gray-50/50 dark:bg-black/10">
                                 <div>
-                                  <label className="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1">VM Host / Public IP</label>
+                                  <label className="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1">{L('VM Host / Public IP', 'Host de la VM / IP pública')}</label>
                                   <input value={env.vm_host_override ?? ''} onChange={e => updateEnvField(env.id, 'vm_host_override', e.target.value)} disabled={!canEdit}
-                                    placeholder={ssCtx.settings['sap_vm_config']?.vm_host || 'e.g. 52.10.3.5'}
+                                    placeholder={ssCtx.settings['sap_vm_config']?.vm_host || L('e.g. 52.10.3.5', 'p. ej. 52.10.3.5')}
                                     className="w-full border border-gray-200 dark:border-gray-600 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400 disabled:bg-gray-50 dark:disabled:bg-gray-800 bg-white dark:bg-gray-700 dark:text-gray-100 dark:placeholder-gray-500" />
                                 </div>
                                 <div>
-                                  <label className="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1">SSH User</label>
+                                  <label className="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1">{L('SSH User', 'Usuario SSH')}</label>
                                   <input value={env.ssh_user_override ?? ''} onChange={e => updateEnvField(env.id, 'ssh_user_override', e.target.value)} disabled={!canEdit}
                                     placeholder={ssCtx.settings['sap_vm_config']?.vm_ssh_user || 'ubuntu'}
                                     className="w-full border border-gray-200 dark:border-gray-600 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400 disabled:bg-gray-50 dark:disabled:bg-gray-800 bg-white dark:bg-gray-700 dark:text-gray-100 dark:placeholder-gray-500" />
                                 </div>
                                 <div>
-                                  <label className="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1">Bridge Port</label>
+                                  <label className="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1">{L('Bridge Port', 'Puerto del bridge')}</label>
                                   <input type="number" value={env.bridge_port_override ?? ''} onChange={e => updateEnvField(env.id, 'bridge_port_override', e.target.value ? Number(e.target.value) : '')} disabled={!canEdit}
                                     placeholder={String(env.envType === 'dev' ? (ssCtx.settings['sap_vm_config']?.bridge_port_dev ?? 3102) : (ssCtx.settings['sap_vm_config']?.bridge_port_prod ?? 3101))}
                                     className="w-full border border-gray-200 dark:border-gray-600 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400 disabled:bg-gray-50 dark:disabled:bg-gray-800 bg-white dark:bg-gray-700 dark:text-gray-100 dark:placeholder-gray-500" />
@@ -5012,27 +5041,28 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                           {testStatus === 'fail' && testError && (() => {
                             const linkedConn = env.connectionId ? projectConns.find(c => c.id === env.connectionId) : null;
                             const vpnHint = linkedConn?.db_type === 'vpn'
-                              ? ` Make sure you're connected to "${linkedConn.meta?.conn_name || 'VPN'}" first.`
+                              ? L(` Make sure you're connected to "${linkedConn.meta?.conn_name || 'VPN'}" first.`, ` Asegúrate primero de estar conectado a "${linkedConn.meta?.conn_name || 'VPN'}".`)
                               : '';
                             return <p className="text-xs text-red-500 leading-snug max-w-sm">{testError}{vpnHint}</p>;
                           })()}
                           {env.type === 'ecc' && adtWarnings[env.id] === 'active' && (
                             <div className="flex items-start gap-2 p-2.5 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-700 text-xs text-green-700 dark:text-green-300">
                               <CheckCircle2 size={12} className="flex-shrink-0 mt-0.5" />
-                              <span><strong>ADT is active</strong> on this ECC system — auto-implementation and Auto Config will work.</span>
+                              <span>{L(<><strong>ADT is active</strong> on this ECC system — auto-implementation and Auto Config will work.</>, <><strong>ADT está activo</strong> en este sistema ECC — la autoimplementación y la Auto Config funcionarán.</>)}</span>
                             </div>
                           )}
                           {env.type === 'ecc' && adtWarnings[env.id] === 'inactive' && (
                             <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 text-xs text-amber-700 dark:text-amber-300">
                               <AlertTriangle size={12} className="flex-shrink-0 mt-0.5" />
-                              <span><strong>ADT is not activated</strong> on this ECC system. Auto-implementation and Auto Config will fall back to manual SE38 steps.<br />
-                              To enable: open <strong>SICF</strong>, activate service path <strong>/sap/bc/adt</strong> and all sub-nodes, then assign auth object <strong>S_ADT_ALL</strong> to your SAP user.</span>
+                              <span>{L(<><strong>ADT is not activated</strong> on this ECC system. Auto-implementation and Auto Config will fall back to manual SE38 steps.<br />
+                              To enable: open <strong>SICF</strong>, activate service path <strong>/sap/bc/adt</strong> and all sub-nodes, then assign auth object <strong>S_ADT_ALL</strong> to your SAP user.</>, <><strong>ADT no está activado</strong> en este sistema ECC. La autoimplementación y la Auto Config pasarán a pasos manuales en SE38.<br />
+                              Para activarlo: abre <strong>SICF</strong>, activa la ruta de servicio <strong>/sap/bc/adt</strong> y todos sus subnodos, y luego asigna el objeto de autorización <strong>S_ADT_ALL</strong> a tu usuario SAP.</>)}</span>
                             </div>
                           )}
                           {env.type === 'ecc' && adtWarnings[env.id] === 'no_auth' && (
                             <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 text-xs text-amber-700 dark:text-amber-300">
                               <AlertTriangle size={12} className="flex-shrink-0 mt-0.5" />
-                              <span><strong>ADT is active</strong> but this user lacks authorization. Assign auth object <strong>S_ADT_ALL</strong> (or role <strong>SAP_BC_DWB_ABAPDEVELOPER</strong>) in SU01/PFCG.</span>
+                              <span>{L(<><strong>ADT is active</strong> but this user lacks authorization. Assign auth object <strong>S_ADT_ALL</strong> (or role <strong>SAP_BC_DWB_ABAPDEVELOPER</strong>) in SU01/PFCG.</>, <><strong>ADT está activo</strong> pero este usuario no tiene autorización. Asigna el objeto de autorización <strong>S_ADT_ALL</strong> (o el rol <strong>SAP_BC_DWB_ABAPDEVELOPER</strong>) en SU01/PFCG.</>)}</span>
                             </div>
                           )}
                         </div>
@@ -5041,7 +5071,7 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                       <EnvUseChecks env={env} environments={environments} canEdit={canEdit} lang={lang} onChange={next => setEnvironments(next)} />
 
                       <div className="space-y-2 border-t border-gray-100 dark:border-gray-700 pt-3">
-                        <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Features</div>
+                        <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide">{L('Features', 'Funciones')}</div>
                         {[
                           { key: 'liveCheckOnGenerate', labelKey: 'sap.live_check_label', descKey: 'sap.live_check_desc', color: 'bg-blue-600' },
                           { key: 'autoImplementEnabled', labelKey: 'sap.auto_impl_label', descKey: 'sap.auto_impl_desc', color: 'bg-amber-500' },
@@ -5068,10 +5098,10 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                           onClick={() => setExpandedAdtPaths(p => ({ ...p, [env.id]: !p[env.id] }))}
                           className="flex items-center gap-2 w-full text-left group">
                           <ChevronRight size={12} className={`text-gray-400 transition-transform ${expandedAdtPaths[env.id] ? 'rotate-90' : ''}`} />
-                          <span className="text-xs font-semibold text-gray-400 uppercase tracking-wide group-hover:text-gray-600 dark:group-hover:text-gray-300">ADT Object Paths</span>
+                          <span className="text-xs font-semibold text-gray-400 uppercase tracking-wide group-hover:text-gray-600 dark:group-hover:text-gray-300">{L('ADT Object Paths', 'Rutas de objetos ADT')}</span>
                           {Object.keys(env.adt_object_map ?? {}).length > 0 && (
                             <span className="ml-auto text-[10px] bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 px-2 py-0.5 rounded-full">
-                              {Object.keys(env.adt_object_map ?? {}).length} override{Object.keys(env.adt_object_map ?? {}).length !== 1 ? 's' : ''}
+                              {Object.keys(env.adt_object_map ?? {}).length} {L(`override${Object.keys(env.adt_object_map ?? {}).length !== 1 ? 's' : ''}`, `ajuste${Object.keys(env.adt_object_map ?? {}).length !== 1 ? 's' : ''}`)}
                             </span>
                           )}
                         </button>
@@ -5079,7 +5109,7 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                         {expandedAdtPaths[env.id] && (
                           <div className="mt-3 space-y-3">
                             <p className="text-xs text-gray-400 leading-snug">
-                              Override ADT paths for this environment only. ABAP Cloud (BTP) uses CDS DDL paths for DDIC types.
+                              {L('Override ADT paths for this environment only. ABAP Cloud (BTP) uses CDS DDL paths for DDIC types.', 'Cambia las rutas ADT solo para este entorno. ABAP Cloud (BTP) usa rutas CDS DDL para los tipos DDIC.')}
                             </p>
                             {canEdit && (
                               <BtpPresetButton env={env} onApply={() => updateEnvField(env.id, 'adt_object_map', { ...(env.adt_object_map ?? {}), ...ABAP_CLOUD_ADT_OBJECT_MAP_PRESET })} />
@@ -5102,12 +5132,12 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                                             delete newMap[type];
                                             updateEnvField(env.id, 'adt_object_map', newMap);
                                           }}
-                                          className="text-[10px] text-red-600 dark:text-red-400 hover:text-red-600">reset</button>
+                                          className="text-[10px] text-red-600 dark:text-red-400 hover:text-red-600">{L('reset', 'restablecer')}</button>
                                       )}
                                     </div>
                                     <input
                                       value={envEntry.pathTpl ?? ''}
-                                      placeholder={effective.pathTpl ?? 'default path'}
+                                      placeholder={effective.pathTpl ?? L('default path', 'ruta predeterminada')}
                                       disabled={!canEdit}
                                       onChange={e => {
                                         const val = e.target.value.trim();
@@ -5123,7 +5153,7 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                             </div>
                             {Object.keys(env.adt_object_map ?? {}).length > 0 && canEdit && (
                               <button onClick={() => updateEnvField(env.id, 'adt_object_map', {})} className="text-xs text-red-600 dark:text-red-400 hover:text-red-600">
-                                Clear all overrides for this environment
+                                {L('Clear all overrides for this environment', 'Quitar todos los ajustes de este entorno')}
                               </button>
                             )}
                           </div>
@@ -5138,7 +5168,7 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
                             className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl disabled:opacity-50 transition-colors">
                             {saving ? '…' : t('sap.save_config')}
                           </button>
-                          {saved && <span className="text-sm text-green-600 font-medium flex items-center gap-1"><CheckCircle2 size={14} />Saved</span>}
+                          {saved && <span className="text-sm text-green-600 font-medium flex items-center gap-1"><CheckCircle2 size={14} />{L('Saved', 'Guardado')}</span>}
                         </div>
                       )}
                     </div>
@@ -5156,7 +5186,7 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
           onClick={() => setStandardsOpen(p => !p)}
           className="flex items-center gap-2 w-full px-5 py-3.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
           <ChevronRight size={14} className={`text-gray-400 transition-transform flex-shrink-0 ${standardsOpen ? 'rotate-90' : ''}`} />
-          <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">ABAP Standards</span>
+          <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">{L('ABAP Standards', 'Estándares ABAP')}</span>
         </button>
         {standardsOpen && (
           <div className="border-t border-gray-100 dark:border-gray-700 space-y-0">
@@ -5173,7 +5203,7 @@ function ProjectOwnSapPanel({ projectId, auth, createdBy, partnerManage = false 
 // ABAP STANDARDS PANEL
 // ============================================================
 function AbapStandardsPanel({ level, entityId, clientId, projectId, auth }) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const ssCtx = useSystemSettings();
   const { settings } = ssCtx;
   // Clients can edit their own company-level standards; admins/managers can edit at any level
@@ -5332,7 +5362,7 @@ function AbapStandardsPanel({ level, entityId, clientId, projectId, auth }) {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {OBJECT_TYPES_FOR_PREFIX.map(ot => (
               <div key={ot}>
-                <label className="block text-[10px] text-gray-500 mb-0.5 capitalize">{ot.replace('_', ' ')}</label>
+                <label className="block text-[10px] text-gray-500 mb-0.5 capitalize">{lang === 'es' ? ({ program: 'programa', class: 'clase', interface: 'interfaz', function_module: 'módulo de función', table: 'tabla', enhancement: 'ampliación', badi: 'BAdI', other: 'otro' }[ot] ?? ot.replace('_', ' ')) : ot.replace('_', ' ')}</label>
                 <input value={(form.objectTypePrefixes ?? {})[ot] ?? ''} onChange={e => fPfx(ot, e.target.value)}
                   disabled={!canEdit} className={inputCls} maxLength={10} placeholder="—" />
                 {prefixNamingProblem(form, ot) && <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-0.5 flex items-start gap-1"><AlertTriangle size={10} className="mt-0.5 flex-shrink-0" />{prefixNamingProblem(form, ot)}</p>}
