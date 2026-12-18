@@ -9,7 +9,7 @@ export const INVITE_ROLES = [
   { id: "consultant", en: "SAP consultants",     es: "Consultores SAP",      audienceEn: "Freelance SAP consultants (functional and technical)", audienceEs: "Consultores SAP freelance (funcionales y técnicos)", goalEn: "sign up and complete their profile", goalEs: "registrarse y completar su perfil", ctaEn: "Join as a consultant", ctaEs: "Unirme como consultor" },
   { id: "headhunter", en: "Headhunters",         es: "Headhunters",          audienceEn: "Recruiters of SAP profiles", audienceEs: "Reclutadores de perfiles SAP", goalEn: "join and present candidates", goalEs: "unirse y presentar candidatos", ctaEn: "Join as a headhunter", ctaEs: "Unirme como headhunter" },
   { id: "seller",     en: "Sellers",             es: "Vendedores",           audienceEn: "Independent sales people with SAP customers", audienceEs: "Comerciales independientes con clientes SAP", goalEn: "sign up and register opportunities", goalEs: "registrarse y cargar oportunidades", ctaEn: "Join as a seller", ctaEs: "Unirme como vendedor" },
-  { id: "partner",    en: "Partners",            es: "Partners",             audienceEn: "SAP consulting firms", audienceEs: "Consultoras SAP", goalEn: "run their projects and teams on the platform", goalEs: "operar sus proyectos y equipos en la plataforma", ctaEn: "Become a partner", ctaEs: "Ser partner" },
+  { id: "partner",    en: "Partners",            es: "Partners",             audienceEn: "SAP consulting firms", audienceEs: "Consultoras SAP", goalEn: "run their projects and teams on the platform", goalEs: "operar sus proyectos y equipos en la plataforma", ctaEn: "Create my partner account", ctaEs: "Crear mi cuenta de partner" },
 ];
 
 // Content blocks: roles where they apply ("on" = selected by default, "opt" = available, unselected).
@@ -63,7 +63,7 @@ export const INVITE_BLOCKS = [
     guide: "2 or 3 short questions and answers this audience would ask before joining.",
     roles: { client: "opt", consultant: "opt", headhunter: "opt", seller: "opt", partner: "opt" } },
   { key: "cta",        en: "Call to action", es: "Botón de acción",
-    guide: "One closing line that invites to press the button to sign up. Do not offer a demo or a meeting. The button itself is added by the platform.",
+    guide: "One closing line that invites to press the button to create their account. Never offer or mention a demo, a demonstration, a meeting or a call. The button itself is added by the platform.",
     roles: { client: "on", consultant: "on", headhunter: "on", seller: "on", partner: "on" } },
   { key: "signature",  en: "Sender (signature)", es: "Remitente (firma)",
     fixed: true, autoOn: true, guide: "Added by the platform: the sender's signature (name, title, company). No sign-off from the AI.",
@@ -194,10 +194,39 @@ ${tpl.extra ? `\nADDITIONAL INSTRUCTIONS FROM THE SENDER:\n${tpl.extra}\n` : ""}
 SECTIONS, in this exact order (one section per block; skip a block only when the facts give nothing for it):
 ${sel.map((b, i) => `${i + 1}. key "${b.key}" — ${es ? b.es : b.en}: ${b.guide}`).join("\n")}
 
+The only action offered is to create the account with the button: never a demo, a demonstration, a meeting or a call, in any section.
 Use the placeholders {nombre} and {empresa} where the reader's name or company go (they are replaced when sending). Short paragraphs; a list item starts with "- ". No HTML, no markdown headings, no emojis.
 
 Answer ONLY with this JSON:
-{"subjects":["three subject lines, under 60 characters"],"preheader":"one line under 90 characters","sections":[{"key":"block key","heading":"short heading, or empty for the greeting","body":"text"}],"ctaText":"button text, under 25 characters"}`;
+{"subjects":["three subject lines, under 60 characters"],"preheader":"one line under 90 characters","sections":[{"key":"block key","heading":"short heading, or empty for the greeting","body":"text"}],"ctaText":"button text to create the account, under 30 characters, like \"${es ? r.ctaEs : r.ctaEn}\""}`;
+}
+
+// No role is offered a demo or a meeting: the only action of an invitation is to create the account.
+const NO_SIGNUP_RE = /\b(demos?|demostraci[oó]n(es)?|demonstrations?|reuni[oó]n(es)?|meetings?|agend\w*|llamada|videollamada)\b/i;
+const splitSentences = t => String(t ?? "").split(/(?<=[.!?])\s+/);
+/** The template with any demo / meeting offer removed: the button and the closing line invite to sign up. */
+export function signupOnly(tpl, role) {
+  if (!tpl) return tpl;
+  const r = INVITE_ROLES.find(x => x.id === (role ?? tpl.role));
+  const es = tpl.lang !== "en";
+  const cta = es ? r?.ctaEs : r?.ctaEn;
+  const closing = es ? `Cree su cuenta con el botón de abajo y comience hoy mismo.` : `Create your account with the button below and get started today.`;
+  const clean = body => String(body ?? "").split("\n").map(line => {
+    if (!NO_SIGNUP_RE.test(line)) return line;
+    return splitSentences(line).filter(x => !NO_SIGNUP_RE.test(x)).join(" ");
+  }).filter((line, i, a) => line.trim() || (a[i - 1] ?? "").trim()).join("\n").trim();
+  const sections = (tpl.sections ?? []).map(sec => {
+    if (!NO_SIGNUP_RE.test(sec.body) && !NO_SIGNUP_RE.test(sec.heading)) return sec;
+    const body = clean(sec.body);
+    return { ...sec, heading: NO_SIGNUP_RE.test(sec.heading) ? "" : sec.heading, body: sec.key === "cta" ? (body ? `${body} ${closing}` : closing) : body };
+  }).filter(sec => sec.key === "cta" || String(sec.body).trim() || String(sec.heading).trim());
+  const subjects = (tpl.subjects ?? []).filter(x => !NO_SIGNUP_RE.test(x));
+  return {
+    ...tpl, sections, subjects,
+    subject: NO_SIGNUP_RE.test(tpl.subject ?? "") ? (subjects[0] ?? "") : tpl.subject,
+    preheader: NO_SIGNUP_RE.test(tpl.preheader ?? "") ? "" : tpl.preheader,
+    ctaText: !tpl.ctaText || NO_SIGNUP_RE.test(tpl.ctaText) ? cta : tpl.ctaText,
+  };
 }
 
 const esc = t => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

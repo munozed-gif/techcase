@@ -5,7 +5,7 @@ import { supabase } from "../lib/supabase.js";
 import { ProspectSearch } from "./ProspectContacts.jsx";
 import { buildEmailHtml } from "../lib/utils.js";
 import { BRAND_MARK_HTML } from "../lib/brand.js";
-import { INVITE_ROLES, INVITE_STATUS, SKIP_REASONS, parseRecipients, inviteBodyHtml, inviteAfterCtaHtml, inviteUtm } from "../lib/prospectInvites.js";
+import { INVITE_ROLES, INVITE_STATUS, SKIP_REASONS, parseRecipients, inviteBodyHtml, inviteAfterCtaHtml, inviteUtm, signupOnly } from "../lib/prospectInvites.js";
 
 const POLICY = "prospect_invite_policy";
 const inp = "w-full border border-gray-200 dark:border-white/15 rounded-lg px-2.5 py-1.5 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-400";
@@ -17,7 +17,8 @@ const TONE = {
 };
 
 // The complete e-mail with the placeholders the database fills per recipient.
-export function buildInviteEmail(tpl, role, es) {
+export function buildInviteEmail(tplIn, role, es) {
+  const tpl = signupOnly(tplIn, role);
   const r = INVITE_ROLES.find(x => x.id === role);
   const L = (en, sp) => (es ? sp : en);
   return buildEmailHtml({

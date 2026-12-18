@@ -10,7 +10,7 @@ import { callClaude } from "../lib/utils.js";
 import { InviteRecipients, buildInviteEmail } from "../components/InviteRecipients.jsx";
 import { InviteResults } from "../components/InviteResults.jsx";
 import { ProspectContacts } from "../components/ProspectContacts.jsx";
-import { INVITE_ROLES, INVITE_BLOCKS, blocksForRole, defaultFacts, defaultTemplate, defaultSender, buildInvitePrompt } from "../lib/prospectInvites.js";
+import { INVITE_ROLES, INVITE_BLOCKS, blocksForRole, defaultFacts, defaultTemplate, defaultSender, buildInvitePrompt, signupOnly } from "../lib/prospectInvites.js";
 
 const KEY = "prospect_invite_templates";
 const inp = "w-full border border-gray-200 dark:border-white/15 rounded-lg px-2.5 py-1.5 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-400";
@@ -33,7 +33,7 @@ export function InvitationsView({ auth }) {
     const blocks = [...(stored.blocks ?? []).filter(b => blocksForRole(role).some(x => x.key === b.key)),
       ...d.blocks.filter(b => !keys.has(b.key)).map(b => ({ ...b, on: !!INVITE_BLOCKS.find(x => x.key === b.key)?.autoOn }))];
     // The signature block shows the default sender until one is written.
-    return { ...d, ...stored, blocks, sender: String(stored.sender ?? "").trim() ? stored.sender : d.sender };
+    return signupOnly({ ...d, ...stored, blocks, sender: String(stored.sender ?? "").trim() ? stored.sender : d.sender }, role);
   }, [role, stored]); // eslint-disable-line react-hooks/exhaustive-deps
   const [tpl, setTpl] = useState(initial);
   const [dirty, setDirty] = useState(false);
@@ -74,8 +74,8 @@ export function InvitationsView({ auth }) {
       const out = m ? JSON.parse(m[0]) : null;
       if (!out?.sections?.length) throw new Error(L("The answer could not be read.", "No se pudo leer la respuesta."));
       const subjects = (out.subjects ?? []).filter(Boolean).slice(0, 3);
-      set({ subjects, subject: subjects[0] ?? "", preheader: out.preheader ?? "", ctaText: out.ctaText || tpl.ctaText,
-        sections: out.sections.map(s => ({ key: String(s.key ?? ""), heading: String(s.heading ?? ""), body: String(s.body ?? "") })), generatedAt: new Date().toISOString() });
+      set(signupOnly({ ...tpl, subjects, subject: subjects[0] ?? "", preheader: out.preheader ?? "", ctaText: out.ctaText || tpl.ctaText,
+        sections: out.sections.map(s => ({ key: String(s.key ?? ""), heading: String(s.heading ?? ""), body: String(s.body ?? "") })), generatedAt: new Date().toISOString() }, role));
     } catch (e) {
       setErr(e?.message ?? String(e));
     } finally {
