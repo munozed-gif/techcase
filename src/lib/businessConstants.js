@@ -236,6 +236,13 @@ function getLifecycleStages(lifecycle, templates, fallbackPreset = "standard") {
   return lifecycle.stages?.length ? lifecycle.stages : resolvePreset(fallbackPreset);
 }
 
+// Lifecycles that can be chosen: the active templates (the built-in presets when there are none),
+// plus the current choice when it was deactivated afterwards, so it still shows (marked) until changed.
+function lifecycleChoices(templates, currentKey = null) {
+  const all = templates?.length ? templates : Object.entries(LIFECYCLE_PRESETS).map(([key, v]) => ({ key, ...v }));
+  return all.filter(t => t.is_active !== false || (currentKey && t.key === currentKey));
+}
+
 // ── Transition gate condition definitions ──────────────────────
 // Transition gate condition → case tab where it is resolved (status carousel links). Editable in
 // System settings → Lifecycle → Transition gates ("gate_condition_tabs"); '' = not clickable.
@@ -572,6 +579,7 @@ export {
   APP_STATUS_COLORS,
   LIFECYCLE_PRESETS,
   getLifecycleStages,
+  lifecycleChoices,
   DEFAULT_PLAN_PRICES,
   GATE_CONDITIONS,
   DEFAULT_GATE_TABS,

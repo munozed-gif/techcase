@@ -22,7 +22,7 @@ import { EmptyState, Input, Modal, Select, Textarea } from "../components/ui.jsx
 import { AbapStandardsPanel, ProjectSapEnvPanel, SapIntegrationPanel, useClientProfile } from "../components/SapPanels.jsx";
 import { DbConnectionsList, SapProfileFields, SapProfileBadges } from "../views/OperationsViews.jsx";
 import { ROLE_LABEL_KEYS, SLA_DEFAULT_TYPES, SLA_TIER_LABEL_KEYS, SlaMatrixEditor, cap, fmt, fmtDate, makeDefaultMatrix } from "../lib/uiUtils.jsx";
-import { DEFAULT_ACTIVITY_PHASES, ROLE_COLORS, STATUS_COLORS, GATE_CONDITIONS } from "../lib/businessConstants.js";
+import { DEFAULT_ACTIVITY_PHASES, ROLE_COLORS, STATUS_COLORS, GATE_CONDITIONS, lifecycleChoices } from "../lib/businessConstants.js";
 import { CaseDefaultsPanel, AssignmentSettingsPanel } from "../views/SettingsSubViews.jsx";
 import { useLifecycleTemplates, useSpecGenTemplates } from "../hooks/useLifecycleHooks.js";
 import { getStageIcon } from "../components/CaseSubPanels.jsx";
@@ -1118,7 +1118,7 @@ function ClientProfileView({ auth, clientId: clientIdProp, onBack }) {
 
           {/* Template preset cards */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {(lcTemplates.length ? lcTemplates : Object.entries(LIFECYCLE_PRESETS).map(([k, v]) => ({ key: k, ...v }))).map(tmpl => {
+            {lifecycleChoices(lcTemplates, lifecycleMode).map(tmpl => {
               const isSelected = lifecycleMode === tmpl.key;
               const active = tmpl.stages.filter(s => !s.is_terminal);
               const isBuiltin = ["short","standard","full"].includes(tmpl.key);
@@ -1128,6 +1128,7 @@ function ClientProfileView({ auth, clientId: clientIdProp, onBack }) {
                     isSelected ? "border-[#1A4B8C] bg-blue-50" : "border-gray-200 bg-white hover:border-blue-200"}`}>
                   <div className="flex items-center justify-between mb-1">
                     <span className="font-semibold text-sm text-gray-900">{isBuiltin ? t(`lc.preset_${tmpl.key}_name`) : tmpl.name}</span>
+                    {tmpl.is_active === false && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">{lang === "es" ? "Desactivado" : "Deactivated"}</span>}
                     <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">{isBuiltin ? t(`lc.preset_${tmpl.key}_subtitle`) : (tmpl.subtitle ?? "")}</span>
                   </div>
                   <p className="text-xs text-gray-500">{isBuiltin ? t(`lc.preset_${tmpl.key}_desc`) : (tmpl.description ?? "")}</p>

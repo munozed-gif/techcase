@@ -15,6 +15,9 @@ const SPEC_GEN_NODE_DEFAULTS = [
   { type: "approval",            label: "Approval",            enabled: true,  order: 6 },
 ];
 
+// templates: every lifecycle template, active or not (is_active), so cases that already use a
+// deactivated one still show their stages. A deactivated template is not offered when choosing a
+// lifecycle at any level (defaults, customer, project, case): use lifecycleChoices() for the lists.
 function useLifecycleTemplates() {
   const [templates, setTemplates] = useState([]);
   const [loadingTmpl, setLoadingTmpl] = useState(true);
@@ -22,12 +25,13 @@ function useLifecycleTemplates() {
   async function fetchTemplates() {
     setLoadingTmpl(true);
     const { data } = await supabase.from("lifecycle_templates")
-      .select("*").eq("is_active", true).order("sort_order");
+      .select("*").order("sort_order");
     setTemplates(data ?? []);
     setLoadingTmpl(false);
   }
 
   useEffect(() => { fetchTemplates(); }, []);
+  const activeTemplates = templates.filter(t => t.is_active !== false);
 
   function getTemplateStages(preset, fallbackPreset = "standard") {
     const tmpl = templates.find(t => t.key === preset);
@@ -35,7 +39,7 @@ function useLifecycleTemplates() {
     return LIFECYCLE_PRESETS[preset]?.stages ?? LIFECYCLE_PRESETS[fallbackPreset]?.stages ?? LIFECYCLE_PRESETS.standard.stages;
   }
 
-  return { templates, loadingTmpl, fetchTemplates, getTemplateStages };
+  return { templates, activeTemplates, loadingTmpl, fetchTemplates, getTemplateStages };
 }
 
 function useSpecGenTemplates() {

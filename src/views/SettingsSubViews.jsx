@@ -107,6 +107,21 @@ function LifecycleSettingsView({ auth }) {
     setSaving(false);
   }
 
+  // Active / deactivated: a deactivated lifecycle is not offered at any level (defaults, customer,
+  // project, case); cases that already use it keep their stages.
+  async function toggleActive(tmpl) {
+    const next = tmpl.is_active === false;
+    if (!next && !window.confirm(lang === "es"
+      ? `¿Desactivar el ciclo de vida "${tmpl.name}"? Dejará de poder elegirse en la configuración por defecto, clientes, proyectos y casos. Los casos que ya lo usan no cambian.`
+      : `Deactivate the "${tmpl.name}" lifecycle? It will no longer be offered in the defaults, customers, projects and cases. Cases that already use it do not change.`)) return;
+    try {
+      const { error } = await supabase.from("lifecycle_templates")
+        .update({ is_active: next, updated_at: new Date().toISOString() }).eq("id", tmpl.id);
+      if (error) throw error;
+      await fetchTemplates();
+    } catch (e) { alert(e.message); }
+  }
+
   async function handleDelete(tmpl) {
     if (!window.confirm(t("cd.confirm_delete_tmpl").replace("{n}", tmpl.name))) return;
     try {
@@ -506,9 +521,17 @@ function LifecycleSettingsView({ auth }) {
             {templates.map(tmpl => (
               <div key={tmpl.id}
                 className={`group flex items-start gap-1 pr-2 transition-colors ${viewTmpl?.id === tmpl.id ? "bg-blue-50" : "hover:bg-gray-50"}`}>
-                <button onClick={() => setViewTmpl(tmpl)} className="flex-1 text-left px-4 py-3 min-w-0">
-                  <div className={`font-semibold text-sm ${viewTmpl?.id === tmpl.id ? "text-blue-700" : "text-gray-800"}`}>{tmpl.name}</div>
+                <button onClick={() => setViewTmpl(tmpl)} className={`flex-1 text-left px-4 py-3 min-w-0 ${tmpl.is_active === false ? "opacity-60" : ""}`}>
+                  <div className={`font-semibold text-sm flex items-center gap-1.5 flex-wrap ${viewTmpl?.id === tmpl.id ? "text-blue-700" : "text-gray-800"}`}>
+                    {tmpl.name}
+                    {tmpl.is_active === false && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">{lang === "es" ? "Desactivado" : "Deactivated"}</span>}
+                  </div>
                   <div className="text-xs text-gray-400 mt-0.5 leading-tight">{tmpl.description}</div>
+                </button>
+                <button onClick={() => toggleActive(tmpl)} role="switch" aria-checked={tmpl.is_active !== false}
+                  title={tmpl.is_active === false ? (lang === "es" ? "Activar" : "Activate") : (lang === "es" ? "Desactivar" : "Deactivate")}
+                  className={`mt-3.5 relative inline-flex h-5 w-9 flex-shrink-0 rounded-full transition-colors ${tmpl.is_active === false ? "bg-gray-300 dark:bg-gray-600" : "bg-emerald-500"}`}>
+                  <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${tmpl.is_active === false ? "left-0.5" : "left-[18px]"}`} />
                 </button>
                 <button onClick={() => handleDelete(tmpl)}
                   title={t("label.delete_template")}
@@ -536,8 +559,18 @@ function LifecycleSettingsView({ auth }) {
                     )}
                   </div>
                   <p className="text-sm text-gray-500">{viewTmpl.description}</p>
+                  {viewTmpl.is_active === false && (
+                    <p className="mt-2 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-1.5 inline-block">
+                      {lang === "es" ? "Desactivado: no se ofrece en la configuración por defecto, clientes, proyectos ni casos. Los casos que ya lo usan siguen igual."
+                                     : "Deactivated: not offered in the defaults, customers, projects or cases. Cases that already use it are unchanged."}
+                    </p>
+                  )}
                 </div>
                 <div className="flex items-center gap-2 flex-shrink-0">
+                  <button onClick={() => toggleActive(viewTmpl)}
+                    className={`px-3 py-1.5 text-sm font-semibold rounded-xl border ${viewTmpl.is_active === false ? "border-emerald-300 text-emerald-700 hover:bg-emerald-50" : "border-gray-300 text-gray-600 hover:bg-gray-50"}`}>
+                    {viewTmpl.is_active === false ? (lang === "es" ? "Activar" : "Activate") : (lang === "es" ? "Desactivar" : "Deactivate")}
+                  </button>
                   <button onClick={() => startEdit(viewTmpl)}
                     className="px-4 py-1.5 bg-[#1A4B8C] hover:bg-blue-900 text-white text-sm font-semibold rounded-xl">
                     <Pencil size={13} className="mr-1 inline" />{t("lc.edit_stages")}

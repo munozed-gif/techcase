@@ -30,7 +30,7 @@ import { SpecGenPipelineCarousel } from "../components/SpecGenPipelineCarousel.j
 import { ApplyTemplateModal, SaveTemplateModal, BUILT_IN_PROJECT_TEMPLATES } from "./CaseTemplates.jsx";
 import BatchAnalysisModal from "../components/BatchAnalysisModal.jsx";
 import {
-  LIFECYCLE_PRESETS, SAP_AREAS, INDUSTRY_AREAS, ROLE_COLORS, PROJECT_TYPES,
+  LIFECYCLE_PRESETS, SAP_AREAS, INDUSTRY_AREAS, ROLE_COLORS, PROJECT_TYPES, lifecycleChoices,
   PRIORITY_COLORS, STATUS_COLORS, GATE_CONDITIONS,
 } from "../lib/businessConstants.js";
 import { STATUS_LABEL_KEYS, PRIORITY_LABEL_KEYS, WORK_MODE_LABEL_KEYS, fmt, cap, fmtDate } from "../lib/uiUtils.jsx";
@@ -3279,7 +3279,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
             </div>
           );
           const projOverrideAllowed = !project.client_id ? true : (clientLcConfig?.allow_project_override ?? sysLcDefault?.project?.allow_override ?? true);
-          const tmplList = lcTemplates2.length ? lcTemplates2 : Object.entries(LIFECYCLE_PRESETS).map(([k, v]) => ({ key: k, ...v }));
+          const tmplList = lifecycleChoices(lcTemplates2, projLcMode);
           const sysProjDefault = sysLcDefault?.project?.preset;
           const previewStages = getProjTmplStages(projLcMode, sysProjDefault);
           const previewActive = previewStages.filter(s => !s.is_terminal);
@@ -3317,6 +3317,7 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                             isSelected ? "border-[#1A4B8C] bg-blue-50" : "border-gray-200 bg-white hover:border-blue-200"}`}>
                           <div className="flex items-center justify-between mb-1">
                             <span className="font-semibold text-sm text-gray-900">{isBuiltin ? t(`lc.preset_${tmpl.key}_name`) : tmpl.name}</span>
+                            {tmpl.is_active === false && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">{lang === "es" ? "Desactivado" : "Deactivated"}</span>}
                             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-500">{isBuiltin ? t(`lc.preset_${tmpl.key}_subtitle`) : (tmpl.subtitle ?? "")}</span>
                           </div>
                         </button>

@@ -29,7 +29,7 @@ import {
 } from "../lib/uiUtils.jsx";
 import {
   ROLE_COLORS, PLAN_BADGE, DEFAULT_PLAN_CONFIG, DEFAULT_PLAN_PRICES,
-  LIFECYCLE_PRESETS, DEFAULT_ACTIVITY_PHASES,
+  LIFECYCLE_PRESETS, DEFAULT_ACTIVITY_PHASES, lifecycleChoices,
   SAP_AREAS, INDUSTRY_AREAS, PROJECT_TYPES, ROLE_TO_PLAN_TYPE, PRIORITY_COLORS,
   DEFAULT_MIGRATION_CONFIG,
 } from "../lib/businessConstants.js";
@@ -5225,9 +5225,6 @@ function SettingsDefaultLifecycleTab({ ssCtx }) {
     setProjAllowOverride(c.project?.allow_override ?? true);
   }, [settings]);
 
-  const tmplList = templates.length
-    ? templates
-    : Object.entries(LIFECYCLE_PRESETS).map(([k, v]) => ({ key: k, ...v }));
 
   function stagesFor(preset) {
     const tmpl = templates.find(t => t.key === preset);
@@ -5249,14 +5246,14 @@ function SettingsDefaultLifecycleTab({ ssCtx }) {
     <div>
       <p className="text-xs font-semibold text-gray-500 mb-2">{label}</p>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {tmplList.map(tmpl => {
+        {lifecycleChoices(templates, value).map(tmpl => {
           const isBuiltin = ["short","standard","full"].includes(tmpl.key);
           const active = (tmpl.stages ?? []).filter(s => !s.is_terminal);
           return (
             <button key={tmpl.key} onClick={() => onChange(tmpl.key)}
               className={`text-left p-3 rounded-xl border-2 transition-all ${
                 value === tmpl.key ? "border-[#1A4B8C] bg-blue-50" : "border-gray-200 bg-white hover:border-blue-200"}`}>
-              <p className="font-semibold text-sm text-gray-900">{isBuiltin ? tmpl.name : tmpl.name}</p>
+              <p className="font-semibold text-sm text-gray-900">{tmpl.name} {tmpl.is_active === false && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">Desactivado</span>}</p>
               <div className="flex flex-wrap gap-1 mt-1.5">
                 {active.slice(0, 4).map((s, i) => (
                   <span key={s.key} className="flex items-center gap-1">

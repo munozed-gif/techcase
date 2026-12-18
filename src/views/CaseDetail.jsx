@@ -67,7 +67,7 @@ import { ClientRatingModal, RatingModal } from "./SystemSettingsView.jsx";
 import {
   STATUS_COLORS, CASE_CARD_COLORS, PRIORITY_COLORS, STATUS_CARD_ICONS,
   ROLE_COLORS, APP_STATUS_COLORS, PROJECT_TYPES,
-  SAP_AREAS, INDUSTRY_AREAS, LIFECYCLE_PRESETS,
+  SAP_AREAS, INDUSTRY_AREAS, LIFECYCLE_PRESETS, lifecycleChoices,
   DEFAULT_ACTIVITY_PHASES, getLifecycleStages, GATE_CONDITIONS, withProposalStage,
   gateTabs,
 } from "../lib/businessConstants.js";
@@ -6206,7 +6206,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
         const sysLcDefault = ssCtxCD.settings?.["default_lifecycle_config"];
         const sysCaseDefault = sysLcDefault?.case?.preset;
         const caseOverrideAllowed = !caseData.client_id ? true : (clientLifecycle?.allow_case_override ?? sysLcDefault?.case?.allow_override ?? true);
-        const tmplList = caseLcTemplates.length ? caseLcTemplates : Object.entries(LIFECYCLE_PRESETS).map(([k, v]) => ({ key: k, ...v }));
+        const tmplList = lifecycleChoices(caseLcTemplates, lcMode);
         const inheritedPreset = caseData.case_lifecycle?.preset ?? parentCaseLifecycle?.preset ?? projectLifecycle?.preset ?? clientLifecycle?.preset ?? sysCaseDefault;
         const previewStages = getCaseTmplStages(lcMode, sysCaseDefault);
         const previewActive = previewStages.filter(s => !s.is_terminal);
@@ -6249,6 +6249,7 @@ ${tableHtml(lang === 'es' ? ['Rol','Nombre','Firma','Fecha'] : ['Role','Name','S
                           isSelected ? "border-[#1A4B8C] bg-blue-50" : "border-gray-200 bg-white hover:border-blue-200"}`}>
                         <div className="flex items-center justify-between mb-1">
                           <span className="font-semibold text-sm text-gray-900">{isBuiltin ? t(`lc.preset_${tmpl.key}_name`) : tmpl.name}</span>
+                          {tmpl.is_active === false && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">{lang === "es" ? "Desactivado" : "Deactivated"}</span>}
                           <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-500">{isBuiltin ? t(`lc.preset_${tmpl.key}_subtitle`) : (tmpl.subtitle ?? "")}</span>
                         </div>
                         <div className="flex flex-wrap gap-1 mt-2">
