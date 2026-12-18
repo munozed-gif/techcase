@@ -73,7 +73,12 @@ export function needsMyCredentials(cfg, env) {
 }
 
 export function applyMySapCredentials(sapIntegration, creds) {
-  const byKey = new Map((creds ?? []).map(c => [`${c.scope}|${c.env_id}`, c]));
+  // Several SAP users per environment: the default one is the user the platform connects with.
+  const byKey = new Map();
+  for (const c of creds ?? []) {
+    const k = `${c.scope}|${c.env_id}`;
+    if (!byKey.has(k) || (c.is_default && !byKey.get(k).is_default)) byKey.set(k, c);
+  }
   const out = {};
   for (const [scope, cfg] of Object.entries(sapIntegration ?? {})) {
     if (!cfg || !Array.isArray(cfg.environments) || !cfg.environments.some(e => needsMyCredentials(cfg, e))) { out[scope] = cfg; continue; }
