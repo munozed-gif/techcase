@@ -2174,9 +2174,9 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
     { id: "connections",  label: t("project.tab_connections"),   icon: Database,          count: null },
     ...(canEdit ? [{ id: "lifecycle", label: t("project.tab_lifecycle"), icon: TrendingUp, count: null }] : []),
     ...(canEdit ? [{ id: "spec_gen",  label: "Spec Gen",                 icon: Sparkles,   count: null }] : []),
-    ...((auth.isAdmin || auth.isManager || projPartnerManage) ? [{ id: "validations", label: "Validations", icon: Shield, count: null }] : []),
+    ...((auth.isAdmin || auth.isManager || projPartnerManage) ? [{ id: "validations", label: lang === "es" ? "Validaciones" : "Validations", icon: Shield, count: null }] : []),
     ...((auth.isAdmin || auth.isManager || auth.isClient || auth.isKeyUser || project.created_by === auth.user?.id || projPartnerManage || consultants.some(c => c.id === auth.user?.id)) ? [{ id: "sap", label: t("project.tab_sap"), icon: Code2, count: null }] : []),
-    ...((auth.isAdmin || auth.isManager || auth.isConsultant || auth.isKeyUser || perms.can("release_transports") || perms.can("confirm_transport_imports")) ? [{ id: "transport", label: "Transports", icon: Truck, count: null }] : []),
+    ...((auth.isAdmin || auth.isManager || auth.isConsultant || auth.isKeyUser || perms.can("release_transports") || perms.can("confirm_transport_imports")) ? [{ id: "transport", label: lang === "es" ? "Transportes" : "Transports", icon: Truck, count: null }] : []),
   ];
 
   const projTabStatus = (() => {
@@ -2455,10 +2455,10 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                         {tab.count !== null && <span style={{fontSize:10,fontWeight:600,padding:'1px 6px',borderRadius:99,background:isActive?'var(--t-badge-act-bg)':'var(--t-badge-inact-bg)',color:isActive?'var(--t-badge-act-color)':'var(--t-badge-inact-color)',flexShrink:0}}>{tab.count}</span>}
                         {isActive && tab.id !== "lifecycle" && (
                           <button onClick={e => { e.stopPropagation(); setProjManualComplete(tab.id, st !== "complete"); }}
-                            title={st === "complete" ? "Mark incomplete" : "Mark complete"}
+                            title={lang === "es" ? (st === "complete" ? "Marcar como pendiente" : "Marcar como completo") : (st === "complete" ? "Mark incomplete" : "Mark complete")}
                             style={{ flexShrink:0,display:'flex',alignItems:'center',gap:3,fontSize:10,fontWeight:600,padding:'2px 7px',borderRadius:99,border:`1px solid ${st==="complete"?'var(--t-done-border)':'var(--t-pill-inactive-bdr)'}`,background:st==="complete"?'var(--t-done-bg)':'var(--t-tab-inactive)',color:st==="complete"?'var(--t-done-color)':'var(--t-text2)',cursor:'pointer',transition:'all .15s',whiteSpace:'nowrap' }}>
                             <Check size={9} strokeWidth={3}/>
-                            {st === "complete" ? "Done" : "Mark done"}
+                            {lang === "es" ? (st === "complete" ? "Hecho" : "Marcar hecho") : (st === "complete" ? "Done" : "Mark done")}
                           </button>
                         )}
                       </div>
@@ -3434,10 +3434,12 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
         {tab.id === "validations" && (auth.isAdmin || auth.isManager || projPartnerManage) && (
           <div className="space-y-4">
             <div>
-              <p className="text-sm font-semibold text-gray-800 dark:text-white mb-1">Validation rules for this project</p>
-              <p className="text-sm text-gray-500 dark:text-white/40">Override the partner, customer and global rules for the cases of this project. "Inherit" keeps the rule from the level above (Global → Partner → Customer → Project).</p>
+              <p className="text-sm font-semibold text-gray-800 dark:text-white mb-1">{lang === "es" ? "Reglas de validación de este proyecto" : "Validation rules for this project"}</p>
+              <p className="text-sm text-gray-500 dark:text-white/40">{lang === "es"
+                ? "Reemplaza las reglas del partner, del cliente y globales para los casos de este proyecto. \"Heredar\" mantiene la regla del nivel superior (Global → Partner → Cliente → Proyecto)."
+                : "Override the partner, customer and global rules for the cases of this project. \"Inherit\" keeps the rule from the level above (Global → Partner → Customer → Project)."}</p>
               {!(auth.isAdmin || auth.isManager) && projPartner && !projPartner.limits?.validations && (
-                <p className="text-xs text-amber-700 mt-1">Custom validation rules need the Partner Pro plan (Partner → Plan).</p>
+                <p className="text-xs text-amber-700 mt-1">{lang === "es" ? "Las reglas de validación propias requieren el plan Partner Pro (Partner → Plan)." : "Custom validation rules need the Partner Pro plan (Partner → Plan)."}</p>
               )}
             </div>
             <ValidationRulesEditor level="project" entityId={project.id} parentPartnerId={project.partner_id ?? null}
