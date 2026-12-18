@@ -5,7 +5,7 @@ import {
   Database, DollarSign, Download, FileEdit, FileText, FolderOpen, Layers, Link2,
   LayoutTemplate, Loader2, Lock, Pause, PauseCircle, Play, Plus, Search,
   Shield, SlidersHorizontal, Sparkles, Target, Trash2, TrendingUp, Truck, Upload,
-  UserCheck, Users, X, XCircle, Zap,
+  Users, X, XCircle, Zap,
   ArrowRightLeft, BarChart, BookOpen, Briefcase, Bug, ClipboardList,
   Cpu, FlaskConical, GitBranch, Globe, GraduationCap, KeyRound,
   MonitorCheck, Network, Settings, ShieldCheck, Wrench, FileSignature, User, Gauge,
@@ -1783,7 +1783,6 @@ function ProjectDetail({ project, auth, onBack, onUpdate, onClose, clients = [],
   const [savingProjLc, setSavingProjLc] = useState(false);
   const [clientLcConfig, setClientLcConfig] = useState(null);
   const [expandedCase, setExpandedCase] = useState(null);
-  const [expandedConsultant, setExpandedConsultant] = useState(null);
   const [projSelectedCase, setProjSelectedCase] = useState(null);
   const { templates: lcTemplates2, getTemplateStages: getProjTmplStages } = useLifecycleTemplates();
   const { templates: sgTemplates2 } = useSpecGenTemplates();
@@ -2166,7 +2165,6 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
     { id: "overview",     label: t("project.tab_overview"),      icon: BarChart2,         count: null },
     { id: "objectives",   label: t("project.tab_objectives"),    icon: Target,            count: null },
     { id: "team",         label: t("project.tab_team"),          icon: Users,             count: null },
-    { id: "consultants",  label: t("project.tab_consultants"),   icon: UserCheck,         count: consultants.length },
     { id: "requirements", label: t("project.tab_requirements"),  icon: SlidersHorizontal, count: null },
     { id: "cases",        label: t("project.tab_cases"),         icon: FolderOpen,        count: projCases.length },
     ...((canProposals || auth.isAdmin || auth.isManager || consultants.some(c => c.id === auth.user?.id)) ? [{ id: "status", label: lang === "es" ? "Estatus" : "Status", icon: BarChart2, count: null }] : []),
@@ -2191,7 +2189,6 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
         case "overview":      r[tab.id] = "in_progress"; break;
         case "objectives":    r[tab.id] = (project.objectives || project.deliverables?.length || project.success_criteria) ? "in_progress" : "none"; break;
         case "team":          r[tab.id] = (project.client || project.stakeholder_name) ? "in_progress" : "none"; break;
-        case "consultants":   r[tab.id] = consultants.length > 0 ? "complete" : "none"; break;
         case "requirements":  r[tab.id] = (project.skills_required?.length || project.compliance_notes) ? "in_progress" : "none"; break;
         case "cases":         r[tab.id] = projCases.length > 0 ? "in_progress" : "none"; break;
         default:              r[tab.id] = "none";
@@ -3225,85 +3222,6 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
         )}
 
         {/* Consultants */}
-        {tab.id === "consultants" && (
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <span className="text-sm font-semibold text-gray-900">
-                {t(consultants.length !== 1 ? "proj.consultants_on_many" : "proj.consultants_on_one").replace("{n}", consultants.length)}
-              </span>
-            </div>
-            {consultants.length === 0 ? (
-              <EmptyState Icon={UserCheck} title={t("project.no_consultants")} subtitle={t("project.no_consultants_hint")} />
-            ) : (
-              <div className="space-y-3">
-                {consultants.map(con => {
-                  const isExpanded = expandedConsultant === con.id;
-                  const activeCases = con.cases.filter(c => !TERMINAL.includes(c.status));
-                  const doneCases = con.cases.filter(c => TERMINAL.includes(c.status));
-                  return (
-                    <div key={con.id} className={`border rounded-xl overflow-hidden transition-all ${isExpanded ? "border-blue-200 dark:border-blue-800 shadow-sm" : "border-gray-200 dark:border-gray-700"} bg-white dark:bg-gray-800`}>
-                      <div
-                        className="flex items-center justify-between px-4 py-3 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
-                        onClick={() => setExpandedConsultant(isExpanded ? null : con.id)}>
-                        <div className="flex items-center gap-3 min-w-0">
-                          <ChevronRight size={14} className={`flex-shrink-0 text-gray-400 transition-transform ${isExpanded ? "rotate-90" : ""}`} />
-                          <PersonAvatar name={con.name} avatarUrl={con.avatarUrl} size={36} />
-                          <div className="min-w-0">
-                            <p className="font-semibold text-gray-900 text-sm">{con.name}</p>
-                            <p className="text-[10px] text-gray-400 mt-0.5">
-                              {con.cases.length} {con.cases.length !== 1 ? t("dashboard.case_plural") : t("dashboard.case_single")}
-                              {activeCases.length > 0 && ` · ${activeCases.length} ${t("label.active_count")}`}
-                              {doneCases.length > 0 && ` · ${doneCases.length} ${t("label.completed_count")}`}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex gap-1 flex-shrink-0">
-                          {activeCases.length > 0 && (
-                            <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-blue-50 text-blue-700">{activeCases.length} {t("label.active_count")}</span>
-                          )}
-                          {doneCases.length > 0 && (
-                            <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-green-50 text-green-700">{doneCases.length} {t("label.done_count")}</span>
-                          )}
-                        </div>
-                      </div>
-
-                      {isExpanded && (
-                        <div className="p-3 border-t border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 space-y-2">
-                          {con.cases.map(c => {
-                            const conStage = getProjTmplStages(projLcMode).find(s => s.key === c.status);
-                            const conColor = conStage?.color ?? "#6B7280";
-                            const ConIcon = getStageIcon(c.status);
-                            return (
-                              <div key={c.id} className="flex items-center gap-3 px-3 py-2.5 rounded-xl"
-                                style={{ background: conColor + "14", border: `1px solid ${conColor}30` }}>
-                                <div className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0"
-                                  style={{ background: conColor + "28" }}>
-                                  <ConIcon size={13} style={{ color: conColor }} />
-                                </div>
-                                <span className="font-medium text-gray-800 dark:text-gray-100 text-sm truncate flex-1">{c.title}</span>
-                                <span className={`flex-shrink-0 px-2 py-0.5 text-[10px] font-semibold rounded-lg ${STATUS_COLORS[c.status] ?? "bg-gray-100 text-gray-600"}`}>
-                                  {STATUS_LABEL_KEYS[c.status] ? t(STATUS_LABEL_KEYS[c.status]) : cap(fmt(c.status))}
-                                </span>
-                                {c.time_commitment != null && (
-                                  <span className="text-[10px] text-gray-400 dark:text-gray-500 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded-full flex-shrink-0">{c.time_commitment}%</span>
-                                )}
-                                <button onClick={() => setProjSelectedCase(c)}
-                                  className="text-[10px] font-bold px-2.5 py-1 rounded-lg flex-shrink-0 transition-colors"
-                                  style={{ background: conColor + "20", color: conColor }}>
-                                  {t("project.open")} →
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
 
         {/* Documents */}
         {tab.id === "documents" && (
