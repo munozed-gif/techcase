@@ -1707,6 +1707,8 @@ function ProjectDetail({ project, auth, onBack, onUpdate, onClose, clients = [],
   const { t, lang } = useT();
   const wizardMode = useWizardMode(auth);
   const perms = usePermissions(auth);
+  // Team tab: consultant cards are folded; their cases show when the card is opened.
+  const [openConsultants, setOpenConsultants] = useState({});
   const projPartnerCtx = usePartnerContext(auth.user?.id);
   const projPartner = project?.partner_id ? projPartnerCtx.partnerById(project.partner_id) : null;
   const projPartnerManage = !!projPartner && projPartner.status === "approved" && ["owner", "admin"].includes(projPartner.role);
@@ -2804,18 +2806,21 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                     {consultants.map(con => {
                       const activeCases = con.cases.filter(c => !TERMINAL.includes(c.status));
                       const doneCases   = con.cases.filter(c => TERMINAL.includes(c.status));
-                      const avgCommit   = con.cases.length
-                        ? Math.round(con.cases.reduce((s, c) => s + (c.time_commitment ?? 0), 0) / con.cases.length)
-                        : 0;
+                      // time_commitment can come as text: add numbers, not strings; two decimals at most.
+                      const commits     = con.cases.map(c => Number(c.time_commitment)).filter(n => Number.isFinite(n));
+                      const avgCommit   = commits.length ? Math.round(commits.reduce((s, n) => s + n, 0) / commits.length * 100) / 100 : 0;
+                      const isOpen      = !!openConsultants[con.id];
                       return (
                         <div key={con.id} className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden shadow-sm">
-                          {/* Consultant header */}
-                          <div className="flex items-center gap-4 px-4 py-4">
+                          {/* Consultant header (click to fold / unfold the cases) */}
+                          <div className="flex items-center gap-4 px-4 py-4 cursor-pointer select-none" role="button" aria-expanded={isOpen}
+                            onClick={() => setOpenConsultants(o => ({ ...o, [con.id]: !o[con.id] }))}>
+                            <ChevronRight size={16} className={`flex-shrink-0 text-gray-400 transition-transform ${isOpen ? "rotate-90" : ""}`} />
                             <PersonAvatar name={con.name} avatarUrl={con.avatarUrl} size={48} />
                             <div className="flex-1 min-w-0">
                               <p className="font-bold text-gray-900 dark:text-gray-100 text-sm">{con.name}</p>
                               <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-50 dark:bg-violet-900/30 text-violet-600 dark:text-violet-400">
-                                {t("project.tab_consultants").replace(/s$/i, "")}
+                                {lang === "es" ? "Consultor" : "Consultant"}
                               </span>
                             </div>
                             {/* Stats */}
@@ -2834,14 +2839,14 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                               )}
                               {avgCommit > 0 && (
                                 <div className="text-center">
-                                  <p className="text-xl font-bold text-gray-600 dark:text-gray-300 tabular-nums">{avgCommit}%</p>
+                                  <p className="text-xl font-bold text-gray-600 dark:text-gray-300 tabular-nums">{avgCommit.toLocaleString(lang === "es" ? "es" : "en", { maximumFractionDigits: 2 })}%</p>
                                   <p className="text-[10px] text-gray-400">{t("label.commitment")}</p>
                                 </div>
                               )}
                             </div>
                           </div>
                           {/* Cases */}
-                          {con.cases.length > 0 && (
+                          {isOpen && con.cases.length > 0 && (
                             <div className="border-t border-gray-100 dark:border-gray-700 px-4 pb-4 pt-3 space-y-2">
                               {con.cases.map(c => {
                                 const conStage = getProjTmplStages(projLcMode).find(s => s.key === c.status);
@@ -2858,13 +2863,13 @@ Priority must be one of: low, medium, high, urgent. est_hours is a number or nul
                                     <span className={`flex-shrink-0 px-2 py-0.5 text-[10px] font-semibold rounded-lg ${STATUS_COLORS[c.status] ?? "bg-gray-100 text-gray-600"}`}>
                                       {STATUS_LABEL_KEYS[c.status] ? t(STATUS_LABEL_KEYS[c.status]) : cap(fmt(c.status))}
                                     </span>
-                                    {c.time_commitment != null && (
-                                      <span className="text-[10px] text-gray-400 dark:text-gray-500 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded-full flex-shrink-0">{c.time_commitment}%</span>
+                                    {c.time_commitment != null && Number.isFinite(Number(c.time_commitment)) && (
+                                      <span className="text-[10px] text-gray-400 dark:text-gray-500 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded-full flex-shrink-0">{(Math.round(Number(c.time_commitment) * 100) / 100).toLocaleString(lang === "es" ? "es" : "en", { maximumFractionDigits: 2 })}%</span>
                                     )}
                                     <button onClick={() => setProjSelectedCase(c)}
                                       className="text-[10px] font-bold px-2.5 py-1 rounded-lg flex-shrink-0 transition-colors"
                                       style={{ background: conColor + "20", color: conColor }}>
-                                      {t("project.open")} →
+                                      {t("project.open")}
                                     </button>
                                   </div>
                                 );
