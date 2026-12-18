@@ -212,6 +212,7 @@ import { CasesView } from "./src/views/CasesView.jsx";
 import { PartnerView } from "./src/views/PartnerView.jsx";
 import { SalesView } from "./src/views/SalesView.jsx";
 import { InvitationsView } from "./src/views/InvitationsView.jsx";
+import { MyLinksView } from "./src/components/SharedLinks.jsx";
 
 
 import {
@@ -1104,6 +1105,7 @@ export default function App() {
       case "projects":       return <ProjectsView auth={auth} initialProjectId={pendingProjectId} returnTo={projectReturnTo}
                                 onNavigate={(view) => { setProjectReturnTo(null); setPendingProjectId(null); setActiveView(view); }} />;
       case "invitations":    return <InvitationsView auth={auth} />;
+      case "my-links":       return <MyLinksView />;
       case "sales":          return <SalesView auth={auth} onNavigate={(view, opts) => { if (view === "projects") { setPendingProjectId(opts?.projectId ?? null); setProjectReturnTo(null); } setActiveView(view); }} />;
       case "partner":        return <PartnerView auth={auth} onNavigate={(view, opts) => { if (view === "projects") { setPendingProjectId(opts?.projectId ?? null); setProjectReturnTo(opts?.projectId ? "partner" : null); } setActiveView(view); }} />;
       case "cases":          return <CasesView auth={auth} initialCaseId={pendingCaseId} />;

@@ -5,10 +5,11 @@ import { useEffect, useMemo, useState } from "react";
 import {
   BarChart2, Building2, Check, CheckCircle2, Clock, CreditCard, Crown, Handshake, Layers, Mail, Pencil,
   Plus, RefreshCw, Rocket, Send, Server, Shield, ShieldAlert, UserPlus, Users, X, XCircle, Camera, Trash2, IdCard, ChevronDown, ChevronUp,
-  Sparkles, ArrowLeft, Search,
+  Sparkles, ArrowLeft, Search, Link2,
 } from "lucide-react";
 import { supabase } from "../lib/supabase.js";
 import { CountrySelect, EmptyState, Input, Modal, Select, Textarea } from "../components/ui.jsx";
+import { SharedLinksPanel } from "../components/SharedLinks.jsx";
 import { Spinner } from "../components/ProfileComponents.jsx";
 import { usePartnerContext, PARTNER_LIMIT_LABELS, fmtLimit } from "../hooks/usePartnerContext.js";
 import { usePlanConfig, useSystemSettings } from "../hooks/useSystemSettings.jsx";
@@ -1313,6 +1314,8 @@ function PartnerArea({ partner, auth, onNavigate, onChanged, usage, tab, setTab,
     { id: "solutions", label: "Solutions", Icon: Rocket },
     // Deliveries are the signed-in user's own, not the partner's: hidden in the admin view of another partner.
     ...(partner.role !== "platform" ? [{ id: "deliveries", label: "Deliveries", Icon: Send }] : []),
+    // Every link / report sent from the partner's projects, by customer, project and person (owner / admin).
+    ...(canManage ? [{ id: "links", label: "Links", Icon: Link2 }] : []),
     ...(canManage ? [{ id: "ai", label: "AI", Icon: Sparkles }] : []),
   ];
   return (
@@ -1353,6 +1356,8 @@ function PartnerArea({ partner, auth, onNavigate, onChanged, usage, tab, setTab,
               service_plans: <PartnerServicePlansTab partner={partner} canManage={canManage} />,
               solutions:     <PartnerSolutionsTab partner={partner} canManage={canManage} auth={auth} />,
               deliveries:    <PartnerDeliveriesTab auth={auth} canManage={canManage} onNavigate={onNavigate} />,
+              links:         <div className="bg-white rounded-2xl border border-gray-200 p-5"><h3 className="font-semibold text-gray-900 mb-2">Enlaces enviados</h3>
+                               <SharedLinksPanel partnerId={partner.id} maxHeight={680} onOpenProject={projectId => onNavigate?.("projects", { projectId })} /></div>,
               ai:            <div className="bg-white rounded-2xl border border-gray-200 p-5 overflow-y-auto" style={{ maxHeight: 740 }}><h3 className="font-semibold text-gray-900 mb-3">IA del partner</h3><AiKeysPanel scope="partner" partnerId={partner.id} /></div>,
             }[id] }))} />
         </>

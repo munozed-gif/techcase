@@ -1305,6 +1305,7 @@ const TRANSLATIONS = {
     "log.title":    "Audit Log",
     "log.nav":      "Audit Log",
     "nav.invitations": "Invitations",
+    "nav.my_links": "My links",
     "settings.generation":              "Generation Depth",
     // Kanban
     "kanban.title":        "Kanban Board",
@@ -5505,6 +5506,7 @@ const TRANSLATIONS = {
     "log.title":    "Registro de Actividad",
     "log.nav":      "Registro",
     "nav.invitations": "Invitaciones",
+    "nav.my_links": "Mis enlaces",
     "settings.generation":              "Profundidad de Generación",
     // Kanban
     "kanban.title":     "Tablero Kanban",

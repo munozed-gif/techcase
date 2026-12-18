@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import {
   BarChart2, Bell, ClipboardCheck, ClipboardList, Clock, Database,
-  FolderOpen, Handshake,
+  FolderOpen, Handshake, Link2,
   Inbox, Layers, LayoutDashboard, LayoutGrid, LayoutTemplate, Mail, Milestone, Receipt, Search,
   ShieldCheck, SlidersHorizontal, Target, Timer, Recycle, TrendingUp, User, UserCheck, UsersRound,
 } from "lucide-react";
@@ -216,6 +216,12 @@ function Sidebar({ role, activeView, onNav, onSignOut, profile, unreadCount, aut
           || ['admin', 'manager'].includes(role))) {
     const at = items.findIndex(i => i.id === "projects");
     items = at >= 0 ? [...items.slice(0, at + 1), PARTNER_NAV, ...items.slice(at + 1)] : [...items, PARTNER_NAV];
+  }
+  // My links: links and reports received by e-mail, for the people of a partner (and staff).
+  if ((partnerCtx.isPartnerMember || ['admin', 'manager'].includes(role)) && !items.some(i => i.id === "my-links")) {
+    const at = items.findIndex(i => i.id === "partner" || i.id === "projects");
+    const LINKS_NAV = { id: "my-links", Icon: Link2, labelKey: "nav.my_links" };
+    items = at >= 0 ? [...items.slice(0, at + 1), LINKS_NAV, ...items.slice(at + 1)] : [...items, LINKS_NAV];
   }
   // Sales: approved / pending sellers and staff.
   if ((seller && ['approved', 'pending'].includes(seller.status)) || ['admin', 'manager'].includes(role)) {
