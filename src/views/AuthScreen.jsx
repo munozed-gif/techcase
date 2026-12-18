@@ -44,6 +44,7 @@ function emailDomainSuggestion(email) {
 // profile step) — the screen opens on Sign up with that email, and skips the email code.
 function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
   const { t, lang } = useT();
+  const es = lang === "es";
   const branding = usePlatformBranding();
   // Opened from a prospect invitation link (/i/:token): e-mail, name, company and role come prefilled.
   const [invite] = useState(() => (resumeUser ? null : readPendingInvite()));
@@ -341,7 +342,7 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
     if (password.length < 6) { setError(t("auth.error_password_short")); return; }
     if (password !== confirmPass) { setError(t("auth.error_password_match")); return; }
     if (legalRequired && !legalOk) { setError("Please accept the Terms of use and the Privacy policy to create your account."); return; }
-    if (asPartner && !partnerName.trim()) { setError("Enter the name of your firm (or your own name if you work independently)."); return; }
+    if (asPartner && !partnerName.trim()) { setError(es ? "Escribe el nombre de tu consultora (o tu propio nombre si trabajas de forma independiente)." : "Enter the name of your firm (or your own name if you work independently)."); return; }
     if (role === "consultant" && !asPartner && !asSeller && !headline.trim()) { setError(t("auth.error_headline")); return; }
     if (role === "client" && !companyName.trim()) { setError(t("auth.error_company")); return; }
     if (!customerInvite && role === "key_user"            && requiresTeamFor("key_user")            && !keyUserCompany)                         { setError(t("auth.error_key_user"));  return; }
@@ -698,16 +699,16 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
                   ].filter(o => visibleSignup.includes(o.role));
                   if (visibleSignup.includes("partner")) {
                     generalRoles.push({ role: "consultant", partner: true, Icon: Handshake, label: "Partner",
-                      desc: "Consulting firm or independent consultant running your own customers and projects" });
+                      desc: es ? "Consultora o consultor independiente que gestiona sus propios clientes y proyectos" : "Consulting firm or independent consultant running your own customers and projects" });
                   }
                   if (visibleSignup.includes("seller")) {
-                    generalRoles.push({ role: "consultant", seller: true, Icon: TrendingUp, label: "Seller",
-                      desc: "Bring SAP opportunities, protect them and earn a commission on what is delivered" });
+                    generalRoles.push({ role: "consultant", seller: true, Icon: TrendingUp, label: es ? "Vendedor" : "Seller",
+                      desc: es ? "Trae oportunidades SAP, protégelas a tu nombre y gana una comisión por lo que se entregue" : "Bring SAP opportunities, protect them and earn a commission on what is delivered" });
                   }
                   if (invitedAs?.partner && !generalRoles.some(o => o.partner)) generalRoles.push({ role: "consultant", partner: true, Icon: Handshake, label: "Partner",
-                    desc: "Consulting firm or independent consultant running your own customers and projects" });
-                  if (invitedAs?.seller && !generalRoles.some(o => o.seller)) generalRoles.push({ role: "consultant", seller: true, Icon: TrendingUp, label: "Seller",
-                    desc: "Bring SAP opportunities, protect them and earn a commission on what is delivered" });
+                    desc: es ? "Consultora o consultor independiente que gestiona sus propios clientes y proyectos" : "Consulting firm or independent consultant running your own customers and projects" });
+                  if (invitedAs?.seller && !generalRoles.some(o => o.seller)) generalRoles.push({ role: "consultant", seller: true, Icon: TrendingUp, label: es ? "Vendedor" : "Seller",
+                    desc: es ? "Trae oportunidades SAP, protégelas a tu nombre y gana una comisión por lo que se entregue" : "Bring SAP opportunities, protect them and earn a commission on what is delivered" });
                   if (invitedAs && !invitedAs.partner && !invitedAs.seller && !generalRoles.some(o => o.role === invitedAs.role && !o.partner && !o.seller)) {
                     const base = { consultant: [Briefcase, t("auth.build_consultant"), t("auth.help_clients")], client: [Building2, t("auth.build_client"), t("auth.tell_consultants")], headhunter: [Crosshair, t("auth.build_headhunter"), t("auth.help_headhunter")] }[invitedAs.role];
                     if (base) generalRoles.push({ role: invitedAs.role, Icon: base[0], label: base[1], desc: base[2] });
@@ -840,8 +841,8 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
               <div>
                 <h2 className="text-lg font-bold text-gray-900 mb-1">
                   {customerInvite ? (lang === "es" ? `Completa tu cuenta${customerInvite.customer ? ` en ${customerInvite.customer}` : ""}` : `Complete your account${customerInvite.customer ? ` at ${customerInvite.customer}` : ""}`)
-                    : role === "consultant" && asPartner ? "Create your partner account"
-                    : role === "consultant" && asSeller ? "Create your seller account"
+                    : role === "consultant" && asPartner ? (es ? "Crea tu cuenta de partner" : "Create your partner account")
+                    : role === "consultant" && asSeller ? (es ? "Crea tu cuenta de vendedor" : "Create your seller account")
                     : role === "consultant" ? t("auth.build_consultant")
                     : role === "key_user" ? t("auth.build_key_user")
                     : role === "final_user" ? t("auth.role_final_user")
@@ -849,9 +850,9 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
                 </h2>
                 <p className="text-sm text-gray-500 mb-5">
                   {role === "consultant" && asPartner
-                    ? "Run your own customers, projects and cases. An administrator reviews your account and partner request together; you start on the Free plan."
+                    ? (es ? "Gestiona tus propios clientes, proyectos y casos. Un administrador revisa tu cuenta y tu solicitud de partner juntas; comienzas en el plan Free." : "Run your own customers, projects and cases. An administrator reviews your account and partner request together; you start on the Free plan.")
                     : role === "consultant" && asSeller
-                    ? "Register SAP opportunities, keep them protected in your name and earn your commission when they are delivered. An administrator reviews your account and seller request together."
+                    ? (es ? "Registra oportunidades SAP, mantenlas protegidas a tu nombre y gana tu comisión cuando se entreguen. Un administrador revisa tu cuenta y tu solicitud de vendedor juntas." : "Register SAP opportunities, keep them protected in your name and earn your commission when they are delivered. An administrator reviews your account and seller request together.")
                     : role === "consultant"
                     ? t("auth.help_clients")
                     : role === "key_user"
@@ -885,23 +886,23 @@ function AuthScreen({ onAuth, onBack, resumeUser = null, onSignOut = null }) {
                 {role === "consultant" && asPartner && (<>
                   <div className="border-t border-gray-100 my-4" />
                   <div className="mb-4">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">I am</label>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">{es ? "Soy" : "I am"}</label>
                     <div className="grid grid-cols-2 gap-2">
-                      {[["firm", "A consulting firm"], ["individual", "An independent consultant"]].map(([k, l]) => (
+                      {[["firm", es ? "Una consultora" : "A consulting firm"], ["individual", es ? "Un consultor independiente" : "An independent consultant"]].map(([k, l]) => (
                         <button key={k} type="button" onClick={() => setPartnerKind(k)}
                           className={`px-3 py-2.5 rounded-xl border-2 text-sm font-medium ${partnerKind === k ? "border-blue-500 bg-blue-50 text-blue-700" : "border-gray-200 text-gray-600"}`}>{l}</button>
                       ))}
                     </div>
                   </div>
-                  <Input label={partnerKind === "firm" ? "Firm name" : "Partner name (usually your own name)"} value={partnerName}
-                    onChange={e => setPartnerName(e.target.value)} placeholder={partnerKind === "firm" ? "e.g. Acme SAP Consulting" : "e.g. Jane Doe Consulting"} />
+                  <Input label={partnerKind === "firm" ? (es ? "Nombre de la consultora" : "Firm name") : (es ? "Nombre del partner (normalmente tu propio nombre)" : "Partner name (usually your own name)")} value={partnerName}
+                    onChange={e => setPartnerName(e.target.value)} placeholder={partnerKind === "firm" ? (es ? "p. ej. Acme SAP Consulting" : "e.g. Acme SAP Consulting") : (es ? "p. ej. María Pérez Consulting" : "e.g. Jane Doe Consulting")} />
                 </>)}
 
                 {/* ── Seller fields ── */}
                 {role === "consultant" && asSeller && (<>
                   <div className="border-t border-gray-100 my-4" />
-                  <Input label="Your sales focus (optional)" value={sellerFocus}
-                    onChange={e => setSellerFocus(e.target.value)} placeholder="e.g. SAP S/4HANA projects for manufacturing in LATAM" />
+                  <Input label={es ? "Tu enfoque comercial (opcional)" : "Your sales focus (optional)"} value={sellerFocus}
+                    onChange={e => setSellerFocus(e.target.value)} placeholder={es ? "p. ej. proyectos SAP S/4HANA para manufactura en LATAM" : "e.g. SAP S/4HANA projects for manufacturing in LATAM"} />
                 </>)}
 
                 {/* ── Consultant fields ── */}

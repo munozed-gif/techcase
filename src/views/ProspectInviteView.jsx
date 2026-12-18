@@ -41,18 +41,30 @@ export default function ProspectInviteView({ token, unsubscribe = false }) {
 
   function goSignup() {
     try {
-      localStorage.setItem(PENDING_INVITE_KEY, JSON.stringify({ token, role: info.role, email: info.email,
+      localStorage.setItem(PENDING_INVITE_KEY, JSON.stringify({ token, role: info.role, email: info.email, lang: info.lang ?? "es",
         first_name: info.first_name ?? "", last_name: info.last_name ?? "", company: info.company ?? "", account_exists: !!info.account_exists }));
       localStorage.setItem("arena_returning", "1");
+      // The sign-up screen opens in the language of the invitation.
+      if (info.lang === "en" || info.lang === "es") localStorage.setItem("tc_lang", info.lang);
     } catch { /* storage blocked: the sign-up screen just opens without the data */ }
-    window.location.href = "/";
+    window.location.replace("/");
   }
+  // The invitation link goes straight to the sign-up (or sign-in, when the address already has an account)
+  // with the e-mail, name, company and role filled in; this page only stays for an invalid link.
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    if (unsubscribe || !info || !info.email || leaving) return;
+    setLeaving(true);
+    goSignup();
+  }, [info, unsubscribe]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div style={BG}>
       <div className="rounded-2xl p-7 text-center text-white" style={box}>
         <div className="inline-flex mb-3" style={{ position: "relative", zIndex: 0, isolation: "isolate" }}><NovaLandingMark size={96} /></div>
-        {info === undefined ? <Loader2 className="animate-spin mx-auto text-gray-400" /> : info === null ? (
+        {leaving ? (
+          <p className="text-sm text-gray-300 flex items-center justify-center gap-2"><Loader2 size={16} className="animate-spin" />{L("Opening your sign-up…", "Abriendo tu registro…")}</p>
+        ) : info === undefined ? <Loader2 className="animate-spin mx-auto text-gray-400" /> : info === null ? (
           <p className="text-sm text-gray-300 flex items-center justify-center gap-2"><AlertCircle size={16} className="text-amber-400" />{L("This link is not valid.", "Este enlace no es válido.")}</p>
         ) : unsubscribe ? (
           done ? (
